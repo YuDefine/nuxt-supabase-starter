@@ -791,9 +791,10 @@ export function evaluate(snap: Snapshot, ctx: GateContext): GateResult {
     deletedFiles: collected.deletedFiles,
     indeterminateFiles: collected.indeterminateFiles,
     deletedCases: collected.deletedCases,
-    // indeterminate 檔也回判得出的靜態名稱：只因同檔有變數參數表的 .each 就回 null，
-    // 會讓該檔任何靜態 case 都當不了 survivor（連純追加都過不了）。動態 case 的名稱判不出，照舊不算 survivor
-    headTestNames: (file) => headListing(file)?.names ?? null,
+    headTestNames: (file) => {
+      const l = headListing(file)
+      return l === null || l.indeterminate ? null : l.names
+    },
     headBlobSha: snap.headBlobSha,
     headFileExists: (path) => snap.headBlobSha(path) !== null,
   }

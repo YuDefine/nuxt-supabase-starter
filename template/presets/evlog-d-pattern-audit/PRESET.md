@@ -10,7 +10,7 @@ T1 + O1（baseline + D-pattern audit_logs + signed chain + outbox dispatcher）�
 1. 完成 `evlog-baseline` 全部步驟
 2. 跑 D-pattern migration：`pnpm supabase:db push`（migrations/0000 + 0001）
 3. `EVLOG_AUDIT_SECRET=$(openssl rand -hex 32)` 寫進 deploy CI（與 DB hash secret **不**共用）
-4. cp 本目錄全部檔案到對應路徑（見「檔案清單」；D-pattern 部分由 `vendor/snippets/audit-pattern/install.json` 產生，含 `shared/utils/to-error.ts`）
+4. cp `server/utils/audit.ts` + `server/plugins/evlog-audit-*.ts` + `server/api/_cron/audit-chain-diff.get.ts`
 5. cron schedule diff-cron 每 6 小時（CF Workers Cron Trigger）
 6. 測試：拋 audit event，驗 `audit_logs` + `audit_signed_chain` 兩 table 都有對應 row
 
@@ -77,7 +77,6 @@ export default defineNuxtConfig({
 - `docs/evlog-client-transport.md` ← `vendor/snippets/evlog-client-transport/README.md`
 - `supabase/migrations/0000_create_audit_logs.sql` ← `vendor/snippets/audit-pattern/migration.sql`
 - `server/utils/audit.ts` ← `vendor/snippets/audit-pattern/helper.ts`
-- `shared/utils/to-error.ts` ← `vendor/snippets/audit-pattern/to-error.ts`
 - `server/plugins/evlog-audit-drain.ts` ← `vendor/snippets/audit-pattern/drain.ts`
 - `docs/audit-pattern.md` ← `vendor/snippets/audit-pattern/README.md`
 - `supabase/migrations/0001_create_audit_signed_chain.sql` ← `vendor/snippets/evlog-audit-signed/migration.sql`

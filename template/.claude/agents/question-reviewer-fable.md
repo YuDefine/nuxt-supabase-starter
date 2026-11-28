@@ -1,6 +1,6 @@
 ---
 name: question-reviewer-fable
-description: '唯讀對外提問審查席（Fable 5.2・high，預設）：reply-article 待確認頁發佈前、notion-hub 決策題建票前派。NOT for code review、方案裁決、對話 Qn 題。'
+description: '唯讀對外提問審查席（Claude Fable 5.2・high 預設席；fallback 是 `question-reviewer`〔Opus 5.5・xhigh〕）——reply-article 待確認頁發佈前、notion-hub 決策題建票前由它們指名派。NOT for code review（commit-0a-reviewer）、方案裁決（opus-advisor）、對話 Qn 題。'
 tools: Read, Grep, Glob
 model: claude-fable-5-2
 effort: high

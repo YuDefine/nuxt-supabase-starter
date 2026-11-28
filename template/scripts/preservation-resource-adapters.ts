@@ -17,9 +17,8 @@ import {
 
 /**
  * Per-worktree release verdicts for the resources a consumer profile declares present
- * (W-2026-09-29-preservation-resource-adapters § Decisions; plan closed, see git history). The
- * profile stays a per-consumer capability claim; whether THIS source path may be removed is
- * decided here.
+ * (specs/plans/W-2026-09-29-preservation-resource-adapters § Decisions). The profile stays a
+ * per-consumer capability claim; whether THIS source path may be removed is decided here.
  *
  * Adapters only read. Anything they cannot prove is `retain`; a declared-present field no
  * registered adapter claims is `unsupported` (the pre-adapter fail-closed throw).

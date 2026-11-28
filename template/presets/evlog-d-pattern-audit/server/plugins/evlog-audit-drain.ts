@@ -11,7 +11,7 @@
  * Source: clade docs/d-pattern-master-plan.md §5
  *
  * 使用：
- *   照同目錄 install.json 安裝（目的地 server/plugins/evlog-audit-drain.ts）
+ *   cp vendor/snippets/audit-pattern/drain.ts server/plugins/evlog-drain.ts
  *
  * 注意：
  * - dev fs drain 只餵 analyze-logs / review-logging-patterns，不是 durable journal

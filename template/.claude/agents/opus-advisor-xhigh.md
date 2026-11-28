@@ -1,6 +1,6 @@
 ---
 name: opus-advisor-xhigh
-description: '唯讀 Opus 5.5（xhigh）仲裁顧問，fable-advisor admission 不過或出錯時改派；只回建議，省略 model。NOT for Sonnet 主線（用 opus-advisor）、實作、review。'
+description: '唯讀 Claude Opus 5.5（effort: xhigh）分歧仲裁顧問——Opus 主線的 `fable-advisor` 過不了帳號池 admission（exit 3），或執行中出錯／被限流時改派它。只回建議與理由，NEVER 改檔；省略 `model`。NOT for Sonnet 主線（用 opus-advisor）、實作、review 席（commit-0a-reviewer）。'
 tools: Read, Grep, Glob
 model: opus
 effort: xhigh

@@ -296,37 +296,3 @@ export function labelBelongsToOtherRepo(
     )
   })
 }
-
-/**
- * hc 後端：terminal 的 `work=` label 就是 workspace。回 `chooseRepoWorkspace` 吃的 workspaces／panes，
- * workspace_id＝label＝`work` 值（`number` 依 terminal 出現序），沒有 `work=` 的 terminal 不屬於任何家。
- */
-export function hcWorkspaceView(
-  terminals: {
-    address: string
-    name?: string
-    cwd?: string
-    state?: string
-    labels?: Record<string, string>
-  }[],
-): { workspaces: WorkspaceInfo[]; panes: PaneInfo[] } {
-  const workspaces: WorkspaceInfo[] = []
-  const seen = new Set<string>()
-  const panes: PaneInfo[] = []
-  for (const t of terminals) {
-    if (t.state && t.state !== 'live') continue
-    const work = t.labels?.work
-    if (!work) continue
-    if (!seen.has(work)) {
-      seen.add(work)
-      workspaces.push({ workspace_id: work, label: work, number: workspaces.length + 1 })
-    }
-    panes.push({
-      workspace_id: work,
-      label: t.labels?.title ?? t.name ?? null,
-      cwd: t.cwd ?? null,
-      foreground_cwd: t.cwd ?? null,
-    })
-  }
-  return { workspaces, panes }
-}

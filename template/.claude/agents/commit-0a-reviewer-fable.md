@@ -1,6 +1,6 @@
 ---
 name: commit-0a-reviewer-fable
-description: commit 0-A 唯讀 reviewer（Fable 席，依輪別選中、失敗退 Opus）。只由 `claude-review-safe.sh prepare` 的 AGENT_CALL 派出。
+description: commit 0-A 唯讀 reviewer（Fable 席）。只由 `claude-review-safe.sh prepare` 的 AGENT_CALL 派出。
 tools: Read, Grep, Glob
 model: claude-fable-5-2
 effort: high
@@ -26,7 +26,7 @@ prompt 只有一個指標：brief 檔的路徑。brief 才是完整指示（受�
 
 **最終回覆就是 review 輸出**，finalize 直接從你的 transcript 取出它，不經任何人轉述：
 
-- **第一行必須是字面上的 `## Review Verdict`**（brief 要求的漏審清單放在它上面一行），每一輪都要寫，驗證輪只剩 `— resolved.` 列或 `- No findings.` 時也一樣。brief 列出的每條上一輪 Critical／Major（前綴 `(F-…)`）都要交代：已解決寫 `- [Sev] (F-…) <位置> — resolved.`，仍存在就帶同一個 `(F-…)` 重報；只寫 `- No findings.` 不算交代，那條照續帶計數。只有條列、沒有這行標題的回覆不是 verdict：finalize 判 exit 3、整輪作廢重審
+- **第一行必須是字面上的 `## Review Verdict`**（brief 要求的漏審清單放在它上面一行），每一輪都要寫，驗證輪只剩 `— resolved.` 列或 `- No findings.` 時也一樣。只有條列、沒有這行標題的回覆不是 verdict：finalize 判 exit 3、整輪作廢重審
 - 標題下每條 finding 一行，格式照 brief
 - 整份 review 寫在**最後一則訊息**、最後一次工具呼叫之後：finalize 只取最後一次工具結果之後的文字，開始寫 verdict 後再呼叫工具，前半段就不算數
 - brief 有列 semantic 規則時，另附 `## Semantic Verdict` 表

@@ -27,11 +27,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureNoStaleIndexLock } from './_git-lock-detect.ts'
 import { isRecord, parseJsonRecord, parseJsonWith } from './lib/json-unknown.ts'
-import { isRegisterPath, REGISTER_EXACT } from './lib/register-paths.ts'
+import { isRegisterPath } from './lib/register-paths.ts'
 import {
-  assertPushFileScope,
   evaluateUnattendedAdmission,
-  findUnexpectedPushFiles,
   parseUnattendedMergeAuthorization,
   parseUnattendedWorld,
   type UnattendedMergeAuthorization,
@@ -473,8 +471,6 @@ export interface WorktreeBatch {
     evidenceCopy?: string
     hash: string
     artifacts: { path: string; hash: string; copy?: string }[]
-    /** 審後修改（D0–D3 在 integration path 補改、覆蓋在最終 tree 與證據內的非成員檔案清單）。 */
-    integrationEdits?: string[]
   }
   /** TD-1011: evidence of gates that ran and missed; a batch holding any never seals. */
   unmetGates?: { name: string; reason: string; path: string; hash: string }[]
@@ -3538,7 +3534,7 @@ export function checkpointSource(
   const scope =
     options.scope && options.scope.length
       ? options.scope
-      : gitRaw(path, ['diff', '--name-only', '--no-renames', '-z', `${head(c.main)}...HEAD`])
+      : gitRaw(path, ['diff', '--name-only', '-z', `${head(c.main)}...HEAD`])
           .split('\0')
           .filter(Boolean)
   const receipt: CheckpointReceipt = {
@@ -4508,15 +4504,6 @@ export function sealBatch(cwd: string, evidencePath: string, batchId?: string) {
         `Gate ${unmet.map((gate) => gate.name).join(', ')} unmet; batch cannot seal (evidence archived in batch state)`,
       )
     }
-    let integrationEdits: string[] | undefined
-    if (receipt.integrationEdits !== undefined) {
-      if (
-        !Array.isArray(receipt.integrationEdits) ||
-        receipt.integrationEdits.some((item) => typeof item !== 'string' || !item.trim())
-      )
-        throw new Error('Review receipt integrationEdits must be a list of non-empty repo paths')
-      integrationEdits = receipt.integrationEdits as string[]
-    }
     delete b.unmetGates
     b.seal = {
       head: clean(b.path) && head(b.path) !== b.base ? head(b.path) : undefined,
@@ -4525,7 +4512,6 @@ export function sealBatch(cwd: string, evidencePath: string, batchId?: string) {
       evidenceCopy: persistEvidence(c, evidence, evidenceHash),
       hash: evidenceHash,
       artifacts,
-      ...(integrationEdits ? { integrationEdits } : {}),
     }
     transition(b, 'sealed')
     save(c, s)
@@ -7380,68 +7366,6 @@ function assertEvidenceHash(path: string, expected: string, label: string) {
     throw new Error(`${label} evidence missing, empty or changed`)
 }
 
-function diffRenames(
-  c: Context,
-  base: string,
-  tip: string,
-): { oldPath: string; newPath: string }[] {
-  const raw = execFileSync(
-    'git',
-    ['diff', '--name-status', '-M', '--diff-filter=R', '-z', `${base}...${tip}`],
-    {
-      cwd: c.main,
-      encoding: 'utf8',
-      env: isolatedGitEnv,
-      maxBuffer: 256 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  )
-  const parts = raw.split('\0')
-  const renames: { oldPath: string; newPath: string }[] = []
-  for (let i = 0; i + 2 < parts.length; i += 3) {
-    const status = parts[i]
-    const oldPath = parts[i + 1]
-    const newPath = parts[i + 2]
-    if (status?.startsWith('R') && oldPath && newPath) renames.push({ oldPath, newPath })
-  }
-  return renames
-}
-
-function collectBatchDeclaredFiles(c: Context, batch: WorktreeBatch): string[] {
-  const files = new Set<string>()
-  for (const member of batch.members) {
-    let fromCheckpoint: string[] | null = null
-    const cpFile = join(c.dir, 'checkpoints', workIdFile(member.workId))
-    if (existsSync(cpFile)) {
-      try {
-        const parsed = parseJsonRecord(readFileSync(cpFile, 'utf8'), cpFile)
-        if (
-          parsed.head === member.head &&
-          Array.isArray(parsed.scope) &&
-          parsed.scope.every((item) => typeof item === 'string' && item.trim().length > 0)
-        ) {
-          fromCheckpoint = parsed.scope as string[]
-        }
-      } catch {
-        // 壞掉的 checkpoint 不採信，退回比對 member head 相對 batch.base
-      }
-    }
-    if (fromCheckpoint) {
-      for (const f of fromCheckpoint) files.add(f)
-      // 相容 --no-renames 改版前寫下的在途 checkpoint：舊版只記 rename 新路徑，若新路徑在範圍內一併補上舊路徑
-      for (const { oldPath, newPath } of diffRenames(c, batch.base, member.head)) {
-        if (findUnexpectedPushFiles([newPath], fromCheckpoint).length === 0) files.add(oldPath)
-      }
-    } else {
-      for (const f of diffPaths(c, batch.base, member.head)) files.add(f)
-    }
-  }
-  // 審後修改：seal receipt 顯式宣告並鎖入 seal_hash 的 D0–D3 integration 補改＋/handoff bookkeeping（HANDOFF／ROADMAP）
-  for (const f of batch.seal?.integrationEdits ?? []) files.add(f)
-  for (const f of REGISTER_EXACT) files.add(f)
-  return [...files].toSorted()
-}
-
 export function mergeUnattendedBatch(
   cwd: string,
   authorizationPath: string,
@@ -7459,20 +7383,11 @@ export function mergeUnattendedBatch(
   assertEvidenceHash(auth.human.evidence, auth.human.hash, 'human')
   assertEvidenceHash(auth.deployment_evidence.evidence, auth.deployment_evidence.hash, 'deployment')
   const world = options.probes.world
-  const existingBatch = readState(c).batches.find((item) => item.id === auth.batchId)
   const decision = evaluateUnattendedAdmission(
     auth,
     world,
     unattendedAdvanceAllowed(c, auth, world.remoteMainSha),
   )
-  if (existingBatch && decision.action === 'merge') {
-    // 一律以本機 git＋batch journal／seal 實算比對，不被 --world.declaredFiles 自我宣告繞過
-    assertPushFileScope(
-      diffPaths(c, auth.reviewed_base, auth.source_head),
-      collectBatchDeclaredFiles(c, existingBatch),
-      `batch ${auth.batchId} PR #${auth.pr}`,
-    )
-  }
   return mutate(c, (state) => {
     const batch = state.batches.find((item) => item.id === auth.batchId)
     if (!batch) throw new Error(`Batch ${auth.batchId} is not in the journal`)

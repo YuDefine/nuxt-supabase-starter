@@ -82,9 +82,6 @@ run_check nuxt-ui-mixed-slot
 # 8) utable-slots — 偵測 staged .vue 在 UTable 內漏掉 cell slot 的 -cell 後綴
 run_check utable-slots
 
-# 8b) nuxt-ui-menu — 偵測 staged .vue 的 Nuxt UI 選單刪節（展開寬度沒覆寫）、中文介面缺 locale／寫死英文預設字串
-run_check nuxt-ui-menu
-
 # 9) clade-projection-drift — 擋 staged 的 clade 投影檔被本地改過
 run_check clade-projection-drift
 

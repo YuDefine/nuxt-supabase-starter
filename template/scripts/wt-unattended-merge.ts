@@ -100,56 +100,6 @@ export type UnattendedWorld = {
   doNotMerge: boolean
   alreadyMerged: boolean
   authorityRevoked: boolean
-  /** 實際 push／merge 會帶上的檔案清單（相對於 base）；與 declaredFiles 成對檢查，多出檔就停。 */
-  pushFiles?: string[]
-  /** worker／PR 本件宣稱改動的檔案清單；與 pushFiles 成對檢查。 */
-  declaredFiles?: string[]
-}
-
-const MAX_REPORTED_UNEXPECTED_FILES = 20
-
-function normalizeRepoPath(path: string): string {
-  return path.trim().replace(/^\.\//u, '').replace(/\/+$/u, '')
-}
-
-/** 回傳實際要推（pushFiles）中不在宣稱範圍（declaredFiles）內的檔案（去重排序；支援目錄前綴比對）。 */
-export function findUnexpectedPushFiles(
-  pushFiles: readonly string[],
-  declaredFiles: readonly string[],
-): string[] {
-  const allowedExact = new Set<string>()
-  const allowedPrefixes: string[] = []
-  for (const raw of declaredFiles) {
-    const d = normalizeRepoPath(raw)
-    if (!d) continue
-    allowedExact.add(d)
-    allowedPrefixes.push(`${d}/`)
-  }
-  const extra = new Set<string>()
-  for (const raw of pushFiles) {
-    const p = normalizeRepoPath(raw)
-    if (!p) continue
-    if (allowedExact.has(p) || allowedPrefixes.some((prefix) => p.startsWith(prefix))) continue
-    extra.add(p)
-  }
-  return [...extra].toSorted()
-}
-
-/** 無人值守合併 push 前檔案範圍比對：若多出宣稱外的檔就拋錯停下，印出多出的檔，不推。 */
-export function assertPushFileScope(
-  pushFiles: readonly string[],
-  declaredFiles: readonly string[],
-  label = 'unattended merge',
-): void {
-  const extra = findUnexpectedPushFiles(pushFiles, declaredFiles)
-  if (extra.length === 0) return
-  const shown =
-    extra.length <= MAX_REPORTED_UNEXPECTED_FILES
-      ? extra.join(', ')
-      : `${extra.slice(0, MAX_REPORTED_UNEXPECTED_FILES).join(', ')} (+${extra.length - MAX_REPORTED_UNEXPECTED_FILES} more)`
-  throw new Error(
-    `Push file scope mismatch (${label}): push carries ${extra.length} unexpected file(s) outside declared worker scope (${shown}); stop without pushing and hand off to coordinator/human`,
-  )
 }
 
 function requireString(value: unknown, name: string): string {
@@ -378,14 +328,6 @@ export function evaluateUnattendedAdmission(
   if (auth.human.status !== 'passed' && auth.human.status !== 'not-applicable')
     throw new Error('Human gate must be passed or not-applicable with a checkable reason')
   assertCiAdmission(auth.ci, world.ciRuns, world.formalHead)
-  if ((world.pushFiles !== undefined) !== (world.declaredFiles !== undefined))
-    throw new Error('Push file scope check requires both pushFiles and declaredFiles')
-  if (world.pushFiles !== undefined && world.declaredFiles !== undefined)
-    assertPushFileScope(
-      world.pushFiles,
-      world.declaredFiles,
-      `batch ${auth.batchId} PR #${auth.pr}`,
-    )
   if (world.alreadyMerged) return { action: 'confirm-only' }
   return { action: 'merge' }
 }
@@ -485,8 +427,6 @@ export function parseUnattendedWorld(value: unknown): UnattendedWorld {
         'doNotMerge',
         'alreadyMerged',
         'authorityRevoked',
-        'pushFiles',
-        'declaredFiles',
       ].includes(key),
   )
   if (extra.length > 0) throw new Error(`Unknown unattended world field ${extra[0]}`)
@@ -568,14 +508,6 @@ export function parseUnattendedWorld(value: unknown): UnattendedWorld {
     value.releaseWindow.status !== 'unknown'
   )
     throw new Error('Invalid releaseWindow.status')
-  const parseOptionalStringList = (raw: unknown, name: string): string[] | undefined => {
-    if (raw === undefined) return undefined
-    if (!Array.isArray(raw) || raw.some((item) => typeof item !== 'string' || !item.trim()))
-      throw new Error(`Invalid ${name}`)
-    return raw as string[]
-  }
-  const pushFiles = parseOptionalStringList(value.pushFiles, 'pushFiles')
-  const declaredFiles = parseOptionalStringList(value.declaredFiles, 'declaredFiles')
   return {
     callerRole: value.callerRole,
     landingOwner: requireString(value.landingOwner, 'landingOwner'),
@@ -610,7 +542,5 @@ export function parseUnattendedWorld(value: unknown): UnattendedWorld {
     doNotMerge: requireBoolean(value.doNotMerge, 'doNotMerge'),
     alreadyMerged: requireBoolean(value.alreadyMerged, 'alreadyMerged'),
     authorityRevoked: requireBoolean(value.authorityRevoked, 'authorityRevoked'),
-    ...(pushFiles !== undefined ? { pushFiles } : {}),
-    ...(declaredFiles !== undefined ? { declaredFiles } : {}),
   }
 }

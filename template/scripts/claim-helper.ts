@@ -15,7 +15,6 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -366,58 +365,6 @@ export function pruneExpired(consumerPath, { dryRun = false } = {}) {
     }
   }
   return { count: files.length, files }
-}
-
-const PRUNE_LOG_FILE = '.prune-log.jsonl'
-const PRUNE_LOG_MAX_BYTES = 256 * 1024
-const PRUNE_LOG_KEEP_LINES = 500
-
-export function pruneLogPath(consumerPath) {
-  // dotfile：pruneExpired／各 reader 只認不以 '.' 開頭的 *.json，不會把紀錄當 claim；
-  // claims 目錄自帶 .gitignore（'*'），紀錄不進版控。
-  return join(claimsDir(consumerPath), PRUNE_LOG_FILE)
-}
-
-/**
- * 每次 prune（含 --dry-run）追加一行到 `.clade/claims/.prune-log.jsonl`：排程（disk-hygiene
- * 每 6h）與人手跑都留「何時、什麼模式、清了／會清幾筆」。fail-open：寫不了只警告，不改 prune 結果。
- */
-export function appendPruneRecord(
-  consumerPath,
-  { dryRun, count, files }: { dryRun: boolean; count: number; files: string[] },
-) {
-  if (isFixtureForbiddenClaimsRoot(consumerPath)) return false
-  const record = {
-    at: nowIso(),
-    mode: dryRun ? 'dry-run' : 'apply',
-    count,
-    files: files.slice(0, 50).map((f) => f.split('/').pop()),
-    host: hostname(),
-  }
-  const path = pruneLogPath(consumerPath)
-  try {
-    ensureClaimsDir(consumerPath)
-    appendFileSync(path, `${JSON.stringify(record)}\n`, 'utf8')
-    if (statSync(path).size > PRUNE_LOG_MAX_BYTES) {
-      const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean)
-      writeFileSync(path, `${lines.slice(-PRUNE_LOG_KEEP_LINES).join('\n')}\n`, 'utf8')
-    }
-    return true
-  } catch (e) {
-    console.error(`warn: prune 紀錄寫入失敗（不影響 prune）：${e instanceof Error ? e.message : e}`)
-    return false
-  }
-}
-
-/** 最近一次 prune 紀錄；沒有或讀不出回 null。 */
-export function readLastPruneRecord(consumerPath): Record<string, unknown> | null {
-  try {
-    const lines = readFileSync(pruneLogPath(consumerPath), 'utf8').split('\n').filter(Boolean)
-    const last: unknown = JSON.parse(lines[lines.length - 1] ?? 'null')
-    return isRecord(last) ? last : null
-  } catch {
-    return null
-  }
 }
 
 export function findClaimByWorktree(
@@ -1466,12 +1413,10 @@ if (invokedAsCli()) {
       }
     } else if (cmd === 'prune') {
       // 預設真刪（人是明示跑 prune 的）；`--dry-run` 只列不動，排程端用它跑 report-only。
-      // 排程：clade-disk-hygiene.timer（每 6h）→ ops/disk-hygiene.sh prune_expired_claims 逐 consumer 呼叫；
-      // 每次執行（含 dry-run）都由 appendPruneRecord 留一行 .clade/claims/.prune-log.jsonl。
       const flags = parseFlags(rest)
-      const dryRun = flags['dry-run'] !== undefined
-      const { count, files } = pruneExpired(consumerPath, { dryRun })
-      appendPruneRecord(consumerPath, { dryRun, count, files })
+      const { count, files } = pruneExpired(consumerPath, {
+        dryRun: flags['dry-run'] !== undefined,
+      })
       if (flags['dry-run'] !== undefined) {
         for (const f of files) console.log(`would prune\t${f}`)
         console.log(`would prune ${count} expired claim(s)`)

@@ -66,10 +66,7 @@
       "Bash(pnpm run lint:*)",
       "Bash(pnpm run typecheck:*)",
       "Bash(pnpm run check:*)",
-      "Bash(git switch -c cloud/*)",
-      "Bash(pnpm run --if-present prepare)",
-      "Bash(pnpm -r --include-workspace-root run --if-present postinstall)",
-      "Bash(pnpm exec vp check:*)"
+      "Bash(git switch -c cloud/*)"
     ],
     "deny": [
       "Bash(git commit --no-v*)",
@@ -145,7 +142,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-haiku-implementer-handoff-gate-post-tool-c0a282 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-handoff-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-haiku-implementer-handoff-gate-post-tool-c0a282 \"$f\" > \"$d/cap-haiku-implementer-handoff-gate-post-tool-c0a282.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" post-tool",
+            "command": ": --hook-id cap-haiku-implementer-handoff-gate-post-tool-c0a282 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-handoff-gate.sh post-tool",
             "timeout": 10
           }
         ]
@@ -155,7 +152,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-impeccable-detector-hook-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/impeccable-detector-hook.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-impeccable-detector-hook-886a9f \"$f\" > \"$d/cap-impeccable-detector-hook-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-impeccable-detector-hook-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/impeccable-detector-hook.sh",
             "timeout": 5
           }
         ]
@@ -165,7 +162,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-always-load-budget-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-always-load-budget.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-always-load-budget-886a9f \"$f\" > \"$d/cap-post-edit-always-load-budget-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-edit-always-load-budget-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-always-load-budget.sh",
             "timeout": 15
           }
         ]
@@ -175,7 +172,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-decision-options-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-decision-options.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-decision-options-886a9f \"$f\" > \"$d/cap-post-edit-decision-options-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-edit-decision-options-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-decision-options.sh",
             "timeout": 10
           }
         ]
@@ -185,7 +182,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-shell-safety-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-shell-safety.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-shell-safety-886a9f \"$f\" > \"$d/cap-post-edit-shell-safety-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-edit-shell-safety-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-shell-safety.sh",
             "timeout": 10
           }
         ]
@@ -195,7 +192,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-task-file-work-open-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-task-file-work-open.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-task-file-work-open-886a9f \"$f\" > \"$d/cap-post-edit-task-file-work-open-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-edit-task-file-work-open-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-task-file-work-open.sh",
             "timeout": 10
           }
         ]
@@ -205,7 +202,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-typecheck-format-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-typecheck.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-typecheck-format-886a9f \"$f\" > \"$d/cap-post-edit-typecheck-format-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" format",
+            "command": ": --hook-id cap-post-edit-typecheck-format-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-typecheck.sh format",
             "timeout": 30
           }
         ]
@@ -215,7 +212,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-typecheck-typecheck-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-typecheck.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-typecheck-typecheck-886a9f \"$f\" > \"$d/cap-post-edit-typecheck-typecheck-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" typecheck",
+            "command": ": --hook-id cap-post-edit-typecheck-typecheck-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-typecheck.sh typecheck",
             "timeout": 300,
             "asyncRewake": true
           }
@@ -226,7 +223,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-ui-floor-check-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-ui-floor-check.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-ui-floor-check-886a9f \"$f\" > \"$d/cap-post-edit-ui-floor-check-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-edit-ui-floor-check-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-ui-floor-check.sh",
             "timeout": 5
           }
         ]
@@ -236,7 +233,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-ui-qa-886a9f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-ui-qa.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-ui-qa-886a9f \"$f\" > \"$d/cap-post-edit-ui-qa-886a9f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-edit-ui-qa-886a9f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-ui-qa.sh",
             "timeout": 5
           }
         ]
@@ -246,7 +243,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-tool-ownership-journal-90bff7 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-tool-ownership-journal.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-tool-ownership-journal-90bff7 \"$f\" > \"$d/cap-post-tool-ownership-journal-90bff7.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-tool-ownership-journal-90bff7 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-tool-ownership-journal.sh",
             "timeout": 5
           }
         ]
@@ -256,7 +253,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-tool-ownership-journal-ef2bd2 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-tool-ownership-journal.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-tool-ownership-journal-ef2bd2 \"$f\" > \"$d/cap-post-tool-ownership-journal-ef2bd2.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-tool-ownership-journal-ef2bd2 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-tool-ownership-journal.sh",
             "timeout": 5
           }
         ]
@@ -266,7 +263,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-context-budget-warn-058f59 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-context-budget-warn.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-context-budget-warn-058f59 \"$f\" > \"$d/cap-session-context-budget-warn-058f59.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-context-budget-warn-058f59 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-context-budget-warn.sh",
             "timeout": 5
           }
         ]
@@ -276,7 +273,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-skill-entry-pointer-abd7fc ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/skill-entry-pointer.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-skill-entry-pointer-abd7fc \"$f\" > \"$d/cap-skill-entry-pointer-abd7fc.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-skill-entry-pointer-abd7fc ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/skill-entry-pointer.sh",
             "timeout": 10
           }
         ]
@@ -286,7 +283,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-bash-rust-cli-hint-ef2bd2 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-bash-rust-cli-hint.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-bash-rust-cli-hint-ef2bd2 \"$f\" > \"$d/cap-post-bash-rust-cli-hint-ef2bd2.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-post-bash-rust-cli-hint-ef2bd2 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-bash-rust-cli-hint.sh",
             "timeout": 5
           }
         ]
@@ -306,7 +303,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-claim-heartbeat-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-claim-heartbeat.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-claim-heartbeat-90b117 \"$f\" > \"$d/cap-session-start-claim-heartbeat-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-claim-heartbeat-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-claim-heartbeat.sh",
             "timeout": 5
           }
         ]
@@ -316,7 +313,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-compact-pointer-819732 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-compact-pointer.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-compact-pointer-819732 \"$f\" > \"$d/cap-session-start-compact-pointer-819732.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-compact-pointer-819732 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-compact-pointer.sh",
             "timeout": 5
           }
         ]
@@ -325,7 +322,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-correction-ledger-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-correction-ledger.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-correction-ledger-90b117 \"$f\" > \"$d/cap-session-start-correction-ledger-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-correction-ledger-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-correction-ledger.sh",
             "timeout": 5
           }
         ]
@@ -334,7 +331,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-disk-low-watermark-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-disk-low-watermark.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-disk-low-watermark-90b117 \"$f\" > \"$d/cap-session-start-disk-low-watermark-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-disk-low-watermark-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-disk-low-watermark.sh",
             "timeout": 5
           }
         ]
@@ -343,7 +340,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-gh-shim-path-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-gh-shim-path.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-gh-shim-path-90b117 \"$f\" > \"$d/cap-session-start-gh-shim-path-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-gh-shim-path-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-gh-shim-path.sh",
             "timeout": 5
           }
         ]
@@ -352,7 +349,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-improvement-loop-path-check-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-improvement-loop-path-check.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-improvement-loop-path-check-90b117 \"$f\" > \"$d/cap-session-start-improvement-loop-path-check-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-improvement-loop-path-check-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-improvement-loop-path-check.sh",
             "timeout": 5
           }
         ]
@@ -361,7 +358,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-permission-mode-check-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-permission-mode-check.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-permission-mode-check-90b117 \"$f\" > \"$d/cap-session-start-permission-mode-check-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-permission-mode-check-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-permission-mode-check.sh",
             "timeout": 5
           }
         ]
@@ -370,7 +367,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-session-tasks-reminder-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-session-tasks-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-session-tasks-reminder-90b117 \"$f\" > \"$d/cap-session-start-session-tasks-reminder-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-session-tasks-reminder-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-session-tasks-reminder.sh",
             "timeout": 5
           }
         ]
@@ -379,7 +376,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-supabase-mcp-counter-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-supabase-mcp-counter.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-supabase-mcp-counter-90b117 \"$f\" > \"$d/cap-session-start-supabase-mcp-counter-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-supabase-mcp-counter-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-supabase-mcp-counter.sh",
             "timeout": 5
           }
         ]
@@ -388,7 +385,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-worktree-brief-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-worktree-brief.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-worktree-brief-90b117 \"$f\" > \"$d/cap-session-start-worktree-brief-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-worktree-brief-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-worktree-brief.sh",
             "timeout": 5
           }
         ]
@@ -397,7 +394,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-worktree-freshness-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-worktree-freshness.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-worktree-freshness-90b117 \"$f\" > \"$d/cap-session-start-worktree-freshness-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-worktree-freshness-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-worktree-freshness.sh",
             "timeout": 5
           }
         ]
@@ -406,7 +403,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-billing-lane-check-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-billing-lane-check.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-billing-lane-check-90b117 \"$f\" > \"$d/cap-session-start-billing-lane-check-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-billing-lane-check-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-billing-lane-check.sh",
             "timeout": 5
           }
         ]
@@ -415,7 +412,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-session-start-rust-cli-table-90b117 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-rust-cli-table.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-session-start-rust-cli-table-90b117 \"$f\" > \"$d/cap-session-start-rust-cli-table-90b117.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-session-start-rust-cli-table-90b117 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/session-start-rust-cli-table.sh",
             "timeout": 5
           }
         ]
@@ -427,7 +424,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-haiku-implementer-boundary-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-boundary-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-haiku-implementer-boundary-gate-d1605f \"$f\" > \"$d/cap-haiku-implementer-boundary-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-haiku-implementer-boundary-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-boundary-gate.sh",
             "timeout": 10
           }
         ]
@@ -437,7 +434,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-haiku-implementer-handoff-gate-pre-tool-371fa7 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-handoff-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-haiku-implementer-handoff-gate-pre-tool-371fa7 \"$f\" > \"$d/cap-haiku-implementer-handoff-gate-pre-tool-371fa7.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" pre-tool",
+            "command": ": --hook-id cap-haiku-implementer-handoff-gate-pre-tool-371fa7 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-handoff-gate.sh pre-tool",
             "timeout": 10
           }
         ]
@@ -447,7 +444,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-knowledge-search-reminder-fc749c ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/knowledge-search-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-knowledge-search-reminder-fc749c \"$f\" > \"$d/cap-knowledge-search-reminder-fc749c.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-knowledge-search-reminder-fc749c ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/knowledge-search-reminder.sh",
             "timeout": 5,
             "statusMessage": "Checking knowledge base..."
           }
@@ -458,7 +455,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-post-edit-decision-options-pre-edit-fc749c ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-decision-options.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-post-edit-decision-options-pre-edit-fc749c \"$f\" > \"$d/cap-post-edit-decision-options-pre-edit-fc749c.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" pre-edit",
+            "command": ": --hook-id cap-post-edit-decision-options-pre-edit-fc749c ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/post-edit-decision-options.sh pre-edit",
             "timeout": 5
           }
         ]
@@ -468,7 +465,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-agent-brief-size-warn-d4b01f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-agent-brief-size-warn.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-agent-brief-size-warn-d4b01f \"$f\" > \"$d/cap-pre-agent-brief-size-warn-d4b01f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-agent-brief-size-warn-d4b01f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-agent-brief-size-warn.sh",
             "timeout": 5,
             "statusMessage": "Checking brief size..."
           }
@@ -479,7 +476,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-artifact-reply-page-gate-2c429c ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-artifact-reply-page-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-artifact-reply-page-gate-2c429c \"$f\" > \"$d/cap-pre-artifact-reply-page-gate-2c429c.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-artifact-reply-page-gate-2c429c ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-artifact-reply-page-gate.sh",
             "timeout": 10
           }
         ]
@@ -489,7 +486,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-agent-browser-profile-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-agent-browser-profile-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-agent-browser-profile-gate-d1605f \"$f\" > \"$d/cap-pre-bash-agent-browser-profile-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-agent-browser-profile-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-agent-browser-profile-gate.sh",
             "timeout": 5
           }
         ]
@@ -499,7 +496,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-cloud-allow-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-cloud-allow.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-cloud-allow-d1605f \"$f\" > \"$d/cap-pre-bash-cloud-allow-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-cloud-allow-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-cloud-allow.sh",
             "timeout": 5
           }
         ]
@@ -509,7 +506,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-dev-server-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-dev-server-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-dev-server-gate-d1605f \"$f\" > \"$d/cap-pre-bash-dev-server-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-dev-server-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-dev-server-gate.sh",
             "timeout": 5,
             "statusMessage": "Checking dev server entry..."
           }
@@ -520,7 +517,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-gh-pr-create-work-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-gh-pr-create-work-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-gh-pr-create-work-gate-d1605f \"$f\" > \"$d/cap-pre-bash-gh-pr-create-work-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-gh-pr-create-work-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-gh-pr-create-work-gate.sh",
             "timeout": 10,
             "statusMessage": "Checking gh pr create Work: line..."
           }
@@ -531,7 +528,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-git-commit-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-git-commit-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-git-commit-gate-d1605f \"$f\" > \"$d/cap-pre-bash-git-commit-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-git-commit-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-git-commit-gate.sh",
             "timeout": 30,
             "statusMessage": "Running review checklist gate..."
           }
@@ -542,7 +539,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-git-commit-only-whitelist-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-git-commit-only-whitelist.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-git-commit-only-whitelist-d1605f \"$f\" > \"$d/cap-pre-bash-git-commit-only-whitelist-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-git-commit-only-whitelist-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-git-commit-only-whitelist.sh",
             "timeout": 5,
             "statusMessage": "Checking --only whitelist..."
           }
@@ -553,7 +550,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-git-push-provenance-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-git-push-provenance-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-git-push-provenance-gate-d1605f \"$f\" > \"$d/cap-pre-bash-git-push-provenance-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-git-push-provenance-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-git-push-provenance-gate.sh",
             "timeout": 15,
             "statusMessage": "Checking /commit provenance..."
           }
@@ -564,7 +561,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-heavy-job-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-heavy-job-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-heavy-job-gate-d1605f \"$f\" > \"$d/cap-pre-bash-heavy-job-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-heavy-job-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-heavy-job-gate.sh",
             "timeout": 5,
             "statusMessage": "Checking machine load..."
           }
@@ -575,7 +572,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-herdr-cold-prompt-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-herdr-cold-prompt-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-herdr-cold-prompt-gate-d1605f \"$f\" > \"$d/cap-pre-bash-herdr-cold-prompt-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-herdr-cold-prompt-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-herdr-cold-prompt-gate.sh",
             "timeout": 90,
             "statusMessage": "Checking herdr prompt target cache age..."
           }
@@ -586,7 +583,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-impeccable-question-headless-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-impeccable-question-headless.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-impeccable-question-headless-d1605f \"$f\" > \"$d/cap-pre-bash-impeccable-question-headless-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-impeccable-question-headless-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-impeccable-question-headless.sh",
             "timeout": 5
           }
         ]
@@ -596,10 +593,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-kill-parent-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-kill-parent-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-kill-parent-gate-d1605f \"$f\" > \"$d/cap-pre-bash-kill-parent-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 30,
-            "statusMessage": "Checking kill targets...",
-            "onFailure": "block"
+            "command": ": --hook-id cap-pre-bash-kill-parent-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-kill-parent-gate.sh",
+            "timeout": 5,
+            "statusMessage": "Checking kill targets..."
           }
         ]
       },
@@ -608,9 +604,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-notion-secret-read-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-notion-secret-read-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-notion-secret-read-gate-d1605f \"$f\" > \"$d/cap-pre-bash-notion-secret-read-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 30,
-            "onFailure": "block"
+            "command": ": --hook-id cap-pre-bash-notion-secret-read-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-notion-secret-read-gate.sh",
+            "timeout": 5
           }
         ]
       },
@@ -619,7 +614,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-notion-ticket-status-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-notion-ticket-status-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-notion-ticket-status-gate-d1605f \"$f\" > \"$d/cap-pre-bash-notion-ticket-status-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-notion-ticket-status-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-notion-ticket-status-gate.sh",
             "timeout": 10,
             "statusMessage": "Checking Notion ticket status write..."
           }
@@ -630,7 +625,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-ownership-stamp-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-ownership-stamp.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-ownership-stamp-d1605f \"$f\" > \"$d/cap-pre-bash-ownership-stamp-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-ownership-stamp-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-ownership-stamp.sh",
             "timeout": 5
           }
         ]
@@ -640,10 +635,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-power-command-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-power-command-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-power-command-gate-d1605f \"$f\" > \"$d/cap-pre-bash-power-command-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 30,
-            "statusMessage": "Checking power commands...",
-            "onFailure": "block"
+            "command": ": --hook-id cap-pre-bash-power-command-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-power-command-gate.sh",
+            "timeout": 15,
+            "statusMessage": "Checking power commands..."
           }
         ]
       },
@@ -652,7 +646,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-prettier-invocation-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-prettier-invocation-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-prettier-invocation-gate-d1605f \"$f\" > \"$d/cap-pre-bash-prettier-invocation-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-prettier-invocation-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-prettier-invocation-gate.sh",
             "timeout": 5,
             "statusMessage": "Checking formatter toolchain..."
           }
@@ -663,10 +657,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-prod-stream-guard-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-prod-stream-guard.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-prod-stream-guard-d1605f \"$f\" > \"$d/cap-pre-bash-prod-stream-guard-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 30,
-            "statusMessage": "Checking production stream safety...",
-            "onFailure": "block"
+            "command": ": --hook-id cap-pre-bash-prod-stream-guard-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-prod-stream-guard.sh",
+            "timeout": 5,
+            "statusMessage": "Checking production stream safety..."
           }
         ]
       },
@@ -675,10 +668,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-supabase-admin-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-supabase-admin-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-supabase-admin-gate-d1605f \"$f\" > \"$d/cap-pre-bash-supabase-admin-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 30,
-            "statusMessage": "Checking supabase_admin authorization...",
-            "onFailure": "block"
+            "command": ": --hook-id cap-pre-bash-supabase-admin-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-supabase-admin-gate.sh",
+            "timeout": 5,
+            "statusMessage": "Checking supabase_admin authorization..."
           }
         ]
       },
@@ -687,7 +679,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-supabase-local-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-supabase-local-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-supabase-local-gate-d1605f \"$f\" > \"$d/cap-pre-bash-supabase-local-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-supabase-local-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-supabase-local-gate.sh",
             "timeout": 5
           }
         ]
@@ -697,7 +689,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-wait-loop-guard-399dc9 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wait-loop-guard.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-wait-loop-guard-399dc9 \"$f\" > \"$d/cap-pre-bash-wait-loop-guard-399dc9.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-wait-loop-guard-399dc9 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wait-loop-guard.sh",
             "timeout": 5
           }
         ]
@@ -707,7 +699,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-wait-loop-guard-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wait-loop-guard.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-wait-loop-guard-d1605f \"$f\" > \"$d/cap-pre-bash-wait-loop-guard-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-wait-loop-guard-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wait-loop-guard.sh",
             "timeout": 5
           }
         ]
@@ -717,10 +709,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-wip-destructive-git-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wip-destructive-git-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-wip-destructive-git-gate-d1605f \"$f\" > \"$d/cap-pre-bash-wip-destructive-git-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 30,
-            "statusMessage": "Checking WIP-destructive git commands...",
-            "onFailure": "block"
+            "command": ": --hook-id cap-pre-bash-wip-destructive-git-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wip-destructive-git-gate.sh",
+            "timeout": 10,
+            "statusMessage": "Checking WIP-destructive git commands..."
           }
         ]
       },
@@ -729,7 +720,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-wo-ref-push-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wo-ref-push-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-wo-ref-push-gate-d1605f \"$f\" > \"$d/cap-pre-bash-wo-ref-push-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-wo-ref-push-gate-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-wo-ref-push-gate.sh",
             "timeout": 5,
             "statusMessage": "Checking work-order ref pushes..."
           }
@@ -740,7 +731,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-bash-worktree-ops-reminder-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-worktree-ops-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-worktree-ops-reminder-d1605f \"$f\" > \"$d/cap-pre-bash-worktree-ops-reminder-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-bash-worktree-ops-reminder-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-worktree-ops-reminder.sh",
             "timeout": 5
           }
         ]
@@ -750,7 +741,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-edit-claim-conflict-fc749c ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-claim-conflict.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-edit-claim-conflict-fc749c \"$f\" > \"$d/cap-pre-edit-claim-conflict-fc749c.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-edit-claim-conflict-fc749c ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-claim-conflict.sh",
             "timeout": 10,
             "statusMessage": "Checking session claims..."
           }
@@ -761,7 +752,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-edit-claude-md-reminder-07f625 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-claude-md-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-edit-claude-md-reminder-07f625 \"$f\" > \"$d/cap-pre-edit-claude-md-reminder-07f625.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-edit-claude-md-reminder-07f625 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-claude-md-reminder.sh",
             "timeout": 10
           }
         ]
@@ -771,7 +762,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-edit-consumer-main-checkout-gate-dcf16e ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-consumer-main-checkout-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-edit-consumer-main-checkout-gate-dcf16e \"$f\" > \"$d/cap-pre-edit-consumer-main-checkout-gate-dcf16e.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-edit-consumer-main-checkout-gate-dcf16e ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-consumer-main-checkout-gate.sh",
             "timeout": 10
           }
         ]
@@ -781,7 +772,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-edit-main-worktree-reminder-dcf16e ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-main-worktree-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-edit-main-worktree-reminder-dcf16e \"$f\" > \"$d/cap-pre-edit-main-worktree-reminder-dcf16e.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-edit-main-worktree-reminder-dcf16e ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-main-worktree-reminder.sh",
             "timeout": 10
           }
         ]
@@ -791,7 +782,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-edit-skill-path-reminder-07f625 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-skill-path-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-edit-skill-path-reminder-07f625 \"$f\" > \"$d/cap-pre-edit-skill-path-reminder-07f625.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-edit-skill-path-reminder-07f625 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-skill-path-reminder.sh",
             "timeout": 10
           }
         ]
@@ -801,7 +792,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-propose-goal-vet-0430c6 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-propose-goal-vet.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-propose-goal-vet-0430c6 \"$f\" > \"$d/cap-pre-propose-goal-vet-0430c6.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-propose-goal-vet-0430c6 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-propose-goal-vet.sh",
             "timeout": 5
           }
         ]
@@ -811,7 +802,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-read-image-cost-warn-686781 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-read-image-cost-warn.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-read-image-cost-warn-686781 \"$f\" > \"$d/cap-pre-read-image-cost-warn-686781.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-read-image-cost-warn-686781 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-read-image-cost-warn.sh",
             "timeout": 5
           }
         ]
@@ -821,7 +812,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-read-progress-worktree-reminder-686781 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-read-progress-worktree-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-read-progress-worktree-reminder-686781 \"$f\" > \"$d/cap-pre-read-progress-worktree-reminder-686781.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-read-progress-worktree-reminder-686781 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-read-progress-worktree-reminder.sh",
             "timeout": 10
           }
         ]
@@ -831,7 +822,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-cloud-question-gate-46bfbb ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-cloud-question-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-cloud-question-gate-46bfbb \"$f\" > \"$d/cap-pre-tool-cloud-question-gate-46bfbb.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-tool-cloud-question-gate-46bfbb ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-cloud-question-gate.sh",
             "timeout": 5
           }
         ]
@@ -841,7 +832,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-cloud-workdir-gate-673eb9 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-cloud-workdir-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-cloud-workdir-gate-673eb9 \"$f\" > \"$d/cap-pre-tool-cloud-workdir-gate-673eb9.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-tool-cloud-workdir-gate-673eb9 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-cloud-workdir-gate.sh",
             "timeout": 5
           }
         ]
@@ -851,7 +842,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-keep-instruction-files-empty-9dbe9d ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-keep-instruction-files-empty.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-keep-instruction-files-empty-9dbe9d \"$f\" > \"$d/cap-pre-tool-keep-instruction-files-empty-9dbe9d.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-tool-keep-instruction-files-empty-9dbe9d ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-keep-instruction-files-empty.sh",
             "timeout": 10
           }
         ]
@@ -861,7 +852,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-3f01c5 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-routing-gate-pre-tool-3f01c5 \"$f\" > \"$d/cap-pre-tool-routing-gate-pre-tool-3f01c5.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" pre-tool",
+            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-3f01c5 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh pre-tool",
             "timeout": 10,
             "statusMessage": "Recording edits and checking workflow agent() routing..."
           }
@@ -872,7 +863,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-686781 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-routing-gate-pre-tool-686781 \"$f\" > \"$d/cap-pre-tool-routing-gate-pre-tool-686781.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" pre-tool",
+            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-686781 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh pre-tool",
             "timeout": 10,
             "statusMessage": "Checking Pi routing threshold..."
           }
@@ -883,7 +874,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-routing-gate-pre-tool-d1605f \"$f\" > \"$d/cap-pre-tool-routing-gate-pre-tool-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" pre-tool",
+            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-d1605f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh pre-tool",
             "timeout": 10,
             "statusMessage": "Checking Pi routing threshold..."
           }
@@ -894,7 +885,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-d4b01f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-routing-gate-pre-tool-d4b01f \"$f\" > \"$d/cap-pre-tool-routing-gate-pre-tool-d4b01f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" pre-tool",
+            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-d4b01f ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh pre-tool",
             "timeout": 10,
             "statusMessage": "Checking Claude-to-Pi routing..."
           }
@@ -905,7 +896,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-e28377 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-routing-gate-pre-tool-e28377 \"$f\" > \"$d/cap-pre-tool-routing-gate-pre-tool-e28377.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" pre-tool",
+            "command": ": --hook-id cap-pre-tool-routing-gate-pre-tool-e28377 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh pre-tool",
             "timeout": 10,
             "statusMessage": "Checking external web routing..."
           }
@@ -916,7 +907,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-skill-entry-pointer-e3ccd9 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/skill-entry-pointer.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-skill-entry-pointer-e3ccd9 \"$f\" > \"$d/cap-skill-entry-pointer-e3ccd9.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-skill-entry-pointer-e3ccd9 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/skill-entry-pointer.sh",
             "timeout": 10
           }
         ]
@@ -926,30 +917,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-task-tool-file-reminder-d081e5 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/task-tool-file-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-task-tool-file-reminder-d081e5 \"$f\" > \"$d/cap-task-tool-file-reminder-d081e5.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-task-tool-file-reminder-d081e5 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/task-tool-file-reminder.sh",
             "timeout": 5,
             "statusMessage": "Checking session task file..."
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": ": --hook-id cap-pre-bash-gh-merge-worker-gate-d1605f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-bash-gh-merge-worker-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-bash-gh-merge-worker-gate-d1605f \"$f\" > \"$d/cap-pre-bash-gh-merge-worker-gate-d1605f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 10,
-            "statusMessage": "Checking worker PR merge bypass..."
-          }
-        ]
-      },
-      {
-        "matcher": "Edit|Write|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": ": --hook-id cap-pre-edit-modern-web-guidance-reminder-07f625 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-modern-web-guidance-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-edit-modern-web-guidance-reminder-07f625 \"$f\" > \"$d/cap-pre-edit-modern-web-guidance-reminder-07f625.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
-            "timeout": 10
           }
         ]
       }
@@ -959,7 +929,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-haiku-implementer-handoff-gate-stop-ddc2dc ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-handoff-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-haiku-implementer-handoff-gate-stop-ddc2dc \"$f\" > \"$d/cap-haiku-implementer-handoff-gate-stop-ddc2dc.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" stop",
+            "command": ": --hook-id cap-haiku-implementer-handoff-gate-stop-ddc2dc ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/haiku-implementer-handoff-gate.sh stop",
             "timeout": 10
           }
         ]
@@ -968,7 +938,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-impeccable-detector-hook-ddc2dc ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/impeccable-detector-hook.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-impeccable-detector-hook-ddc2dc \"$f\" > \"$d/cap-impeccable-detector-hook-ddc2dc.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-impeccable-detector-hook-ddc2dc ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/impeccable-detector-hook.sh",
             "timeout": 30
           }
         ]
@@ -977,7 +947,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-stop-async-keepalive-gate-ddc2dc ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/stop-async-keepalive-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-stop-async-keepalive-gate-ddc2dc \"$f\" > \"$d/cap-stop-async-keepalive-gate-ddc2dc.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-stop-async-keepalive-gate-ddc2dc ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/stop-async-keepalive-gate.sh",
             "timeout": 15
           }
         ]
@@ -986,7 +956,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-stop-herdr-stalled-warn-ddc2dc ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/stop-herdr-stalled-warn.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-stop-herdr-stalled-warn-ddc2dc \"$f\" > \"$d/cap-stop-herdr-stalled-warn-ddc2dc.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-stop-herdr-stalled-warn-ddc2dc ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/stop-herdr-stalled-warn.sh",
             "timeout": 15
           }
         ]
@@ -995,7 +965,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-stop-wip-guard-ddc2dc ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/stop-wip-guard.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-stop-wip-guard-ddc2dc \"$f\" > \"$d/cap-stop-wip-guard-ddc2dc.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-stop-wip-guard-ddc2dc ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/stop-wip-guard.sh",
             "timeout": 10
           }
         ]
@@ -1006,7 +976,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-compact-snapshot-0d92b9 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-compact-snapshot.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-compact-snapshot-0d92b9 \"$f\" > \"$d/cap-pre-compact-snapshot-0d92b9.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-pre-compact-snapshot-0d92b9 ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-compact-snapshot.sh",
             "timeout": 10
           }
         ]
@@ -1017,7 +987,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-pre-tool-routing-gate-user-prompt-26851a ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-tool-routing-gate-user-prompt-26851a \"$f\" > \"$d/cap-pre-tool-routing-gate-user-prompt-26851a.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\" user-prompt",
+            "command": ": --hook-id cap-pre-tool-routing-gate-user-prompt-26851a ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-tool-routing-gate.sh user-prompt",
             "timeout": 10
           }
         ]
@@ -1026,7 +996,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-user-prompt-errand-register-26851a ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/user-prompt-errand-register.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-user-prompt-errand-register-26851a \"$f\" > \"$d/cap-user-prompt-errand-register-26851a.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-user-prompt-errand-register-26851a ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/user-prompt-errand-register.sh",
             "timeout": 5
           }
         ]
@@ -1035,7 +1005,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-user-prompt-goal-vet-26851a ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/user-prompt-goal-vet.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-user-prompt-goal-vet-26851a \"$f\" > \"$d/cap-user-prompt-goal-vet-26851a.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-user-prompt-goal-vet-26851a ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/user-prompt-goal-vet.sh",
             "timeout": 5
           }
         ]
@@ -1047,7 +1017,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ": --hook-id cap-subagent-stop-haiku-implementer-test-gate-77b59a ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/subagent-stop-haiku-implementer-test-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-subagent-stop-haiku-implementer-test-gate-77b59a \"$f\" > \"$d/cap-subagent-stop-haiku-implementer-test-gate-77b59a.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "command": ": --hook-id cap-subagent-stop-haiku-implementer-test-gate-77b59a ; exec bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/subagent-stop-haiku-implementer-test-gate.sh",
             "timeout": 900
           }
         ]

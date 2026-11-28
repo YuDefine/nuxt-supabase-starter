@@ -103,8 +103,6 @@ runs:
 
         if [ -n "$TYPES" ] && [ -f "$TYPES" ]; then
           echo "::group::types drift ($TYPES)"
-          # `--local`：v2.x 必須明確指定目標；v3 起本機是預設、`--local` 無作用只印 warning（仍可跑）。
-          # fleet pin 切到 v3 後才拿掉，見 clade vendor/snippets/supabase-ci/README.md § CLI v3 適配。
           supabase gen types typescript --local > "$TYPES"
           if git diff --ignore-space-at-eol --exit-code --quiet -- "$TYPES"; then
             echo "types match migrations"

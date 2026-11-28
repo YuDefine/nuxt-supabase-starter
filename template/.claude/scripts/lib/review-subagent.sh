@@ -5,9 +5,8 @@
 #   1. claude-review-safe.sh prepare xhigh [--findings <f>]
 #        凍結 changeset、產 brief（與 Herdr carrier 同一份 review_emit_prompt）、鑄 nonce，
 #        印出 AGENT_CALL（要交給 Agent tool 的參數）與 FINALIZE（下一步指令）。WORK_DIR 保留。
-#   2. 主線照 AGENT_CALL 呼叫 Agent tool（subagent_type 依席位：Opus 席 commit-0a-reviewer、Fable 席
-#      commit-0a-reviewer-fable，session 沒投影該 agent 時是 hub-core: 命名空間名，見 review_subagent_resolve_type；前景）。
-#      席位由 prepare 判（review_subagent_apply_seat 只有 opus／fable 兩組固定常數，存進 state，finalize 照 state 核對）。
+#   2. 主線照 AGENT_CALL 呼叫 Agent tool（subagent_type commit-0a-reviewer，session 沒投影該 agent
+#      時是 hub-core:commit-0a-reviewer，見 review_subagent_resolve_type；前景）。
 #   3. claude-review-safe.sh finalize <work-dir>
 #        review-subagent-transcript.mjs 從本 session 的 subagent transcript 核對 nonce 歸屬、
 #        agent type、observed model、brief 是否讀完，並從 transcript 取出 verdict；
@@ -28,21 +27,6 @@
 REVIEW_SUBAGENT_TYPE="commit-0a-reviewer"
 REVIEW_SUBAGENT_PLUGIN_TYPE="hub-core:${REVIEW_SUBAGENT_TYPE}"
 REVIEW_SUBAGENT_STATE="subagent-state.env"
-REVIEW_EFFORT="xhigh"
-
-# review_subagent_apply_seat opus|fable：把席位換成固定的 (agent type, model, effort) 三元組。
-# 只有這兩組常數——state 檔的 seat 被改，也只能在兩個合格 reviewer 之間換，換不出別的 type／model／effort；
-# review-subagent-transcript.mjs 另有一份同樣的常數表（--seat），兩邊任一不一致 finalize 都 exit 2。
-# 哪一席由 prepare 呼叫 vendor/scripts/lib/review-seat.ts 判（輪別 × 開關 × 池 × admission），這裡不判。
-review_subagent_apply_seat() {
-  case "$1" in
-    opus) REVIEW_SEAT=opus; REVIEW_MODEL="claude-opus-5-5"; REVIEW_EFFORT="xhigh"; REVIEW_SUBAGENT_TYPE="commit-0a-reviewer" ;;
-    fable) REVIEW_SEAT=fable; REVIEW_MODEL="claude-fable-5-2"; REVIEW_EFFORT="high"; REVIEW_SUBAGENT_TYPE="commit-0a-reviewer-fable" ;;
-    *) echo "[claude-review-safe] 錯誤：0-A 席位只有 opus／fable；收到 ${1:-<空>}" >&2; return 2 ;;
-  esac
-  REVIEW_SUBAGENT_PLUGIN_TYPE="hub-core:${REVIEW_SUBAGENT_TYPE}"
-  export REVIEW_SEAT REVIEW_MODEL REVIEW_EFFORT
-}
 
 # session 看得到哪個 subagent_type：session project 目錄（或使用者層級 agents 目錄）有
 # `<type>.md` 就是裸名；沒有（例如 update_policy pinned 在 agent 出現之前的 consumer）時只剩
@@ -116,7 +100,7 @@ review_subagent_check_effort() {
   out="$(node -e '
     const fs = require("fs")
     const path = require("path")
-    const [project, config, agent, want] = process.argv.slice(1)
+    const [project, config, agent] = process.argv.slice(1)
     const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")) } catch { return null } }
     const bare = [path.join(project, ".claude", "agents", agent + ".md"), path.join(config, "agents", agent + ".md")].find((f) => fs.existsSync(f))
     const files = []
@@ -136,10 +120,10 @@ review_subagent_check_effort() {
       const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs.readFileSync(f, "utf8"))
       const m = fm && /^effort:[ \t]*([^\s#]+)/m.exec(fm[1])
       const effort = m ? m[1].replace(/^["\x27]|["\x27]$/g, "") : "(未釘)"
-      if (effort !== want) { bad = true; console.log(f + "\t" + effort) }
+      if (effort !== "xhigh") { bad = true; console.log(f + "\t" + effort) }
     }
     process.exit(bad ? 1 : 0)
-  ' "$project" "$config" "$REVIEW_SUBAGENT_TYPE" "$REVIEW_EFFORT" 2>"$WORK_TMP_EFFORT_ERR")"
+  ' "$project" "$config" "$REVIEW_SUBAGENT_TYPE" 2>"$WORK_TMP_EFFORT_ERR")"
   rc=$?
   [ "$rc" -eq 0 ] && return 0
   if [ "$rc" -ne 1 ] || [ -z "$out" ]; then
@@ -151,11 +135,11 @@ review_subagent_check_effort() {
   fi
   rm -f "$WORK_TMP_EFFORT_ERR"
   {
-    echo "[claude-review-safe] 錯誤：${REVIEW_SUBAGENT_TYPE} agent 定義的 effort 不是 ${REVIEW_EFFORT}，subagent 會以該檔位跑，finalize 必定 exit 8（observed effort 不符）；已在凍結 changeset 前停下"
+    echo "[claude-review-safe] 錯誤：${REVIEW_SUBAGENT_TYPE} agent 定義的 effort 不是 xhigh，subagent 會以該檔位跑，finalize 必定 exit 8（observed effort 不符）；已在凍結 changeset 前停下"
     printf '%s\n' "$out" | while IFS=$'\t' read -r file effort; do
       [ -n "$file" ] && echo "  $file：effort=$effort"
     done
-    echo "  → 這份定義是舊版（consumer 尚未 propagate，或 update_policy pinned 在 xhigh 之前）：先 propagate／解除 pin 讓 ${REVIEW_SUBAGENT_TYPE}.md 的 effort 變成 ${REVIEW_EFFORT}，重開 session 後再跑 prepare"
+    echo "  → 這份定義是舊版（consumer 尚未 propagate，或 update_policy pinned 在 xhigh 之前）：先 propagate／解除 pin 讓 commit-0a-reviewer.md 的 effort 變成 xhigh，重開 session 後再跑 prepare"
   } >&2
   return 2
 }
@@ -189,8 +173,7 @@ review_subagent_prepare() {
     fallback_type="$REVIEW_SUBAGENT_TYPE"
   fi
   nonce="0a-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
-  # Fable 席省略 model：agent 定義的 frontmatter 釘死 claude-fable-5-2；`fable` 別名可能解到別一版。
-  if [ "$REVIEW_SEAT" = "opus" ]; then agent_model="opus"; else agent_model=""; fi
+  if [ "$REVIEW_SEAT" = "opus" ]; then agent_model="opus"; else agent_model="$REVIEW_SEAT"; fi
   prompt="$WORK_DIR/subagent-prompt.md"
   cat >"$prompt" <<PROMPT
 review-nonce: ${nonce}
@@ -219,14 +202,10 @@ PROMPT
     # 的上一輪列算回 Major（2026-10-12 mattpocock #1609 r3）。
     printf 'REVIEW_SUBAGENT_FINDINGS=%q\n' "${FINDINGS:-}"
     printf 'REVIEW_SUBAGENT_SEAT=%q\n' "$REVIEW_SEAT"
-    printf 'REVIEW_SUBAGENT_SEAT_REASON=%q\n' "${REVIEW_SEAT_REASON:-}"
     printf 'REVIEW_ROUND_LEDGER=%q\n' "${REVIEW_ROUND_LEDGER:-}"
-    printf 'REVIEW_ROUND_MODE=%q\n' "${REVIEW_ROUND_MODE:-}"
     printf 'REVIEW_ROUND_N=%q\n' "${REVIEW_ROUND_N:-}"
     printf 'REVIEW_ROUND_KIND=%q\n' "${REVIEW_ROUND_KIND:-}"
     printf 'REVIEW_ROUND_COUNTED=%q\n' "${REVIEW_ROUND_COUNTED:-}"
-    # 該輪要求的他席（gpt）：finalize 是另一個行程，靠它知道要收 GPT 席（runner 的 pid／status 在 WORK_DIR）。
-    printf 'REVIEW_ROUND_SEATS_REQUIRED=%q\n' "${REVIEW_ROUND_SEATS_REQUIRED:-}"
     printf 'REVIEW_ROUND_INCREMENT_BASE=%q\n' "${REVIEW_ROUND_INCREMENT_BASE:-}"
     printf 'REVIEW_ROUND_HEAD=%q\n' "${REVIEW_ROUND_HEAD:-}"
     printf 'REVIEW_ROUND_FILTER=%q\n' "${REVIEW_ROUND_FILTER:-}"
@@ -235,16 +214,12 @@ PROMPT
     printf 'ROUND_PART=%q\n' "${ROUND_PART:-1/1}"
   } >"$WORK_DIR/$REVIEW_SUBAGENT_STATE"
 
-  # GPT 席（有 seats_required 才起）：所有本地拒絕（帳號／agent 定義／brief 上限等）都已過，AGENT_CALL 即將印出——此時才背景啟動，
-  # 之前任何 exit 都不會白耗一次 codex；起了之後若 AGENT_CALL 印不出來，EXIT trap 的 review_gpt_seat_stop 會收掉 runner。
-  review_gpt_seat_start "$(clade_runtime vendor/scripts/oa-gpt-seat.ts)"
-
   node -e '
     const fs = require("fs")
     process.stdout.write("AGENT_CALL: " + JSON.stringify({
       subagent_type: process.argv[1],
       fallback_subagent_type: process.argv[4],
-      model: process.argv[2] || undefined,
+      model: process.argv[2],
       description: "commit 0-A review",
       run_in_background: false,
       prompt: fs.readFileSync(process.argv[3], "utf8"),
@@ -252,10 +227,6 @@ PROMPT
   ' "$agent_type" "$agent_model" "$prompt" "$fallback_type" || return 2
   echo "FINALIZE: bash \"$SCRIPT_DIR/claude-review-safe.sh\" finalize \"$WORK_DIR\""
   echo "[claude-review-safe] PREPARED（${REVIEW_SEAT} 席，subagent carrier）：照 AGENT_CALL 逐欄呼叫 Agent tool（fallback_subagent_type 不是 Agent 參數：只在 Agent tool 回報找不到 subagent_type 時，把 subagent_type 換成它、其餘欄位不動重派一次），回來後跑 FINALIZE。NEVER 自己轉述 subagent 的回覆當 verdict——verdict 只來自 finalize 的 stdout。" >&2
-  if [ "$REVIEW_SEAT" = "fable" ]; then
-    # stdout：oa-batches 把它跟 AGENT_CALL 一起印給 carrier（stderr 只進 batch-N.prep.err）。
-    echo "FABLE_FALLBACK: Fable reviewer 執行中失敗或限流（Agent 回報 rate limit／overloaded／額度耗盡／錯誤、沒有回覆，或安全分類器中止）時，NEVER 收這次的輸出，改派 Opus 5.5（effort: xhigh）。兩種情況：① Agent 回報限流或錯誤、沒留下 transcript——finalize 不會寫失敗標記（分不出「沒派」與「派了沒紀錄」），直接帶 CLAUDE_REVIEW_FABLE_FAILED='<Agent 回報的錯誤摘要>' 重跑同一條 prepare；② Agent 已跑出但輸出不完整（缺 Review Verdict、截斷）——跑 FINALIZE（exit 3），它會寫 6 小時有效的失敗標記並印 NEXT，再重跑同一條 prepare 自動改派 Opus。兩種都照新的 AGENT_CALL 派 Opus，再跑新的 FINALIZE；Fable 還沒派過就跑 FINALIZE 只會 exit 3、不寫標記，補派即可。"
-  fi
   # 成功的 prepare 把 WORK_DIR 交給 finalize：取消 EXIT 清理。殘留由 stamp（sessionId）
   # 交給 review-snapshot.ts reclaim 在本 session 結束後回收。
   trap - EXIT
@@ -380,14 +351,10 @@ review_subagent_finalize() {
   . "$dir/$REVIEW_SUBAGENT_STATE"
   # stderr：stdout 只放 verdict（oa-batches countVerdict／呼叫端 cat 的是 stdout），這行仍是 finalize 印出的第一行
   review_round_info_line >&2
-  # 席位由 prepare 決定（輪別、開關、池、admission），finalize 照 state 還原同一組常數；
-  # 顯式 CLAUDE_REVIEW_SEAT 與 state 不符照拒，state 裡不是 opus／fable 也拒（apply_seat）。
-  if [ -n "${CLAUDE_REVIEW_SEAT:-}" ] && [ "$REVIEW_SUBAGENT_SEAT" != "$CLAUDE_REVIEW_SEAT" ]; then
-    echo "[claude-review-safe] 錯誤：prepare 是 ${REVIEW_SUBAGENT_SEAT} 席，finalize 收到 CLAUDE_REVIEW_SEAT=${CLAUDE_REVIEW_SEAT}——同一次 review 的兩段 MUST 用同一席" >&2
+  if [ "$REVIEW_SUBAGENT_SEAT" != "$REVIEW_SEAT" ]; then
+    echo "[claude-review-safe] 錯誤：prepare 是 ${REVIEW_SUBAGENT_SEAT} 席，finalize 收到 CLAUDE_REVIEW_SEAT=${REVIEW_SEAT}——同一次 review 的兩段 MUST 用同一席" >&2
     return 2
   fi
-  review_subagent_apply_seat "$REVIEW_SUBAGENT_SEAT" || return 2
-  REVIEW_SEAT_REASON="${REVIEW_SUBAGENT_SEAT_REASON:-}"
   if [ "${CLAUDE_CODE_SESSION_ID:-}" != "$REVIEW_SUBAGENT_PARENT_SESSION" ]; then
     echo "[claude-review-safe] 錯誤：finalize 必須由跑 prepare 的同一個 Claude Code session 執行（prepare ${REVIEW_SUBAGENT_PARENT_SESSION}，現在 ${CLAUDE_CODE_SESSION_ID:-無}）——reviewer transcript 只在那個 session 底下" >&2
     return 2
@@ -409,7 +376,6 @@ review_subagent_finalize() {
       echo "  → 沒有樹就驗不了 snapshot drift，這份 verdict 不能收。用 review-snapshot.ts create 建快照、在裡面重跑 prepare／finalize，finalize 之後再 remove"
     } >&2
     # 這份 WORK_DIR 只能重新 prepare，不會再被 finalize 用到；不清就跟 TD-895 一樣累積。
-    review_gpt_seat_stop
     rm -rf "$WORK_DIR" "$WORK_DIR.stamp.json"
     return 2
   fi
@@ -424,36 +390,16 @@ review_subagent_finalize() {
     --subagents-dir "$subagents_dir" --nonce "$REVIEW_SUBAGENT_NONCE" \
     --prompt "$WORK_DIR/subagent-prompt.md" \
     --brief "$REVIEW_SUBAGENT_BRIEF" --model "$REVIEW_MODEL" \
-    --agent-type "$REVIEW_SUBAGENT_TYPE" --agent-type "$REVIEW_SUBAGENT_PLUGIN_TYPE" --effort "$REVIEW_EFFORT" --seat "$REVIEW_SEAT" --verdict-out "$verdict_out")"
+    --agent-type "$REVIEW_SUBAGENT_TYPE" --agent-type "$REVIEW_SUBAGENT_PLUGIN_TYPE" --effort xhigh --verdict-out "$verdict_out")"
   rc=$?
   reason="$(node -e 'try{process.stdout.write(JSON.parse(process.argv[1]).reason||"")}catch{}' "$result")"
 
   # 還沒派 Agent（或派錯 session）就跑 finalize：保留 WORK_DIR，讓同一份 brief 可以補派再收。
   if [ "$rc" -eq 3 ] && printf '%s' "$result" | grep -q '"found":0[,}]'; then
     echo "[claude-review-safe] RESULT: review failed（exit 3）— ${reason}；WORK_DIR 保留，照 prepare 的 AGENT_CALL 派 reviewer 後重跑 finalize，NEVER 當作通過" >&2
-    # transcript 還沒出現分不出「還沒派」與「派了但限流沒留下紀錄」，不寫 Fable 失敗標記（寫了會讓還沒派的人被誤導成改派 Opus）；
-    # 只有真的跑過而不完整的 transcript（下方 found>=1 的 exit 3）才標記。Agent 回報限流／錯誤時由呼叫端帶 CLAUDE_REVIEW_FABLE_FAILED 重跑 prepare。
-    if [ "${REVIEW_SEAT:-}" = fable ]; then
-      echo "[${REVIEW_SAFE_TAG:-claude-review-safe}] NEXT: Fable 席尚無 transcript（沒有失敗標記）——還沒派就照 AGENT_CALL 補派後重跑 finalize；Agent 已回報限流或錯誤才以 CLAUDE_REVIEW_FABLE_FAILED='<Agent 回報的錯誤摘要>' 重跑 prepare 改派 Opus 5.5（effort: xhigh）；NEVER 收沒經過 finalize 的輸出。" >&2
-    fi
     return 3
   fi
-  trap 'review_gpt_seat_stop; rm -rf "$WORK_DIR" "$WORK_DIR.stamp.json"' EXIT
-
-  # Fable 席沒拿到 verdict（transcript 不完整、沒有 Review Verdict 區段等 exit 3）＝Fable 失敗：寫標記讓下一次 prepare 自動改 Opus。
-  # 同一 nonce 有多份 transcript（found>1）是重複派工、不是 Fable 失敗，不標。WORK_DIR 這裡起會被 EXIT trap 刪掉。
-  local found_n
-  found_n="$(node -e 'try{process.stdout.write(String(JSON.parse(process.argv[1]).found??""))}catch{}' "$result")"
-  if [ "$rc" -eq 3 ] && [ "${found_n:-0}" -le 1 ] 2>/dev/null; then
-    review_fable_failed_next "${reason:-Fable reviewer 沒有交出完整 verdict}"
-  fi
-  # Fable 第一次 API 呼叫就被限流／overloaded 時，transcript 只有 model 為 <synthetic> 的錯誤訊息，核對器判「沒有任何帶 model 的
-  # assistant message」回 exit 8（不是 3）。這也是 Fable 沒跑成，同樣寫標記，否則重跑 prepare 又判回 Fable、一直重試。
-  # 只認這一種 exit 8（observed_models 為空）：看得到 model 但不符的 exit 8 是身分不符，不是 Fable 失敗。
-  if [ "$rc" -eq 8 ] && [ "${found_n:-0}" -le 1 ] 2>/dev/null \
-    && node -e 'try{const r=JSON.parse(process.argv[1]);process.exit(r.failed_check==="model"&&Array.isArray(r.observed_models)&&r.observed_models.length===0?0:1)}catch{process.exit(1)}' "$result"; then
-    review_fable_failed_next "Fable reviewer 沒有任何帶 model 的回覆（多半是第一次 API 呼叫就被限流或 overloaded）：${reason}"
-  fi
+  trap 'rm -rf "$WORK_DIR" "$WORK_DIR.stamp.json"' EXIT
 
   case "$rc" in
     0)
@@ -488,19 +434,11 @@ review_subagent_finalize() {
   esac
 
   review_verify_integrity
-  # Fable 席交出完整 verdict＝Fable 目前可用：清掉先前的失敗標記（例如過早 finalize 留下的），下一次 prepare 照常判席。
-  [ "$REVIEW_SEAT" = "fable" ] && { review_fable_failed clear >/dev/null 2>&1 || true; }
   verdict_sha="$(sha256sum "$verdict_out" | cut -d' ' -f1)"
-  # GPT 席（有 seats_required 才有）：record_and_register 內 Claude 席記完後等 runner 的結果（上限 CLADE_0A_GPT_WAIT_MIN，預設 45 分）並記帳，
-  # 再以整輪最終 passed 登記 staging baseline。這裡等完才返回，呼叫端（review-snapshot.ts remove）刪受審樹一定在 GPT 席跑完之後。
   review_record_round_and_register "$verdict_out" || return $?
   review_subagent_record_acceptance "$verdict_out"
   review_subagent_verify_findings "$verdict_out"
-  # receipt 的 exit_code 與實際 exit 一致：GPT 席缺席（未豁免）的輪以 18 結束
-  review_subagent_write_receipt "$(review_gpt_seat_exit_code)" "$result" "$verdict_sha"
-  review_emit_verdict "$verdict_out"
-  review_emit_ledger_final
-  # GPT 席缺席（未豁免）：Claude 席 verdict 照常印在 stdout，但以 exit 18 結束、印 RESULT／NEXT（不是通過）
-  review_gpt_seat_absent_exit || return $?
+  review_subagent_write_receipt 0 "$result" "$verdict_sha"
+  cat "$verdict_out"
   return 0
 }

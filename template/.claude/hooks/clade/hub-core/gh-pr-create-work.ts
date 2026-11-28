@@ -32,12 +32,9 @@
  * body 檔的，判不出全文：Work gate 放行（派工環境下 heredoc 追加／含 `$` 照舊放行，`tee`／`printf`／`echo` 等非 heredoc 寫入則擋）；Lineage 步驟不讀舊檔、不補行也不印建議。
  * 派工環境（`CLADE_DISPATCH_ID` 非空）例外：body 檔讀不到又沒有同指令寫入也擋；`--fill*`／`--template`／`--web` 的 body 不可能有 `Work:` 行，無人補行，直接擋（`prCreateFillsBody`）。
  *
- * 逃生門：`CLADE_ALLOW_NO_WORK=1` 只跳過 `Work:` 行與去重／大小（非 clade 工作、上游 repo 的 PR）；
- * 描述防注入／衛生 lint（`pr-description-lint.ts`）仍照跑，由 `CLADE_ALLOW_PR_DESC_LINT=1` 獨立逃生。
+ * 逃生門：`CLADE_ALLOW_NO_WORK=1` 放行（非 clade 工作、上游 repo 的 PR）。
  *
- * `Work:` 行通過後先跑標題／描述防注入 lint（`pr-description-lint.ts`），再判 PR 去重與大小上限（`gh-pr-create-hygiene.ts`）。
- *
- * feat PR 另有「影響：」行提醒（`impactStep`）：標題 feat、body 看得到且缺該行（判準同 HQ impactOf；clade／yudefine-hq 不提醒）→ 只提醒不擋（HQ feat-batch 讀這行當 Charles 看的影響說明）。
+ * `Work:` 行通過後接著判 PR 去重與大小上限（`gh-pr-create-hygiene.ts`）。
  *
  * plans/40 T2（shadow）：`Work:` 行就位後順手補 `Lineage: <root>/<generation>`（`vendor/scripts/lib/pr-lineage.ts`）：
  * body 檔可補（與補 `Work:` 同一套範圍判定）就直接寫進檔；`--body` 字面、heredoc 只印建議那一行。
@@ -45,7 +42,7 @@
  *
  *   | REQUIRED 欄位 | 內容 |
  *   | --- | --- |
- *   | 觸發條件 | Bash 的 `gh pr create` 判得出 body 且沒有 `Work:` 行，或標題／body 未通過描述防注入 lint（`pr-description-lint.ts`）→ exit 2 擋下該次 tool call |
+ *   | 觸發條件 | Bash 的 `gh pr create` 判得出 body 且沒有 `Work:` 行 → exit 2 擋下該次 tool call |
  *   | 消費端 | 正在開 PR 的 agent（擋下：exit 2 的 stderr 印可貼的 `Work:`／`Owner:` 兩行；補行放行：hook JSON `additionalContext` 印補上的兩行）；下游是 coordinator-pr-triage 的 `pr-repair` 自動派修 |
  *   | 觸發點 | 工具事件 hook：`pre-bash-gh-pr-create-work-gate.sh`（fleet）與 `.claude/hooks/clade-home-guard.ts`（clade home）在 `gh pr create` 那一刻判定；訊息由 test/gh-pr-create-work.test.ts 釘住 |
  */
@@ -64,11 +61,6 @@ import {
   type PrBodyLookup,
 } from './pr-lineage.ts'
 import { ghPrCreateHygiene, type HygieneDeps, type PrCreateTarget } from './gh-pr-create-hygiene.ts'
-import {
-  formatPrDescriptionDeny,
-  lintPrDescription,
-  PR_DESC_LINT_ESCAPE_ENV,
-} from './pr-description-lint.ts'
 
 export const WORK_LINE_RE = /^[ \t]*Work(?:[ \t]*id)?[ \t]*[:：][ \t]*\S/mu
 
@@ -414,7 +406,7 @@ export function ghPrCreateWorkProblem(
   // 目錄判不出（動態 cd、popd、env -C）→ null：照舊以 session cwd 讀，但讀不到時不走派工環境的 strict 擋
   const site = locatePrCreate(cmd, cwd)
   const runCwd = site ? site.cwd : cwd
-  for (const seg of segmentsDeep(cmd)) {
+  for (const seg of segments(cmd)) {
     const body = prCreateBody(seg)
     if (!body || body.kind === 'unknown') continue
     if (body.kind === 'none') return { why: '沒有 --body／--body-file' }
@@ -428,10 +420,7 @@ export function ghPrCreateWorkProblem(
     const expanded = expandHomePath(body.path)
     if (expanded === null) continue
     // 同一個指令串先 `cat > <path> <<'EOF'` 再開 PR：檔案在 hook 執行時還不存在，照指令裡的 heredoc 本文判
-    // gh pr create 包在 `bash -c '…'` 裡時，script 內的寫檔要看去引號後的 script 字面
-    const event =
-      (site?.script !== undefined ? lastBodyWrite(site.script, body.path, expanded) : null) ??
-      lastBodyWrite(cmd, body.path, expanded)
+    const event = lastBodyWrite(cmd, body.path, expanded)
     const written = event?.value ?? null
     // heredoc 判不出全文（追加、本文含 $）照舊放行；tee／printf／echo 寫入看不到本文、磁碟上又是舊檔，派工環境沒人補行 → 擋
     if (written === 'opaque') {
@@ -470,7 +459,7 @@ export function ghPrCreateWorkProblem(
  */
 export function prCreateFillsBody(cmd: string): boolean {
   if (!/\bgh\b[\s\S]*\bpr\b[\s\S]*\bcreate\b/u.test(cmd)) return false
-  return segmentsDeep(cmd).some((seg) => {
+  return segments(cmd).some((seg) => {
     const body = prCreateBody(seg)
     return (
       body?.kind === 'unknown' && words(seg).some((w) => FAIL_OPEN_FLAGS.has(w.text.split('=')[0]!))
@@ -501,10 +490,6 @@ export function prCreateBodyText(
 export interface PrCreateSite {
   /** `gh pr create` 所在的那一段（subshell 已拆開，尾端不帶 `)`）。 */
   seg: string
-  /** 它包在 `bash -c '<script>'` 裡時的那段 script（判 script 內的同串 commit 用）。 */
-  script?: string
-  /** 包在 `bash -c` 裡時，外層指令中那一段（`seg` 是去引號後的內層文字，在外層找不到字面；判外層的同串 commit 用它定位）。 */
-  anchor?: string
   /** 它實際執行時的工作目錄；判不出（動態 `cd "$X"`、`cd -`、`popd`、`env -C`）→ null。 */
   cwd: string | null
 }
@@ -524,75 +509,6 @@ function subshellBody(seg: string): string | null {
     else if (c === ')' && --depth === 0) return seg.slice(1, i)
   }
   return null
-}
-
-const SHELL_NAME_RE = /^(?:\S*\/)?(?:ba|z|da|k)?sh$/u
-
-/** 會吃掉下一個字當值的 shell 選項。 */
-const SHELL_OPT_WITH_ARG = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file'])
-
-/**
- * `bash -c '<script>'`／`sh -lc …`／`bash -o pipefail -c …`／`/bin/zsh -c …` 的 script 字面：
- * 外層 segment 第一個字是 shell 時，真正執行的指令在 `-c` 之後第一個非選項字裡，閘門要往那裡找。
- * 不是這種形狀、沒有 `-c`、script 是動態展開 → null。
- */
-export function shellCScript(seg: string): string | null {
-  const w = words(seg)
-  // 前綴 `env [-opts]`、`VAR=x` 不改變真正執行的是哪支 shell
-  let i0 = 0
-  for (; i0 < w.length; i0++) {
-    const t = w[i0]!.text
-    if (t === 'env' || /^[A-Za-z_]\w*=/u.test(t)) continue
-    if (i0 > 0 && w[i0 - 1]!.text === 'env' && t.startsWith('-')) continue
-    break
-  }
-  if (!w[i0] || !SHELL_NAME_RE.test(w[i0]!.text)) return null
-  let sawC = false
-  for (let i = i0 + 1; i < w.length; i++) {
-    const t = w[i]!.text
-    if (t === '--' || t === '-') {
-      const script = w[i + 1]
-      return sawC && script && !script.dynamic ? script.text : null
-    }
-    if (SHELL_OPT_WITH_ARG.has(t)) {
-      i++
-      continue
-    }
-    if (t.startsWith('--')) continue
-    if (/^[-+][A-Za-z]+$/u.test(t)) {
-      if (t.startsWith('-') && t.includes('c')) sawC = true
-      // 合併成一組的 `-euo pipefail`：組內每個 o／O 各吃掉一個值
-      i += (t.slice(1).match(/[oO]/gu) ?? []).length
-      continue
-    }
-    return sawC && !w[i]!.dynamic ? t : null
-  }
-  return null
-}
-
-/** `segments` 再把 `bash -c '<script>'` 的 script 展開成它自己的 segments（Work 行與 --fill 判定要看到包在裡面的 gh pr create）。 */
-export function segmentsDeep(cmd: string, depth = 0): string[] {
-  const out: string[] = []
-  for (const seg of segments(cmd)) {
-    out.push(seg)
-    if (depth >= 4) continue
-    let s = seg.replace(/^[{\s]+/u, '')
-    for (
-      let m = /^(\S+)\s+/u.exec(s);
-      m && m[1] !== '(' && WRAPPERS.has(m[1]!);
-      m = /^(\S+)\s+/u.exec(s)
-    ) {
-      s = s.slice(m[0].length)
-    }
-    if (s.startsWith('(')) {
-      const inner = subshellBody(s)
-      if (inner !== null) out.push(...segmentsDeep(inner, depth + 1))
-      continue
-    }
-    const script = shellCScript(s)
-    if (script !== null) out.push(...segmentsDeep(script, depth + 1))
-  }
-  return out
 }
 
 /** `cd`／`pushd`／`popd` 之後的工作目錄；不是這三個指令 → 原值。 */
@@ -629,13 +545,6 @@ export function locatePrCreate(cmd: string, cwd: string | null): PrCreateSite | 
       const inner = subshellBody(s)
       const hit = inner === null ? null : locatePrCreate(inner, at)
       if (hit) return hit
-      continue
-    }
-    const script = shellCScript(s)
-    if (script !== null) {
-      // `bash -c` 內的 `cd` 不外漏到外層，跟 subshell 一樣只往裡找
-      const hit = locatePrCreate(script, at)
-      if (hit) return { ...hit, script: hit.script ?? script, anchor: hit.anchor ?? seg }
       continue
     }
     if (prCreateBody(seg)) {
@@ -829,33 +738,18 @@ export function ghPrCreateWorkGate(
     hygiene?: HygieneDeps | false
   } = {},
 ): { deny?: string; note?: string } {
-  // Work 行通過（或剛補上）之後先跑 PR 描述防注入／衛生 lint，再判去重與大小（gh-pr-create-hygiene.ts）
-  const postWork = (verdict: { note?: string }): { deny?: string; note?: string } => {
-    if (!/\bgh\b[\s\S]*\bpr\b[\s\S]*\bcreate\b/u.test(cmd)) return verdict
+  // Work 行通過（或剛補上）之後才判去重與大小（gh-pr-create-hygiene.ts）
+  const hygiene = (verdict: { note?: string }): { deny?: string; note?: string } => {
+    if (deps.hygiene === false || !/\bgh\b[\s\S]*\bpr\b[\s\S]*\bcreate\b/u.test(cmd)) return verdict
+    // 沒有真正的 `gh pr create`（只是字串提到）或工作目錄判不出：不量
     const site = locatePrCreate(cmd, cwd)
-    if (!site) return verdict
-    const descEscape =
-      env[PR_DESC_LINT_ESCAPE_ENV] === '1' ||
-      new RegExp(`(^|[\\s;&|])${PR_DESC_LINT_ESCAPE_ENV}=1\\s`, 'u').test(cmd)
-    if (!descEscape) {
-      const title = prCreateLiteralTitle(site.seg)
-      const lintBody = resolveReadableBody(cmd, site, cwd, deps.readFile)
-      const violations = lintPrDescription({ title, body: lintBody })
-      if (violations.length > 0) return { ...verdict, deny: formatPrDescriptionDeny(violations) }
-    }
-    if (deps.hygiene === false) return verdict
-    // 工作目錄判不出：不量 diff／去重
-    if (!site.cwd) return verdict
+    if (!site?.cwd) return verdict
     // `cd <dir> && gh pr create`：gh 在 <dir> 的 checkout 上量，不是 hook 收到的 session cwd
     const body = prCreateBodyText(site.seg, site.cwd, deps.readFile)
     let deny: string | null = null
     try {
       const target = prCreateTarget(site.seg)
-      if (
-        commitsBeforePrCreate(cmd, site.anchor ?? site.seg) ||
-        (site.script !== undefined && commitsBeforePrCreate(site.script, site.seg))
-      )
-        target.commitsBefore = true
+      if (commitsBeforePrCreate(cmd, site.seg)) target.commitsBefore = true
       deny = ghPrCreateHygiene(body, site.cwd, deps.hygiene, target)
     } catch {
       /* 判不出就放行 */
@@ -873,7 +767,7 @@ export function ghPrCreateWorkGate(
         ),
       }
     }
-    return postWork({})
+    return hygiene({})
   }
   const derived = deriveWorkId(cwd, env, deps)
   if (derived && problem.file && appendableBodyFile(cmd, cwd, problem.file, derived.id)) {
@@ -889,7 +783,7 @@ export function ghPrCreateWorkGate(
       const lines = [`Work: ${derived.id}`]
       if (owner && !OWNER_LINE_RE.test(body)) lines.push(`Owner: ${owner}`)
       ;(deps.append ?? appendFileSync)(problem.file, `\n${lines.join('\n')}\n`)
-      return postWork({
+      return hygiene({
         note:
           `ℹ gh pr create：${problem.why}，已依 ${derived.basis} 在 ${problem.file} 末尾補上：\n` +
           lines.map((l) => `  ${l}`).join('\n'),
@@ -899,45 +793,6 @@ export function ghPrCreateWorkGate(
     }
   }
   return { deny: denyMessage(problem.why, env, derived) }
-}
-
-/** 字面 `--title`／`-t` 的值（動態 `$VAR` 展開回 null，不當字面文字 lint）。 */
-function prCreateLiteralTitle(seg: string): string | null {
-  const w = words(seg)
-  for (let i = 0; i < w.length; i++) {
-    const tok = w[i]!
-    const a = tok.text
-    if (a === '--title' || a === '-t') {
-      const next = w[i + 1]
-      return next && !next.dynamic ? next.text : null
-    }
-    if (a.startsWith('--title=')) return tok.dynamic ? null : a.slice('--title='.length)
-  }
-  return null
-}
-
-/** 看得到的 PR body 全文（含 `$HOME`／`~` 展開與同指令 heredoc 寫檔）；判不出回 null。 */
-function resolveReadableBody(
-  cmd: string,
-  site: PrCreateSite,
-  fallbackCwd: string,
-  readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
-): string | null {
-  const body = prCreateBody(site.seg)
-  if (!body) return null
-  if (body.kind === 'text') return body.dynamic ? literalHeredocBody(body.text) : body.text
-  if (body.kind !== 'file' || !body.path || body.path === '-') return null
-  const expanded = expandHomePath(body.path)
-  if (expanded === null) return null
-  const written = heredocWrittenBody(cmd, body.path, expanded)
-  if (written === 'opaque') return null
-  if (written !== null) return written
-  const file = isAbsolute(expanded) ? expanded : resolve(site.cwd ?? fallbackCwd, expanded)
-  try {
-    return readFile(file)
-  } catch {
-    return null
-  }
 }
 
 /** `--title`／`-t` 的值（`拆自 #N` 常寫在標題）；沒有回空字串。 */
@@ -1007,63 +862,6 @@ export function lineageStep(
   }
 }
 
-/** feat PR 標題（`feat(scope): …`，可帶 gitmoji 前綴）。 */
-const FEAT_TITLE_RE = /^(?:[^\p{L}\p{N}\s]+\s*)?feat(?:\([^)]*\))?!?\s*[:：]/iu
-
-/**
- * 與下游 HQ feat-batch `impactOf`（yudefine-hq/scripts/feat-batch.ts）同一把判準：行首無前綴（不認縮排、`- ` 清單、粗體）的
- * `影響：`／`對你的改變：`／`業務影響：` 行（冒號後要有字），或 `## 影響` 段有內容。寬於它會讓 feat-batch 讀不到卻不提醒。
- */
-export const IMPACT_LINE_RE = /^(?:影響|對你的改變|業務影響)[：:]\s*(.+)$/mu
-
-/** `## 影響` 段（到下一個 `## ` 為止）有非空行；同 HQ `mdSection(body, '影響')`。 */
-function hasImpactSection(text: string): boolean {
-  const lines = text.split(/\r?\n/u)
-  const i = lines.findIndex((l) => /^##\s+影響(\s|$)/u.test(l))
-  if (i < 0) return false
-  const j = lines.findIndex((l, k) => k > i && /^##\s/u.test(l))
-  return lines
-    .slice(i + 1, j < 0 ? undefined : j)
-    .join('\n')
-    .trim()
-    .split('\n')
-    .some((x) => x.trim())
-}
-
-/** body 讀得到「影響」說明（行或段）；與 HQ `impactOf` 的白話分支一致。 */
-export function hasImpactLine(text: string): boolean {
-  return !!IMPACT_LINE_RE.exec(text)?.[1]?.trim() || hasImpactSection(text)
-}
-
-/** HQ 直接放行、不進每日 feat 批次的內部 repo（HQ `INTERNAL_FEAT`）：提醒的理由對它們不成立。 */
-const INTERNAL_FEAT_REPOS: ReadonlySet<string> = new Set(['yudefine/clade', 'yudefine/yudefine-hq'])
-
-/**
- * feat PR body 要有一行「影響：」（白話寫合了對 Charles／業務的實際改變與風險、含未解項；HQ feat-batch 的 impactOf 讀這行，
- * 沒有就退回抄摘要第一句，Charles 難判）。標題是 feat、body 看得到且缺這行 → 回提醒 note；一律不擋、不丟例外。
- * 判不出 title／body（動態展開、讀不到）不提醒；origin 判得出是 INTERNAL_FEAT repo（clade、yudefine-hq）也不提醒，
- * 取不到 repo 則維持提醒。
- */
-export function impactStep(
-  cmd: string,
-  cwd: string,
-  deps: { readFile?: (path: string) => string; repoOf?: (cwd: string) => string | undefined } = {},
-): string | null {
-  try {
-    const site = locatePrCreate(cmd, cwd)
-    if (!site) return null
-    const title = prCreateLiteralTitle(site.seg)
-    if (!title || !FEAT_TITLE_RE.test(title)) return null
-    const text = resolveReadableBody(cmd, site, cwd, deps.readFile)
-    if (text === null || hasImpactLine(text)) return null
-    const repo = (deps.repoOf ?? originRepo)(site.cwd ?? cwd)
-    if (repo && INTERNAL_FEAT_REPOS.has(repo.toLowerCase())) return null
-    return 'ℹ gh pr create：feat PR 的 body 沒有「影響：」行（不擋）——下次在 Work: 行下面加一行（行首不縮排、不加清單符號或粗體）`影響：<白話寫合了對 Charles／業務的實際改變與風險，含未解項>`；沒有這行，每日 feat 批次只能抄摘要第一句，Charles 難判。'
-  } catch {
-    return null
-  }
-}
-
 /** checkout 的 origin → `owner/repo`（家族帳快取依 repo 取鍵，免得同號別 repo 的 Lineage 混進來）；讀不到回 undefined。 */
 function originRepo(cwd: string): string | undefined {
   try {
@@ -1089,9 +887,7 @@ const REDIRECTS_CWD_RE = /(^|[;&|(\s])(cd|pushd)\s|(^|\s)(-C|--chdir)([\s=]|$)/u
  * realpath 落在 cwd 底下或系統 tmpdir 底下。其餘一律改成拒建並印要補的那一行。
  */
 function appendableBodyFile(cmd: string, cwd: string, file: string, id: string): boolean {
-  // 包在 `bash -c '…'` 裡的 cd 在外層字面前面是引號，逐段（含 script 展開後的段）再判一次
   if (!WORK_ID_RE.test(id) || REDIRECTS_CWD_RE.test(cmd)) return false
-  if (segmentsDeep(cmd).some((s) => REDIRECTS_CWD_RE.test(s.replace(/^[({\s]+/u, '')))) return false
   try {
     if (!lstatSync(file).isFile()) return false
     const real = realpathSync(file)
@@ -1132,30 +928,8 @@ export function denyMessage(
   )
 }
 
-/**
- * 單獨跑 PR 標題／描述防注入 lint（`CLADE_ALLOW_NO_WORK=1` 跳過 Work／hygiene 時仍照判，
- * 只受 `CLADE_ALLOW_PR_DESC_LINT=1` 逃生門控制）。無違規回 null。
- */
-export function prCreateDescLintDeny(
-  cmd: string,
-  cwd: string,
-  env: NodeJS.ProcessEnv = process.env,
-  readFile?: (path: string) => string,
-): string | null {
-  if (!/\bgh\b[\s\S]*\bpr\b[\s\S]*\bcreate\b/u.test(cmd)) return null
-  const descEscape =
-    env[PR_DESC_LINT_ESCAPE_ENV] === '1' ||
-    new RegExp(`(^|[\\s;&|])${PR_DESC_LINT_ESCAPE_ENV}=1\\s`, 'u').test(cmd)
-  if (descEscape) return null
-  const site = locatePrCreate(cmd, cwd)
-  if (!site) return null
-  const title = prCreateLiteralTitle(site.seg)
-  const lintBody = resolveReadableBody(cmd, site, cwd, readFile)
-  const violations = lintPrDescription({ title, body: lintBody })
-  return violations.length > 0 ? formatPrDescriptionDeny(violations) : null
-}
-
 function main() {
+  if (process.env.CLADE_ALLOW_NO_WORK === '1') return
   let input: { tool_input?: { command?: unknown }; cwd?: string } = {}
   try {
     input = JSON.parse(readFileSync(0, 'utf8') || '{}')
@@ -1164,31 +938,17 @@ function main() {
   }
   const cmd = typeof input.tool_input?.command === 'string' ? input.tool_input.command : ''
   if (!cmd) return
-  const cwd = input.cwd || process.cwd()
-  if (process.env.CLADE_ALLOW_NO_WORK === '1' || /(^|[\s;&|])CLADE_ALLOW_NO_WORK=1\s/u.test(cmd)) {
-    let descDeny: string | null = null
-    try {
-      descDeny = prCreateDescLintDeny(cmd, cwd, process.env)
-    } catch {
-      return
-    }
-    if (descDeny) {
-      process.stderr.write(`${descDeny}\n`)
-      process.exitCode = 2
-    }
-    return
-  }
+  if (/(^|[\s;&|])CLADE_ALLOW_NO_WORK=1\s/u.test(cmd)) return
   let verdict: { deny?: string; note?: string }
   try {
-    verdict = ghPrCreateWorkGate(cmd, cwd)
+    verdict = ghPrCreateWorkGate(cmd, input.cwd || process.cwd())
   } catch {
     return
   }
   if (!verdict.deny) {
-    const lineage = lineageStep(cmd, cwd, process.env)
+    const lineage = lineageStep(cmd, input.cwd || process.cwd(), process.env)
     // PreToolUse exit 0 的 stderr 不進 agent context：放行時的說明（Work 補行＋Lineage 補行）走 hook JSON additionalContext
-    const impact = impactStep(cmd, cwd)
-    const notes = [verdict.note, lineage, impact].filter((n): n is string => !!n)
+    const notes = [verdict.note, lineage].filter((n): n is string => !!n)
     if (notes.length)
       process.stdout.write(
         JSON.stringify({

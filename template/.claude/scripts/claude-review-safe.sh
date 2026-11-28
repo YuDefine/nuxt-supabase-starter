@@ -1,37 +1,23 @@
 #!/usr/bin/env bash
-# claude-review-safe.sh — commit 0-A 的 Claude 席：Claude Fable 5.2（effort: high）或 Opus 5.5（effort: xhigh）
-# fresh-context child（`code-review-opus` 列，列內允許兩組 model／effort；兩條 carrier 都走同一套判席）。
-# 席位判定與開關見 rules/core/agent-routing.routing-table.md § commit 0-A 雙審席位；依輪別分席：
-#   discovery／independent（完整審查輪）→ 開關（CLADE_0A_FABLE／0a-fable.on）開、admission 過、全池 runway 夠 → Fable 5.2 effort high；
-#     有生效的 Fable 專用帳號時不看全池 runway（Fable 坐專用帳號自己的額度），herdr carrier 的 admission 走 pane 席判準（resolve 帶 --carrier）；
-#     其餘（開關關、無專用帳號且池低、admission 擋、讀不到）一律 Opus 5.5 effort xhigh。
-#   verify／base-check（修補複審）→ 本輪增量 ≤ 原 diff（該 PR 第一個完整輪）行數的一半：Opus 5.5 effort xhigh；
-#     超過一半：同完整輪判法（Fable 再審一次）。原 diff 行數讀不到＝當小增量＝Opus。
-#   判法在 vendor/scripts/lib/review-seat.ts（resolve --round-kind … --increment-lines … --original-lines …；純函式、本機判、
-#   不轉送、不記全域換席帳）；行數由輪數 ledger（lib/review-common.sh）的 open 輸出 original_lines／increment_lines 提供。
-#   FABLE_DEFAULT_ON 仍是 false：沒人打開開關時行為與只有 Opus 一席完全相同。
-#   CLAUDE_REVIEW_SEAT=opus 釘住 Opus（不判席）；CLAUDE_REVIEW_SEAT=fable 不收（席位由輪別與開關判，不能手動指定 Fable）。
-#   Fable 失敗時退回 Opus：subagent carrier 在 finalize 沒拿到 Fable verdict（exit 3）時寫「Fable 失敗標記」（review-seat.ts fable-failed，
-#   鍵＝輪數 ledger＋head＋part、6 小時有效），下一次 prepare 讀到就強制 Opus，不靠呼叫端帶 CLAUDE_REVIEW_FABLE_FAILED（仍可手動帶）；
-#   Herdr carrier 在 helper 回 account_unavailable（派工前 admission 擋、額度耗盡）時 wrapper 自動改 Opus 重派一次，
-#   派出去後沒拿到 verdict（限流／中斷／預算用盡）則寫同一個標記並印 NEXT，重跑同一指令會改 Opus。
-#   每筆 ledger entry 記實際用的 model／effort；ROUND／REPORT 行印「Claude 席：Fable 5.2 effort high｜Opus 5.5 effort xhigh（原因）」。
+# claude-review-safe.sh — commit 0-A 唯一合格 reviewer：Claude Opus 5.5（effort: xhigh）
+# fresh-context child（`code-review-opus` 列；2026-09-24 Charles 拍板撤掉 Astra 與
+# Fable 兩席——「通常一定是 Astra 先耗盡」，Fable 所有用途禁用）。
 #
 # 這是 codex-review-safe.sh 的 sibling：同一套 changeset 凍結、budget 篩選、
 # prompt 契約、`## Review Verdict` 輸出格式、worktree 完整性檢查與 RESULT/exit
 # code 語義（共用 lib/review-common.sh），carrier 是 Claude subagent（prepare／
 # finalize）或 Herdr create-only Claude child。
 #
-# 沒有跨模型備援席：Opus 額度耗盡（exit 4）或量不到（exit 11）時 gate 保持未完成，
-# NEVER 改派 Opus／Fable 以外的模型、NEVER 主線自審補位（agent-routing.md § commit 0-A reviewer）。Fable → Opus 是同一席內的退回，不是備援。
+# 沒有備援席：Opus 額度耗盡（exit 4）或量不到（exit 11）時 gate 保持未完成，
+# NEVER 改派其他模型、NEVER 主線自審補位（agent-routing.md § commit 0-A reviewer）。
 #
 # 派工形狀（每一項都由機制鎖死，不靠約定）：
-#   node herdr-session-handoff.ts --cwd <repo> --label commit-0a-<opus|fable>-review \
-#     --prompt-file <prompt> --launcher cc --model <claude-opus-5-5|claude-fable-5-2> --effort <xhigh|high> \
+#   node herdr-session-handoff.ts --cwd <repo> --label commit-0a-opus-review \
+#     --prompt-file <prompt> --launcher cc --model claude-opus-5-5 --effort xhigh \
 #     --route routing-table --tier-basis table-row --table-row code-review-opus \
 #     --coordinate --bounded-leaf
 #   --table-row 讓 helper 對照 NATIVE_TABLE_ROW_POLICIES 機械拒絕任何非
-#   (opus/xhigh｜fable/high)＋readonly 的偏離（pi-routing-policy.ts NATIVE_TABLE_ROW_ALTERNATES）；family ceiling（opus ≤ medium）對本列有明文例外（列層級 xhigh，出處見 routing table）。
+#   opus/xhigh/readonly 的偏離；family ceiling（opus ≤ medium）對本列有明文例外（列層級 xhigh，出處見 routing table）。
 #   launcher 每次顯式傳（CLAUDE_REVIEW_LAUNCHER=cc|cc2，不給預設；缺值或非 cc|cc2 在派工前
 #   exit 2、helper 零呼叫），account_unavailable 由 helper 內建的帳號 fallback 承接。
 #   --bounded-leaf（TD-1105）讓 dispatched worker（帶 CLADE_DISPATCH_ID）也能開這一格：
@@ -84,7 +70,7 @@
 #
 # Exit code 與 codex-review-safe.sh 同一套判讀：
 #   0  verdict 上 stdout（完整性＋身分皆過）
-#   2  本地用法／依賴錯誤（非 xhigh effort、--findings 壞檔、helper 不存在、CLADE_HOME review runtime 有未 commit 改動、working-tree 模式但本 branch 已有 open PR）
+#   2  本地用法／依賴錯誤（非 xhigh effort、--findings 壞檔、helper 不存在、CLADE_HOME review runtime 有未 commit 改動）
 #   3  Opus 席 review 未跑成（transport、completion_failed、無 verdict 檔、
 #      coordination 逾時）——reviewer 不可用，gate 維持 pending
 #   4  account_unavailable——本 0-A 席不可用的逐字證據，gate 維持 pending；stderr 另印
@@ -112,24 +98,15 @@
 #      finalize；本地拒絕，未呼叫 Herdr helper
 #   13 不需再審（輪數 ledger）：同內容同一批已有 verdict，或上一輪通過且之後累計增量未達
 #      重驗門檻（≤50 行且 <5 檔）——0-A 證據沿用那一輪，review 沒跑
-#   （14、15 已不使用）輪數上限只通知不擋：超過 5 輪 prepare 照開輪，印 CAP-NOTICE（要通知主管與 Charles）；3 輪沒過另印 SPLIT-ADVICE（只建議拆小）
+#   14 輪數上限：同一份改動第 6 輪，review 沒跑——同一張 PR 重想做法＋增量審（送主管代答 rounds grant --scope increment），NEVER 關單重開、預設拆單、刪 ledger 重置
 #   17 Code Mode session（CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 為真）誤用 prepare——子代理跑 REPL、finalize 讀不懂；
 #      改走無子命令的 Herdr carrier（帶 CLAUDE_REVIEW_LAUNCHER），review 沒跑、不記輪
-#   18 GPT 席缺席（未豁免）——開了 GPT 席（CLADE_0A_GPT／主持機開關檔）的輪，codex 找不到／未登入／額度／逾時／沒有 verdict 時：Claude 席 verdict 已記帳並照常印在
-#      stdout，但要求的席位未到齊、本輪不算通過；RESULT／NEXT 印原因與出口（rounds waive-seat 豁免缺席，或 push 新 head：缺席輪照算計數輪、
-#      下一輪審完整 diff、GPT 席重審）。oa-batches finalize 判 route=gpt-absent。已 waive-seat 豁免的輪不回 18。GPT 席有 Critical／Major 時則併進 stdout 的 Review Verdict（行尾「（GPT 席）」），exit 0。
-#      開了 GPT 席的輪 finalize／harvest 會等 GPT 席交結果（上限 CLADE_0A_GPT_WAIT_MIN×批數，預設每批 45 分：各批 runner 共用 codex 鎖排隊跑）：呼叫端 MUST 背景執行或把 timeout 設到上限以上；
-#      前景逾時（TERM）時 wrapper 收掉 runner、把該批記成缺席（被中斷）、照常走完記帳。
-#   19 送審內容不是這張 PR 的檔（PR 模式）：受審樹 changeset 有比較基準→PR head 沒改的檔（典型是 pnpm install 產生的 .claude 投影漂移），
-#      或 PR 檔內容不等於 PR head——印檔名與還原指令，沒開輪、輪數不動；還原後重跑。一致時 ledger 輪記 files／files_match:true
-#   23 狀態列對到不只一條欠交代（Claude 席 record 退件）：verdict 沒記帳、不算一輪、不印 verdict；RESULT／NEXT 列出候選 (F-…)。
-#      出口是重派 reviewer（新的一次審查）要求帶 (F-…) 標記，finalize 重跑同一份 transcript 必然再得 23
 #
 # 輪數 ledger（判定表在 lib/review-common.sh § 0-A 輪數 ledger）：每次開審前判輪，第 2 輪起
 # 自動帶上一輪 verdict 進驗證模式；verdict 通過完整性與身分核對後才記進 ledger。
 #
 # Usage（[PR 旗標]＝--pr-branch <b> --pr-head <sha> --pr-base <merge-base> [--part n/N]
-#  --pr-number <n>（PR 模式必帶，缺了 exit 2 拒跑：輪數依 PR 號分段，重用 branch 名的新 PR 不繼承舊輪）
+#  [--pr-number <n>]（輪數依 PR 號分段，重用 branch 名的新 PR 不繼承舊輪）
 #  [--pr-filter <desc>]（這一輪只審篩選子集：收齊也不算通過，merge-queue 不認）
 #  [--part-files <sha256>]（該批檔案清單 hash：同 head 沿用某批 verdict 前比對，批界位移就重審該批）
 #  [--pr-independent yes]（本 head 已通過時另開獨立輪：新 reviewer、不帶前輪 findings、審完整 diff），
@@ -140,7 +117,7 @@
 #   .claude/scripts/claude-review-safe.sh prepare [xhigh] [--findings <prior verdict file>] [PR 旗標]
 #   .claude/scripts/claude-review-safe.sh finalize <work-dir>
 #       subagent carrier——Claude Code 主線（Code Mode session 除外）MUST 用這條：prepare 印 AGENT_CALL，主線照它派
-#       commit-0a-reviewer（Fable 席是 commit-0a-reviewer-fable）subagent，再跑 finalize 取 verdict。流程與核對全文在
+#       commit-0a-reviewer subagent，再跑 finalize 取 verdict。流程與核對全文在
 #       lib/review-subagent.sh 檔頭。
 #   逐條驗收項影子（plans/40 T4，只記帳、不進通過條件）：prepare 從 CLAUDE_REVIEW_ACCEPTANCE_FILE（工單）或
 #   CLADE_DISPATCH_ID 的派工單抓驗收項接在 brief 最後，reviewer 多交 `## Acceptance Verdict` 表，finalize 記影子帳；
@@ -151,25 +128,26 @@
 #       輪數 ledger 查詢（JSON）：oa-batches 切批前 plan（covered 時 cover 落記錄）、merge-queue 合併前 passed
 #       plan／cover／carry-over 是重度子命令，先排 flock 並行槽：CLADE_ROUNDS_MAX_PARALLEL（預設 2）、排隊上限 CLADE_ROUNDS_SLOT_WAIT_S（預設 20，須小於呼叫端 30s timeout）；
 #       排不到槽 exit 75（EX_TEMPFAIL，stdout 無 JSON），呼叫端 MUST 當成判不出。CLADE_ROUNDS_OWNER_PID＝呼叫者自報的 pid：它死了 wrapper 的 watchdog 收掉 node 子樹
-#   .claude/scripts/claude-review-safe.sh rounds waive-seat --mode pr --branch <b> --pr-number <n> --round <n> --head <sha> --seat gpt --by manager|charles --evidence <出處（至少 8 字）>
-#       豁免某一輪「GPT 席缺席」（codex 未登入／額度／逾時等）：只解缺席，GPT 席已報的 Critical／Major 照 adjudicate 走。
-#       只豁免此刻缺席的批（快照批號＋批檔案清單）；之後才審的批要再豁免一次；此刻沒有缺席就拒收。
-#       --head 必帶，與該輪現在的 head 不同就拒收（沒收齊的輪換 head 會同輪號重開，舊 head 的豁免不能套到新 head）。
-#   .claude/scripts/claude-review-safe.sh rounds seat-absent --mode pr --branch <b> --pr-number <n> --round <n> --part <i/N> --head <sha> --reason <原因> [--opened-at <t>] [--part-files <hash>]
-#       記某批 GPT 席缺席（逾時／未登入等；手動補記，或由呼叫端帶 --ledger 記）：該批 seats_missing、整輪不算通過；之後 record --seat gpt 補到 verdict 會換掉它。
-#   .claude/scripts/claude-review-safe.sh rounds grant|revoke-grant …（已退場）
-#       印「grant 已退場：輪數上限只通知不擋」、exit 0、不寫 ledger；舊 ledger 的 grants 紀錄照讀不刪（稽核）。輪數上限（5）只通知：prepare 印 CAP-NOTICE、ledger.cap_notices[] 記一筆；3 輪沒過另印 SPLIT-ADVICE（只建議拆小）
+#   .claude/scripts/claude-review-safe.sh rounds grant --mode pr --branch <b> --pr-number <n> --by manager|charles --evidence <出處> [--scope increment|full] [--kind independent|verify]
+#       主管（--by manager；supervisor／主管 是舊名）或 Charles 授權的單 PR 例外輪：append 一筆 grant 進 ledger，該 PR 段上限＋1（只在已撞上限時收；
+#       --scope increment（預設，只審增量）｜full（整份重審）寫進 grant 紀錄；evidence 缺、by 不是 manager／charles、scope 不合法、PR 號對不上一律 exit 2）。這是放寬上限的唯一入口，沒有 env／旗標替代
+#       --kind（可省）：例外輪輪種由 scope 決定，full→independent（prepare 必開獨立輪；開不出 exit 15 且 grant 不消耗）、increment→verify；與 scope 不一致 exit 2
+#       每張 PR 最多 2 張；第 3 張只收 --scope full、只給高風險 PR（簽發者確認），且例外輪已用完、現 head 已有 1 輪不帶篩選的完整審查、最近兩輪皆 0 Critical／0 Major 三條件同時成立；第 4 張一律拒
+#   .claude/scripts/claude-review-safe.sh rounds grant --mode worktree --branch <b> --base <HEAD sha> --by manager|charles --evidence <出處> [--scope increment]
+#       working-tree 模式（/commit、HQ 直推 main，沒有 PR 號）的 exit 14 出口：key＝ledger 的 branch＋base（與 prepare 開輪同一把；exit 14 的 NEXT 印整條現成指令），grant 記 mode:'worktree'／branch／base（pr:null）；
+#       授權約束同 PR 模式（只在撞上限時收、一張放寬一輪、每份 ledger 最多 2 張、evidence 必填、by 只收 manager／charles）；只收 --scope increment（working-tree 沒有獨立輪，full／--kind independent exit 2）；revoke-grant 仍只限 PR 模式
+#   .claude/scripts/claude-review-safe.sh rounds revoke-grant --mode pr --branch <b> --pr-number <n> --by supervisor|charles --reason <原因> [--granted-at <ISO>]
+#       主管或 Charles 撤銷一張還沒開出例外輪的 grant（append 進 ledger.grant_revocations，可稽核）：舊 scope=full grant 因前輪有未解 Critical／Major 開不出獨立輪的死結用它解，撤銷後可再簽 --scope increment 開 verify 輪；已被消耗的 grant 撤不掉（exit 2）
 #   .claude/scripts/claude-review-safe.sh rounds reopen --mode pr --branch <b> --pr-number <n> --head <sha> --by supervisor|charles --evidence <出處>
 #       主管或 Charles 要求在該 head 開一輪完整審查（covered／已通過／沒有通過輪都可）：append 請求進 ledger，下一次 prepare 開 kind=independent 的輪，受輪數上限管
 #   .claude/scripts/claude-review-safe.sh rounds findings --mode pr --branch <b> [--pr-number <n>] [--round <n>] [--part <i/N>]
-#       唯讀：列出該輪各批 verdict 實際被計數的 finding、fid、指紋與裁決狀態
-#   .claude/scripts/claude-review-safe.sh rounds adjudicate --mode pr --branch <b> --pr-number <n> --round <n> [--part <i/N>] --finding <fid（F-…）或指紋> --verdict act|dismiss|false-positive|out-of-diff --by <裁決者> --evidence <證據> [--base <當下 merge-base> --head <PR head>]   # 每則 Critical／Major 落 Act／Dismiss；--all-undisposed yes 配 act 一次記完（與 --finding 互斥）；out-of-diff（只收 Major、人給的裁決）必帶 --base／--head：--head 要是該 PR 在 ledger 上的 head、--base 要是 BASE_REF 與 head 當下的 merge-base、finding 所有位置都不在 base→head 的 diff 才收
+#       唯讀：列出該輪各批 verdict 實際被計數的 finding、指紋與裁決狀態
+#   .claude/scripts/claude-review-safe.sh rounds adjudicate --mode pr --branch <b> --pr-number <n> --round <n> [--part <i/N>] --finding <指紋> --verdict act|dismiss|false-positive|out-of-diff --by <裁決者> --evidence <證據> [--base <當下 merge-base> --head <PR head>]   # 每則 Critical／Major 落 Act／Dismiss；--all-undisposed yes 配 act 一次記完（與 --finding 互斥）；out-of-diff（只收 Major、人給的裁決）必帶 --base／--head：--head 要是該 PR 在 ledger 上的 head、--base 要是 BASE_REF 與 head 當下的 merge-base、finding 所有位置都不在 base→head 的 diff 才收
 #       主線／主管對某條 reviewer Critical／Major 落處置：append 進該輪該批 adjudications（act＝成立，不改計數；dismiss＝假 Major，扣 blocking），gate 以「原始 Critical＋Major 減已裁決 Major」判定
-#       （只剩假 Major 的輪＝通過，不再逼出下一輪）；沒有裁決紀錄的 Major 照舊計入。處置紀錄記 fid 與指紋，對 finding 以 fid 相符為準（沒記 fid 的舊紀錄退回指紋）。Critical 的 dismiss 只留紀錄、不扣計數；fid／指紋對不上、缺 by／evidence、
+#       （只剩假 Major 的輪＝通過，不再逼出下一輪）；沒有裁決紀錄的 Major 照舊計入。Critical 的 dismiss 只留紀錄、不扣計數；指紋對不上、缺 by／evidence、
 #       by 是 reviewer 自己、重複裁決一律 exit 2 且不寫 ledger。原始計數與 verdict 檔不動
 #   .claude/scripts/claude-review-safe.sh rounds coverage --mode pr --branch <b> --pr-number <n>   # 唯讀：處置覆蓋率
-# 呼叫端的 effort 引數只接受 xhigh（沿用既有呼叫形；Opus 席的檔位，Routing Table `code-review-opus` 列的列層級例外，出處見該列）。
-# 實際檔位由席位決定：Opus 席 xhigh、Fable 席 high，呼叫端不能指定——引數不是席位選擇器。
+# effort 只接受 xhigh——0-A review 席是 Opus 5.5（effort: xhigh）（Routing Table `code-review-opus` 列的列層級例外，出處見該列）；
 # 舊呼叫端的 `medium` 當過渡別名：stderr 印出改名通知後以 xhigh 執行（不是靜默抬檔）；high/max/其他值由 wrapper 直接拒絕（exit 2）。
 
 set -uo pipefail
@@ -242,14 +220,12 @@ case "${1:-}" in
     # 輪數 ledger 的查詢（oa-batches 切批前、merge-queue 合併前用）；寫入只發生在開審、收 verdict，
     # 以及 cover（判定為 covered 時把 head 記成通過輪的 covered_heads，merge-queue 只認記錄）。
     # carry-over：PR 只併主線、自身 patch 不變時把本 head 記成通過輪的 covered_heads（嚴格零容忍，見 review-common.sh）。
-    # grant／revoke-grant 已退場：印提示、exit 0、不寫 ledger（輪數上限只通知不擋）。
-    # GPT 席（開關 CLADE_0A_GPT／主持機開關檔，預設 off；開著的輪 ledger 記 seats_required=['gpt']）：seat-absent 記某批 GPT 席缺席（finalize／harvest 在 GPT 席沒結果時呼叫，也可手動補記）；
-    # waive-seat 由主管／Charles 豁免「GPT 席缺席」（只解缺席、不解 GPT 的 Critical／Major）。
+    # grant 是唯一的人類授權寫入：Charles 授權的例外輪留紀錄在 ledger.grants；revoke-grant 撤銷未消耗的 grant（append ledger.grant_revocations）。
     # adjudicate 把主線／主管對 Critical／Major 的處置（Act 或 Dismiss）記進該輪該批（只疊在原始計數上，不改計數；只有 Major 的 Dismiss 扣 blocking）；findings 唯讀列出可處置的指紋；coverage 唯讀算處置覆蓋率。
     shift
     case "${1:-}" in
-      plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|findings|adjudicate|coverage|seat-absent|waive-seat) ;;
-      *) echo "[claude-review-safe] 錯誤：rounds 只接受 plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|findings|adjudicate|coverage|seat-absent|waive-seat；收到 ${1:-<空>}" >&2; exit 2 ;;
+      plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|findings|adjudicate|coverage) ;;
+      *) echo "[claude-review-safe] 錯誤：rounds 只接受 plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|findings|adjudicate|coverage；收到 ${1:-<空>}" >&2; exit 2 ;;
     esac
     # shellcheck source=lib/review-common.sh
     . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/review-common.sh"
@@ -270,8 +246,7 @@ esac
 if [ "$CARRIER_MODE" = "prepare" ] && [ -n "$CODE_MODE_SESSION" ] && [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then
   {
     echo "[claude-review-safe] 錯誤：Code Mode session 不得走 prepare（exit 17）：子代理在 REPL 下跑，finalize 讀不懂 transcript，這一輪會白耗。"
-    echo "  → CLAUDE_REVIEW_LAUNCHER=<cc|cc2> bash <claude-review-safe.sh> xhigh [--findings <上一輪 verdict 檔>] --pr-number <n> --pr-branch <branch> --pr-head <sha> --pr-base <merge-base> [--part <i>/<N> --part-files <hash>]（無子命令＝Herdr carrier，carrier pane 不開 Code Mode；launcher 照本機帳號顯式帶）"
-    echo "  PR 模式 --pr-number／--pr-branch／--pr-head／--pr-base 四個一起帶（缺 --pr-number 會 exit 2），切批時 --part 與 --part-files 一起帶；值照 oa-batches.ts prepare <PR號> 印的 manifest，NEVER 手組；working-tree 模式（/commit）四個都不帶"
+    echo "  → CLAUDE_REVIEW_LAUNCHER=<cc|cc2> bash <claude-review-safe.sh> xhigh [--findings <上一輪 verdict 檔>] [PR 旗標]（無子命令＝Herdr carrier，carrier pane 不開 Code Mode；launcher 照本機帳號顯式帶）"
     echo "  coordinator 派的 0-A carrier（oa-batches.ts）自己在 Code Mode：不要自己改跑，照 carrier執行 F4b 回報、由主持者重派"
     echo "  review 沒跑、輪數沒記；同一組旗標改用上面那條重跑即可。"
   } >&2
@@ -289,11 +264,10 @@ if [ "$CARRIER_MODE" = "herdr" ] && [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -z
   exit 12
 fi
 
-# 0-A Claude 席：Opus 5.5 effort xhigh 或 Fable 5.2 effort high，由 review_decide_seat 依輪別／開關／池判（見檔頭）。
-# CLAUDE_REVIEW_SEAT 只剩一個用途：opus＝釘住 Opus、不判席。fable 不收——席位由輪別與開關決定，
-# 呼叫端不能手動點 Fable（那會繞過開關、池 runway 與 admission）；舊 brief／舊 skill 帶它就直接拒絕而不是
-# 靜默改成別的席，免得它以為自己拿到的是它要的那一席。
-REVIEW_SEAT_PIN="${CLAUDE_REVIEW_SEAT:-}"
+# 0-A 只有 Opus 一席（2026-09-24）。CLAUDE_REVIEW_SEAT 保留為顯式宣告；fable 已禁用，
+# 帶它的呼叫端是舊 brief／舊 skill，直接拒絕而不是靜默改成 opus——那樣它會以為自己
+# 拿到的是它要的那一席。
+REVIEW_SEAT="${CLAUDE_REVIEW_SEAT:-opus}"
 # 派 reviewer 用的 Claude 帳號：每次顯式傳，不給預設（Charles 2026-09-24「launcher 每次傳參、
 # 不給預設」；CDB-490 2026-10-16 裁決改實作）。預設 cc 會讓 launcher 選擇在呼叫端看不見——
 # zenbook 沒有 cc2（~/.claude-2）憑證時寫死 cc2 以 missing-oauth 回 account_unavailable，反過來
@@ -308,18 +282,14 @@ case "$REVIEW_LAUNCHER" in
   '') echo "[claude-review-safe] 錯誤：CLAUDE_REVIEW_LAUNCHER 必填（cc|cc2，不給預設）；例：CLAUDE_REVIEW_LAUNCHER=cc bash <claude-review-safe.sh> xhigh" >&2; exit 2 ;;
   *) echo "[claude-review-safe] 錯誤：CLAUDE_REVIEW_LAUNCHER 只接受 cc|cc2；收到 $REVIEW_LAUNCHER" >&2; exit 2 ;;
 esac
-case "$REVIEW_SEAT_PIN" in
-  ''|opus) ;;
-  fable) echo "[claude-review-safe] 錯誤：CLAUDE_REVIEW_SEAT=fable 不收——Fable 5.2 effort high 席由 wrapper 依輪別（discovery／independent，或增量超過原 diff 一半的 verify）、CLADE_0A_FABLE 開關、全池 runway 與 admission 自動判，不能手動指定；要 Fable 就不帶 CLAUDE_REVIEW_SEAT 並開 CLADE_0A_FABLE=on，要釘 Opus 用 CLAUDE_REVIEW_SEAT=opus" >&2; exit 2 ;;
-  *) echo "[claude-review-safe] 錯誤：CLAUDE_REVIEW_SEAT 只接受 opus（釘住 Opus 席）；收到 $REVIEW_SEAT_PIN" >&2; exit 2 ;;
+case "$REVIEW_SEAT" in
+  opus) ;;
+  fable) echo "[claude-review-safe] 錯誤：CLAUDE_REVIEW_SEAT=fable 已禁用（2026-09-24，Fable 所有用途禁用）；0-A 只有 Opus 5.5（effort: xhigh） 一席，Opus 不可用時 gate 保持未完成" >&2; exit 2 ;;
+  *) echo "[claude-review-safe] 錯誤：CLAUDE_REVIEW_SEAT 只接受 opus；收到 $REVIEW_SEAT" >&2; exit 2 ;;
 esac
 REVIEW_ROW="code-review-opus"
-# 判席之前的預設＝Opus（早期的 loadable／effort 檢查、判席失敗的退路）；review_set_seat 之後換成判出的那組常數。
-REVIEW_SEAT="opus"
 REVIEW_MODEL="claude-opus-5-5"
-REVIEW_EFFORT="xhigh"
-REVIEW_SEAT_REASON=""
-export REVIEW_SEAT REVIEW_ROW REVIEW_MODEL REVIEW_EFFORT
+export REVIEW_SEAT REVIEW_ROW REVIEW_MODEL
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "$CARRIER_MODE" = "finalize" ]; then
@@ -391,16 +361,6 @@ case "$PR_NUMBER" in
   ''|[1-9]|[1-9]*[0-9]) case "$PR_NUMBER" in *[!0-9]*) echo "[claude-review-safe] 錯誤：--pr-number 要是正整數；收到 $PR_NUMBER" >&2; exit 2 ;; esac ;;
   *) echo "[claude-review-safe] 錯誤：--pr-number 要是正整數；收到 $PR_NUMBER" >&2; exit 2 ;;
 esac
-# PR 模式缺 --pr-number：ledger 各輪不記 pr 欄，push-ledger／oa-batches 都對不上這張 PR，
-# 輪數照燒卻記不進該 PR 的段。開輪前拒跑，不猜 PR 號。
-if [ -n "$PR_BRANCH$PR_HEAD" ] && [ -z "$PR_NUMBER" ]; then
-  {
-    echo "[claude-review-safe] 錯誤：PR 模式缺 --pr-number（exit 2）：沒有 PR 號的輪記不進該 PR 的 ledger 段，grant 與 push-ledger 會對不上，這一輪白燒。"
-    echo "  → 補上 --pr-number <n> 重跑：... --pr-number <n> --pr-branch ${PR_BRANCH:-<branch>} --pr-head ${PR_HEAD:-<sha>} --pr-base ${PR_BASE:-<merge-base>} [--part <i>/<N> --part-files <hash>]"
-    echo "  旗標值以 oa-batches.ts prepare <PR號> 印的 manifest 為準，NEVER 手組；review 沒跑、輪數沒記。"
-  } >&2
-  exit 2
-fi
 case "$ROUND_PART" in
   [1-9]*/[1-9]*) ;;
   *) echo "[claude-review-safe] 錯誤：--part 要是 <n>/<N>；收到 $ROUND_PART" >&2; exit 2 ;;
@@ -416,7 +376,6 @@ if [ "$CARRIER_MODE" = "prepare" ]; then
   fi
   # shellcheck source=lib/review-subagent.sh
   . "$SCRIPT_DIR/lib/review-subagent.sh"
-  # 先以 Opus（判席前的預設）確認 session 叫得出 reviewer；Fable 席是否載得到等判席後再查，查不到退回 Opus。
   review_subagent_check_loadable || exit 2
   # review-snapshot.ts run 在命令結束時刪快照；prepare 一返回樹就沒了，finalize 要 cd 回受審樹
   # 拍 after snapshot，必定失敗。subagent carrier 的隔離跑法只能是 create／remove 包住兩段。
@@ -441,66 +400,11 @@ fi
 
 REVIEW_SAFE_TAG="claude-review-safe"
 REVIEW_SAFE_SCRIPT="claude-review-safe.sh"
-# REVIEW_SANDBOX_NOTE 要等判完席才組（subagent 的 agent type 隨席位換）：見 review_decide_seat 之後。
-# ── 判席（輪別 × 開關 × 池 × admission）───────────────────────────────────────────────────────────────
-# review_set_seat opus|fable：把席位換成固定的 (model, effort) 常數組；prepare 另走 review_subagent_apply_seat（再加 agent type）。
-# 只有這兩組——沒有第三組，也沒有「Fable 配 xhigh」「Opus 配 high」這種混搭。
-review_set_seat() {
-  case "$1" in
-    opus) REVIEW_SEAT=opus; REVIEW_MODEL="claude-opus-5-5"; REVIEW_EFFORT="xhigh" ;;
-    fable) REVIEW_SEAT=fable; REVIEW_MODEL="claude-fable-5-2"; REVIEW_EFFORT="high" ;;
-    *) echo "[claude-review-safe] 錯誤：0-A 席位只有 opus／fable；收到 ${1:-<空>}" >&2; return 2 ;;
-  esac
-  if [ "$CARRIER_MODE" = "prepare" ]; then review_subagent_apply_seat "$1" || return 2; fi
-  export REVIEW_SEAT REVIEW_MODEL REVIEW_EFFORT
-}
-
-# review_decide_seat：在 review_open_round 之後呼叫（要輪別與行數）。釘住／失敗旗標優先，其次 review-seat.ts；
-# review-seat.ts 不在（非 clade 機器、舊 install）或輸出不是 opus／fable＝Opus。subagent carrier 判到 Fable 還要確認
-# commit-0a-reviewer-fable 載得到、effort 釘 high，載不到就退回 Opus（不擋 review）。
-review_decide_seat() {
-  local decided="" reason="" seat_ts err marked
-  if [ "$REVIEW_SEAT_PIN" = "opus" ]; then
-    decided=opus; reason="CLAUDE_REVIEW_SEAT=opus 釘住"
-  elif [ -n "${CLAUDE_REVIEW_FABLE_FAILED:-}" ]; then
-    decided=opus; reason="Fable 5.2 effort high 執行中失敗或限流（${CLAUDE_REVIEW_FABLE_FAILED}）：退回 Opus 5.5 effort xhigh"
-  elif marked="$(review_fable_failed check 2>/dev/null)"; then
-    # finalize／Herdr 收割在 Fable 席沒拿到 verdict 時寫的標記（6 小時內有效）：等同 CLAUDE_REVIEW_FABLE_FAILED，不靠呼叫端記得帶 env。
-    decided=opus; reason="Fable 5.2 effort high 執行中失敗或限流（上次失敗標記：${marked}）：退回 Opus 5.5 effort xhigh"
-  else
-    seat_ts="$(clade_runtime vendor/scripts/lib/review-seat.ts)"
-    if [ -f "$seat_ts" ]; then
-      err="$WORK_DIR/review-seat.err"
-      decided="$(node "$seat_ts" resolve \
-        ${REVIEW_ROUND_KIND:+--round-kind "$REVIEW_ROUND_KIND"} \
-        ${REVIEW_ROUND_INCREMENT_LINES:+--increment-lines "$REVIEW_ROUND_INCREMENT_LINES"} \
-        ${REVIEW_ROUND_ORIGINAL_LINES:+--original-lines "$REVIEW_ROUND_ORIGINAL_LINES"} \
-        --carrier "$([ "$CARRIER_MODE" = "prepare" ] && echo in-process || echo herdr)" 2>"$err")" || decided=""
-      reason="$(sed -n 's/^\[review-seat\] [a-z]*：//p' "$err" 2>/dev/null | head -1)"
-      [ -n "$decided" ] || reason="review-seat.ts 判席失敗，用 Opus 5.5 effort xhigh"
-    else
-      reason="review-seat.ts 不在，用 Opus 5.5 effort xhigh"
-    fi
-  fi
-  case "$decided" in fable) ;; *) decided=opus ;; esac
-  if [ "$decided" = "fable" ] && [ "$CARRIER_MODE" = "prepare" ]; then
-    review_subagent_apply_seat fable
-    if ! review_subagent_check_loadable >/dev/null 2>&1; then
-      decided=opus; reason="Fable reviewer（commit-0a-reviewer-fable，effort high）本 session 載不到或定義檔位不符：退回 Opus 5.5 effort xhigh"
-    fi
-  fi
-  review_set_seat "$decided" || exit 2
-  REVIEW_SEAT_REASON="$reason"
-  echo "[claude-review-safe] $(review_seat_note)" >&2
-}
-
-review_sandbox_note() {
-  if [ "$CARRIER_MODE" = "prepare" ]; then
-    printf '%s' 'This review runs as a read-only `'"$REVIEW_SUBAGENT_TYPE"'` subagent on the `'"$REVIEW_ROW"'` Routing Table row — your transcript is checked for your model, your tools, and whether you read this whole brief, and any mismatch voids the verdict. Your only tools are Read, Grep and Glob: wherever this brief mentions `sed -n` or "read-only inspection commands", use Read with offset/limit instead. A call to any other tool voids the verdict.'
-  else
-    printf '%s' 'This review runs as a Herdr Claude child with read-only workspace access on the `'"$REVIEW_ROW"'` Routing Table row — the dispatch record carries your model, effort, and session identity, and a mismatch voids the verdict.'
-  fi
-}
+if [ "$CARRIER_MODE" = "prepare" ]; then
+  REVIEW_SANDBOX_NOTE='This review runs as a read-only `commit-0a-reviewer` subagent on the `'"$REVIEW_ROW"'` Routing Table row — your transcript is checked for your model, your tools, and whether you read this whole brief, and any mismatch voids the verdict. Your only tools are Read, Grep and Glob: wherever this brief mentions `sed -n` or "read-only inspection commands", use Read with offset/limit instead. A call to any other tool voids the verdict.'
+else
+  REVIEW_SANDBOX_NOTE='This review runs as a Herdr Claude child with read-only workspace access on the `'"$REVIEW_ROW"'` Routing Table row — the dispatch record carries your model, effort, and session identity, and a mismatch voids the verdict.'
+fi
 MAX_DIFF_LINES="${CODEX_REVIEW_MAX_DIFF_LINES:-6000}"
 # 依據見下方「brief 總量上限」註解；lib/review-common.sh 的 dep 摘要上限計入此預算，所以在 source 前先解出。
 BRIEF_MAX_BYTES="${CLAUDE_REVIEW_BRIEF_MAX_BYTES:-358400}"
@@ -521,8 +425,6 @@ review_resolve_rules_ref
 review_load_semantic_list
 review_snapshot_or_die "$WORK_DIR/worktree-before.txt" before
 review_open_round
-review_decide_seat
-REVIEW_SANDBOX_NOTE="$(review_sandbox_note)"
 review_collect_changeset
 review_log_semantic_triggers
 review_embed_round_increment
@@ -712,11 +614,9 @@ POINTER
 fi
 echo "[claude-review-safe] brief ${BRIEF_BYTES} bytes：delivery=${DELIVERY}（inline 上限 ${INLINE_MAX_BYTES} bytes）" >&2
 
-# GPT 席（該輪 seats_required 含 gpt 才起）不在這裡起：Claude 席確定派得出去之後才起，exit 4／10／11 這類派不出去的路徑不白耗一次 codex。
-# prepare 模式在 review_subagent_prepare 印 AGENT_CALL 之前起；Herdr 模式在下方 dispatch 回「child 還在跑」或「已完成」之後起。
-# 結果由 finalize（subagent carrier）／下方 harvest（Herdr carrier）在記完 Claude 席後收齊並記帳。
 if [ "$CARRIER_MODE" = "prepare" ]; then
-  # review-subagent.sh 已在上方 source 過（不再 source 第二次：頂層的席位常數會被重設回 Opus）
+  # shellcheck source=lib/review-subagent.sh
+  . "$SCRIPT_DIR/lib/review-subagent.sh"
   review_subagent_prepare
   exit $?
 fi
@@ -766,49 +666,22 @@ for pair in "CLAUDE_REVIEW_BUDGET_MINUTES=$BUDGET_MINUTES" "CLAUDE_REVIEW_IDLE_P
 done
 DEADLINE=$(( $(date +%s) + BUDGET_MINUTES * 60 ))
 
-herdr_dispatch() {
-  : >"$RECEIPT"
-  herdr_call \
-    --cwd "$REPO_ROOT" \
-    --label "commit-0a-$REVIEW_SEAT-review" \
-    --prompt-file "$PROMPT_FILE" \
-    --launcher "$REVIEW_LAUNCHER" \
-    --model "$REVIEW_MODEL" \
-    --effort "$REVIEW_EFFORT" \
-    --route routing-table \
-    --tier-basis table-row \
-    --table-row "$REVIEW_ROW" \
-    --coordinate \
-    --bounded-leaf >"$RECEIPT" 2>"$WORK_DIR/herdr-stderr.log"
-  rc=$?
-  STATUS="$(herdr_field "$RECEIPT" status)"
-  DISPATCH_ID="$(herdr_field "$RECEIPT" dispatch_id)"
-}
+herdr_call \
+  --cwd "$REPO_ROOT" \
+  --label "commit-0a-$REVIEW_SEAT-review" \
+  --prompt-file "$PROMPT_FILE" \
+  --launcher "$REVIEW_LAUNCHER" \
+  --model "$REVIEW_MODEL" \
+  --effort xhigh \
+  --route routing-table \
+  --tier-basis table-row \
+  --table-row "$REVIEW_ROW" \
+  --coordinate \
+  --bounded-leaf >"$RECEIPT" 2>"$WORK_DIR/herdr-stderr.log"
+rc=$?
 
-herdr_dispatch
-
-# Fable 席派出去後沒拿到 verdict（pane 已開、執行中限流／中斷、等待預算用盡、completion 缺失）：寫 Fable 失敗標記並印 NEXT——
-# 否則照原指令重跑 prepare 的判席又回 Fable，Fable 限流期間每次都失敗。派工階段就被擋（account_unavailable）走上面的 Opus 重派，不經這裡。
-herdr_fable_failed() {
-  review_fable_failed_next "$1"
-}
-
-# Fable 席在派工階段就不可用（helper receipt 的 status 是 account_unavailable：admission 擋、額度耗盡、憑證失效——
-# 此時 helper 沒開 pane，review 沒跑）→ 退回 Opus 5.5 effort xhigh 重派一次，NEVER 讓 Fable 的額度問題卡住 gate。
-# 只認 receipt 的 status，NEVER 只憑 exit 15：EXIT.blocked(15) 也承載非帳號狀態（completion_blocked 等），那些不是 Fable 的帳號問題，
-# 換 Opus 重派只會把同一個阻塞再撞一次、還掩蓋原因，照 helper 原 exit 往下走。
-# 派出去之後的失敗（pane 已開、child 在跑或半途中斷）同樣不重派，那是同一張 review 的終態，照下方原路處理。
-# Opus 再失敗就走下方 account_unavailable 的原處理（exit 4）。重派只一次：這裡不是迴圈。
-# workspace_untrusted 在 Fable 席也算 Fable 專屬的派工失敗：Fable 席釘在 Fable 專用帳號（herdr-session-handoff.ts fableSeatAccount → pinnedAccount），
-# 信任 admission 量的是那個帳號的 profile，換 Opus（池入口帳號）重派就不再撞同一道；Opus 也不信任時照下方原路 exit 3。
-if [ "$REVIEW_SEAT" = "fable" ] && { [ "$STATUS" = "account_unavailable" ] || [ "$STATUS" = "workspace_untrusted" ]; }; then
-  FABLE_FAIL_WHY="${STATUS:-exit $rc}：$(herdr_field "$RECEIPT" error)"
-  cp "$RECEIPT" "$WORK_DIR/herdr-receipt.fable-failed.json" 2>/dev/null || true
-  review_set_seat opus || exit 2
-  REVIEW_SEAT_REASON="Fable 5.2 effort high 派工失敗（${FABLE_FAIL_WHY}）：退回 Opus 5.5 effort xhigh"
-  echo "[claude-review-safe] $(review_seat_note)；以 Opus 重派一次" >&2
-  herdr_dispatch
-fi
+STATUS="$(herdr_field "$RECEIPT" status)"
+DISPATCH_ID="$(herdr_field "$RECEIPT" dispatch_id)"
 
 # helper usage_error（exit 2）= 本 wrapper 自己的派工參數被拒——本地錯誤，不是
 # reviewer 不可用，NEVER 映射成 3/4 讓呼叫端誤判成「可以換一格」。
@@ -825,10 +698,8 @@ if [ "$STATUS" = "nested_dispatch_refused" ]; then
   exit 10
 fi
 
-# account_unavailable（helper receipt status）：本 0-A 席（REVIEW_SEAT）不可用——gate 停在 pending 等 Opus 額度恢復。
-# 只認 receipt 的 status，NEVER 只憑 exit 15：EXIT.blocked(15) 也承載 completion_blocked 等非帳號狀態，那些不寫成 account_unavailable 的 RESULT，
-# 往下走「herdr 終態 <實際 status>（helper exit 15）」的 exit 3（維持非 0、訊息帶實際 status）。
-if [ "$STATUS" = "account_unavailable" ]; then
+# account_unavailable（helper EXIT.blocked=15）：本 0-A 席（REVIEW_SEAT）不可用——gate 停在 pending 等 Opus 額度恢復。
+if [ "$rc" -eq 15 ] || [ "$STATUS" = "account_unavailable" ]; then
   # account_unavailable 同時承載「額度耗盡」與「憑證／訂閱失效」（missing-oauth、subscription-*、
   # profile-http-*）——後者不是配額問題，RESULT 照 helper account_preflight.probes 的逐帳號原因寫，
   # NEVER 一律印「無可用帳號配額」讓人去等一個不會回來的額度。exit 4 語義不變。
@@ -977,17 +848,10 @@ child_still_running() {
     && [ -n "$DISPATCH_ID" ]
 }
 
-# Claude 席確定派出去了（child 還在跑，或已 completion_success）才背景啟動 GPT 席，與 Claude 席剩下的審查時間平行；
-# 其餘終態（transport_error、completion_unknown 終態等）Claude 席不會產 verdict，不白耗一次 codex 額度、不佔串行鎖。
-if child_still_running || [ "$STATUS" = "completion_success" ]; then
-  review_gpt_seat_start "$(clade_runtime vendor/scripts/oa-gpt-seat.ts)"
-fi
-
 while child_still_running; do
   if [ "$(date +%s)" -ge "$DEADLINE" ]; then
     echo "[claude-review-safe] RESULT: review failed（exit 3）— 等待預算 ${BUDGET_MINUTES}min 用盡，dispatch ${DISPATCH_ID:-?} 未回終態（最後狀態 ${STATUS}／agent_status=$(herdr_field "$RECEIPT" agent_status)）；child 可能仍在跑，本輪沒有 receipt，NEVER 當作通過" >&2
-    herdr_fable_failed "等待預算 ${BUDGET_MINUTES}min 用盡，dispatch ${DISPATCH_ID:-?} 未回終態（最後狀態 ${STATUS}）"
-    echo "[claude-review-safe] NEXT: 以更大的 CLAUDE_REVIEW_BUDGET_MINUTES 重跑本 wrapper（新 dispatch、照常產 receipt；Fable 席則已改標 Opus，見上一行 NEXT）。NEVER 手動 --coordinate-resume 收割 ${DISPATCH_ID:-這個 dispatch} 再「人工補驗」它的 verdict——沒有 wrapper receipt 的 verdict 不是 gate 證據（commit skill review-policy.md § 無 receipt 的 verdict）；那個 pane 要回收時收割結果一律丟棄。" >&2
+    echo "[claude-review-safe] NEXT: 以更大的 CLAUDE_REVIEW_BUDGET_MINUTES 重跑本 wrapper（新 dispatch、照常產 receipt）。NEVER 手動 --coordinate-resume 收割 ${DISPATCH_ID:-這個 dispatch} 再「人工補驗」它的 verdict——沒有 wrapper receipt 的 verdict 不是 gate 證據（commit skill review-policy.md § 無 receipt 的 verdict）；那個 pane 要回收時收割結果一律丟棄。" >&2
     exit 3
   fi
   # coordination_pending 且 pane 仍 working：resume 在 helper 內等一個 slice，不用再 sleep。
@@ -1104,19 +968,12 @@ if [ "$STATUS" != "completion_success" ]; then
   # receipt 的 error 是本次失敗的逐字原因；WORK_DIR（含 receipt）隨 trap 清掉，這裡不印就只剩 dispatch record 可查。
   [ -n "$TRANSPORT_ERROR" ] && echo "[claude-review-safe]   error: $TRANSPORT_ERROR" >&2
   sed 's/^/[claude-review-safe]   /' "$WORK_DIR/herdr-stderr.log" | tail -10 >&2
-  # 派工前就被拒（沒開 pane、review 沒跑，與 Fable 本身無關：readiness／workspace 信任／placement／主持者自身帳號）不寫 Fable 失敗標記——
-  # 標記會把 6 小時內這個 head 的判席強制壓成 Opus，等於把工作區或協調問題記在 Fable 頭上。其餘終態照舊寫標記。
-  case "$STATUS" in
-    readiness_refused|workspace_untrusted|placement_refused|coordinator_must_relay) ;;
-    *) herdr_fable_failed "herdr 終態 ${STATUS:-unknown}（helper exit $rc）${TRANSPORT_ERROR:+：$TRANSPORT_ERROR}" ;;
-  esac
   exit 3
 fi
 
 # verdict 檔是唯一的輸出通道：child 沒寫＝transport 契約未履行＝review 沒跑成。
 if [ ! -s "$VERDICT_OUT" ]; then
   echo "[claude-review-safe] RESULT: review failed（exit 3）— child 未寫 verdict 檔 $VERDICT_OUT（transport 契約未履行），NEVER 當作通過" >&2
-  herdr_fable_failed "child 未寫 verdict 檔"
   exit 3
 fi
 
@@ -1130,13 +987,11 @@ COMPLETION="$STATE_DIR/completion/${DISPATCH_ID}.json"
 
 if [ ! -f "$COMPLETION" ]; then
   echo "[claude-review-safe] RESULT: review failed（exit 3）— completion record 不存在 $COMPLETION，receipt 無歸屬，NEVER 當作通過" >&2
-  herdr_fable_failed "completion record 不存在"
   exit 3
 fi
 
 if [ "$(herdr_field "$COMPLETION" outcome)" != "success" ]; then
   echo "[claude-review-safe] RESULT: review failed（exit 3）— completion outcome 是 $(herdr_field "$COMPLETION" outcome) 不是 success，NEVER 當作通過" >&2
-  herdr_fable_failed "completion outcome 是 $(herdr_field "$COMPLETION" outcome)"
   exit 3
 fi
 
@@ -1201,8 +1056,7 @@ write_review_receipt() {
       reviewer_family: "claude",
       requested_model: process.env.REVIEW_MODEL,
       observed_model: process.argv[4] || undefined,
-      requested_effort: process.env.REVIEW_EFFORT,
-      claude_seat: process.env.REVIEW_SEAT,
+      requested_effort: "xhigh",
       model_verification: process.argv[5],
       model_verification_reason: process.argv[6] || undefined,
       model_verification_rereads: Number(process.argv[7]),
@@ -1252,13 +1106,7 @@ review_verify_integrity
 
 VERDICT_SHA="$(sha256sum "$VERDICT_OUT" | cut -d' ' -f1)"
 review_record_round_and_register "$VERDICT_OUT" || exit $?
-# Fable 席交出完整 verdict＝Fable 目前可用：清掉先前的失敗標記，下一次 prepare 照常判席。
-[ "$REVIEW_SEAT" = "fable" ] && { review_fable_failed clear >/dev/null 2>&1 || true; }
-# receipt 的 exit_code 與實際 exit 一致：GPT 席缺席（未豁免）的輪以 18 結束，統計 receipt 的人不能把它算成成功
-write_review_receipt "$(review_gpt_seat_exit_code)"
+write_review_receipt 0
 
-review_emit_verdict "$VERDICT_OUT"
-review_emit_ledger_final
-# GPT 席缺席（未豁免）：Claude 席 verdict 照常印在 stdout，但以 exit 18 結束、印 RESULT／NEXT（不是通過）
-review_gpt_seat_absent_exit || exit $?
+cat "$VERDICT_OUT"
 exit 0

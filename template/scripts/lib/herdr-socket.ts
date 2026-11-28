@@ -17,8 +17,6 @@ import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_thread
  * The worker is `unref`ed: a short-lived CLI exits normally without closing it.
  */
 
-const HC_TERMINAL_ADDRESS = /^(?:[a-z][a-z0-9_-]*\/)?t[0-9][0-9a-z]*$/
-
 export type HerdrSocketRequest = { method: string; params: Record<string, string> }
 
 /**
@@ -29,8 +27,6 @@ export type HerdrSocketRequest = { method: string; params: Record<string, string
  * CLI for that call.
  */
 export function herdrArgsToRequest(args: readonly string[]): HerdrSocketRequest | undefined {
-  // hc terminal（`tN`／`<machine>/tN`）不在 herdr 的 socket 上：交給 hc 翻譯層（lib/hc-herdr-shim.ts）。
-  if (args.some((arg) => HC_TERMINAL_ADDRESS.test(arg))) return undefined
   const [noun, verb, first, second] = args
   const n = args.length
   if (n === 3 && first !== undefined) {

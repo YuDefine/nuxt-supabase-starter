@@ -8,17 +8,15 @@
 #   2. 確認 .clade/manifest.json（或 legacy .claude/hub.json）存在
 #   3. 跑 sync-rules --check 偵測 drift / orphan
 #   4. drift 存在 → 嘗試自動修復（跑 bootstrap-hub.ts）
-#   5. 仍失敗 → 印嚴重 warning（stderr 給使用者、stdout 進 session context），不中止 session
+#   5. 仍失敗 → 印 blocking warning（讓使用者明確看到）
 #
 # Vendor 在 consumer 的 .claude/hooks/_bootstrap-check.sh，由 clade vendor 維護。
 # 改動本檔的母本在：clade/vendor/_bootstrap-check.sh
 #
-# Exit code 行為：主流程 **一律 exit 0**。
-#   SessionStart 本來就擋不住 session：非零（含 1）退出只是 non-blocking error，stderr 只給使用者看、不進 Claude 的
-#   context——既沒擋住，Claude 也不知道投影壞了（plans/40 T29b；官方 hooks docs 的 exit code 語意）。
-#   所以「找不到 clade repo」「自動修復失敗」不再以非零退出，改走 fail_soft：訊息同時印 stderr（使用者）
-#   與 stdout（SessionStart exit 0 的 stdout 會進 session context），再 exit 0。
-#   NEVER 在主流程加回非零退出（test/bootstrap-check-readonly.test.ts 釘住）。
+# Exit code 行為：
+#   0 = 正常 / 自動修復成功
+#   1 = 嚴重錯誤（無法找到 clade repo、manifest 缺等不可自動修復狀況）
+# SessionStart hook 的 non-zero exit 不一定擋 session，但 stderr 會顯示給使用者。
 
 set -u
 
@@ -33,7 +31,7 @@ STATE_JSON="$PROJECT_ROOT/.claude/.hub-state.json"
 # specs/plans/W-2026-10-07-clade-cloud-hook-remote-guard/evidence/）：
 #   保留：0.5 temp 壓力（df 量的是 VM 自己的磁碟）
 #   跳過：1.5 publish-status（沒有 tag → 誤報「publish bump 未完成」）、orphan WIP 掃描（掃本機 worktree）
-#   改一行：3 找不到 clade repo——VM 本來就沒有中央倉，不需要 clone；投影以 repo 已 commit 的為準
+#   改一行：3 找不到 clade repo——VM 本來就沒有中央倉，原本 exit 1 叫人 clone；投影以 repo 已 commit 的為準
 #   只回報：4 找得到 clade（setup script 自己 clone 的）時照查 drift，但不自動修復——修復會把投影改動夾進 session 的 PR
 IS_CLOUD=0
 case "${CLAUDE_CODE_REMOTE:-}" in '' | 0 | false) ;; *) IS_CLOUD=1 ;; esac
@@ -80,15 +78,6 @@ EOF
 }
 
 warn_if_tmp_pressure
-
-# 嚴重失敗的出口：訊息（從 stdin 讀）同時送 stderr 與 stdout，然後 exit 0。見檔頭 Exit code 行為。
-fail_soft() {
-  local msg
-  msg=$(cat)
-  printf '%s\n' "$msg" >&2
-  printf '%s\n' "$msg"
-  exit 0
-}
 
 # ─────────────────────────────────────────────────────────
 # 1. 找 clade repo
@@ -161,8 +150,7 @@ maybe_orphan_wip() {
       if ${guard[@]+"${guard[@]}"} node "$scan" >"$tmp" 2>&1 &&
         ! grep -qF '[handoff-drift] error' "$tmp" && mv -f "$tmp" "$cache"; then exit 0; fi
       rm -f "$tmp"
-      # 背景子 shell 的結果碼（只給下面的 `wait "$pid"` 判本輪掃描有沒有完成），不是這支 hook 的 exit。
-      exit 3
+      exit 1
     ) </dev/null >/dev/null 2>&1 &
     pid=$!
     # 牆鐘期限，NEVER 數迴圈次數：高負載下每次 `sleep 0.1` 都會拖長，30 次可以超過 5 秒。
@@ -221,7 +209,7 @@ if ! CLADE_ROOT=$(find_clade_root); then
     echo "[clade] cloud: skipped 投影 drift 檢查（VM 沒有 clade 中央倉；投影以 repo 已 commit 的版本為準）" >&2
     exit 0
   fi
-  fail_soft <<EOF
+  cat >&2 <<EOF
 
 [clade] ✘ 找不到 clade repo
 
@@ -236,6 +224,7 @@ if ! CLADE_ROOT=$(find_clade_root); then
   pnpm hub:bootstrap
 
 EOF
+  exit 1
 fi
 
 export CLADE_HOME="$CLADE_ROOT"
@@ -348,8 +337,8 @@ if node "$CLADE_ROOT/scripts/bootstrap-hub.ts" >&2 \
   fi
 fi
 
-# 修不好 → 嚴重 warning（不中止 session；訊息進 context，讓 Claude 知道投影壞了）
-fail_soft <<EOF
+# 修不好 → 嚴重 warning
+cat >&2 <<EOF
 
 [clade] ✘ 自動修復失敗
 
@@ -359,3 +348,4 @@ fail_soft <<EOF
   pnpm hub:bootstrap          # 重跑完整 bootstrap
 
 EOF
+exit 1

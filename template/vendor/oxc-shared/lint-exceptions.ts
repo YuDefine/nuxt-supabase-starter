@@ -1079,66 +1079,6 @@ export const LINT_EXCEPTIONS: LintException[] = [
     removeWhen: 'lint-fmt-unify-<consumer-j>-20261118 合入',
   },
   {
-    repo: '<consumer-j>',
-    kind: 'lint-ignore',
-    target: 'app/types/database.generated.ts',
-    reason:
-      '`supabase gen types` 原始輸出，type-aware 下有 2 條 no-redundant-type-constituents；與 fmt-ignore 同理不改寫（CI types drift 逐字比對）',
-    removeWhen: 'lint-fmt-unify-<consumer-j>-20261118 合入且產生器輸出不再命中後',
-  },
-  {
-    repo: '<consumer-j>',
-    kind: 'rule',
-    target: 'typescript/no-unsafe-type-assertion',
-    reason:
-      '160 筆（127 筆在 test/ 的 mock）：narrow-from-unknown 的刻意轉型（event.context、claims.sub、mock `as never`），屬風格嚴格度而非正確性；tsrs 判得對、非誤報，無上游 issue',
-    removeWhen:
-      'test mock 型別化、src 端逐筆改 type guard 後（<consumer-j> 的 W-2026-11-18-tsrs-type-aware-<consumer-j> Open work）',
-  },
-  {
-    repo: '<consumer-j>',
-    kind: 'lint-option',
-    target: 'options.typeAware',
-    reason: 'type-aware lint（tsrs）先在本 repo 開，preset 尚未帶 typeAware',
-    removeWhen: 'preset 帶 `options.typeAware: true` 後刪 vite.config.ts 那行並移除本筆',
-  },
-  {
-    repo: '<consumer-j>',
-    kind: 'override',
-    target:
-      'test/unit/reexport-selfref.test.ts,test/nuxt/admin-nuxt-ui-shell.nuxt.test.ts::typescript/no-unnecessary-type-assertion',
-    reason:
-      'clade-legacy-test、動態名稱 case：任何改動都被 test-removal-gate 判 indeterminate 要整檔 mutation 收據；為約 10 條提示不值得，檔內違規維持原樣',
-    removeWhen: '該測試被吸收（改寫成 BDD）後',
-  },
-  {
-    repo: '<consumer-j>',
-    kind: 'override',
-    target:
-      'test/unit/reexport-selfref.test.ts,test/nuxt/admin-nuxt-ui-shell.nuxt.test.ts::typescript/no-misused-spread',
-    reason:
-      'clade-legacy-test、動態名稱 case：任何改動都被 test-removal-gate 判 indeterminate 要整檔 mutation 收據；為約 10 條提示不值得，檔內違規維持原樣',
-    removeWhen: '該測試被吸收（改寫成 BDD）後',
-  },
-  {
-    repo: '<consumer-j>',
-    kind: 'override',
-    target:
-      'test/unit/reexport-selfref.test.ts,test/nuxt/admin-nuxt-ui-shell.nuxt.test.ts::typescript/no-redundant-type-constituents',
-    reason:
-      'clade-legacy-test、動態名稱 case：任何改動都被 test-removal-gate 判 indeterminate 要整檔 mutation 收據；為約 10 條提示不值得，檔內違規維持原樣',
-    removeWhen: '該測試被吸收（改寫成 BDD）後',
-  },
-  {
-    repo: '<consumer-j>',
-    kind: 'override',
-    target:
-      'test/unit/reexport-selfref.test.ts,test/nuxt/admin-nuxt-ui-shell.nuxt.test.ts::typescript/no-unnecessary-type-conversion',
-    reason:
-      'clade-legacy-test、動態名稱 case：任何改動都被 test-removal-gate 判 indeterminate 要整檔 mutation 收據；為約 10 條提示不值得，檔內違規維持原樣',
-    removeWhen: '該測試被吸收（改寫成 BDD）後',
-  },
-  {
     repo: '<consumer-a>',
     kind: 'fmt-ignore',
     target: '**/database.types.ts',
