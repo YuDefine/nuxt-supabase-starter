@@ -104,17 +104,6 @@ yarn-error.log*
 
 .agents/*
 !.agents/constitution/
-# `.claude/skills/<n>` 是指向 `../../.agents/skills/<n>` 的 symlink，本體 MUST 進版控。
-!.agents/skills/
-# 本機自裝的第三方 skill（對應上面 .claude/skills/ 的同一份清單）
-.agents/skills/create-evlog-*/
-.agents/skills/document-writer/
-.agents/skills/nuxt-content/
-.agents/skills/nuxt-modules/
-.agents/skills/nuxthub/
-.agents/skills/review-logging-patterns/
-.agents/skills/ts-library/
-.agents/skills/versions.json
 
 
 /screenshots/**/*.png

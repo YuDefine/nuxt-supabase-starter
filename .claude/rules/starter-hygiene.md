@@ -120,10 +120,8 @@ prune，staged 的投影檔一律過檢查。
 `scripts/audit-public-hygiene.mjs` 掃 `template/.claude/commands`、`template/.claude/skills`、
 `template/.cursor/commands`、`template/.cursor/skills`。
 
-`template/.agents/` 與 `template/.codex/` **不掃**。`.codex/` 是不進版控的可重生投影。`.agents/` 只有
-`.agents/skills/` 與 `.agents/constitution/` 進版控：前者是 `.claude/skills/<n>` symlink 的本體，
-本 audit 掃 `.claude/skills` 時跟著 link 掃到；scaffolder 也是解參照 `.claude/skills`，不直接複製
-`.agents/`。`.cursor/` 相反，
+`template/.agents/` 與 `template/.codex/` **不掃**：兩者都在 `template/.gitignore` 內，是
+`sync-to-codex` 從 `.claude/` 產生的可重生投影，不進版控 = 不會被 scaffold 帶走。`.cursor/` 相反，
 它是 tracked 的投影，會被帶走，所以要掃；且它把 clade-managed 的 skill 投影成 `cursor-<name>.md`
 形式的 command，比對 clade-managed 名單時要同時查 commands 與 skills 兩份。
 
