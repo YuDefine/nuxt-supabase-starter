@@ -32,5 +32,8 @@ template/.wrangler/
 .mcp.json
 
 # Codex 投影層（sync-to-codex.ts 從 .claude/ 產生，可重生 → 不進版控）
-.agents/
+# .agents/ MUST 錨在根：不錨定會連 template/.agents/ 一起蓋掉，而 template/.agents/skills/
+# 是 template/.claude/skills/<n> symlink 的本體，被忽略時 fresh clone 全是斷鏈。
+# template/.agents/ 的忽略規則由 template/.gitignore 管。
+/.agents/
 .codex/
