@@ -20,7 +20,10 @@
  *                          --expect <N> --source '<請求來源>' --reason '<為什麼>'
  *   node prod-sql.ts apply <plan-id>
  *   node prod-sql.ts rollback <apply-id> --reason '…'      # 產生逆向 plan，再 apply
- *   node prod-sql.ts bootstrap --role agent_ro|agent_rw    # 以設定檔的 superuser 路徑建角色
+ *   node prod-sql.ts bootstrap --role agent_ro|agent_rw [--force-rotate]
+ *                          # 以設定檔的 superuser 路徑建角色。重跑會輪替密碼：prod 上別台機器已持有
+ *                          # 有效憑證時預設拒絕（DB 內 COMMENT ON ROLE 記著最後一次 bootstrap 的機器），
+ *                          # --force-rotate 才換並印出因此斷線的機器
  *   node prod-sql.ts ledger [--limit N]
  *   每個子命令加 `--drill` 改對演練目標；不加就是 prod。
  *
@@ -78,7 +81,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, hostname as osHostname, tmpdir } from 'node:os'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -121,6 +124,12 @@ export const RESTORE_DRILL_MAX_AGE_DAYS = 365
 const CURSOR = 'clade_prod_sql'
 const PREFLIGHT_TAG = 'prod-sql preflight'
 const ABORT_TAG = 'prod-sql abort'
+/** bootstrap 守門在同一個交易裡拒絕時的錯誤標記（DB 端 RAISE EXCEPTION，整筆回滾）。 */
+const GUARD_TAG = 'prod-sql bootstrap-guard'
+/** --force-rotate 時 DB 端用 RAISE NOTICE 列出被換掉憑證的上一位持有者。 */
+const ROTATE_TAG = 'prod-sql rotate'
+/** 角色註解裡的持有者標記：`clade-bootstrap host=<機器> at=<ISO 時間>`。DB 是所有機器共同看得到的唯一處。 */
+const HOLDER_MARKER = 'clade-bootstrap'
 
 export class CliError extends Error {
   code: number
@@ -299,7 +308,7 @@ const VALUED = new Set([
   'expect',
   'source',
 ])
-const FLAGS = new Set(['json', 'drill'])
+const FLAGS = new Set(['json', 'drill', 'force-rotate'])
 
 export function parseArgs(argv: string[]) {
   const [command, ...rest] = argv
@@ -614,6 +623,8 @@ export type Deps = {
   stderr?: (text: string) => void
   now?: () => Date
   randomId?: () => string
+  /** 這台機器的名字（bootstrap 持有者標記）；預設 os.hostname()，測試注入 */
+  hostname?: () => string
 }
 
 const out = (deps: Deps, text: string) =>
@@ -621,6 +632,9 @@ const out = (deps: Deps, text: string) =>
 const err = (deps: Deps, text: string) =>
   (deps.stderr ?? ((value) => process.stderr.write(value)))(text)
 const nowOf = (deps: Deps) => deps.now?.() ?? new Date()
+/** 標記裡的機器名只留 `[A-Za-z0-9._-]`：它會進 SQL 字面值與 regexp，也要能被 `\S+` 一次取出。 */
+const hostOf = (deps: Deps) =>
+  (deps.hostname?.() ?? osHostname()).replaceAll(/[^A-Za-z0-9._-]/gu, '_') || 'unknown-host'
 
 /**
  * `argv`（預設）：每段 SQL 各走一個 `-c`。`-c` 的字串原樣送 server，psql 不解讀其中的反斜線
@@ -667,9 +681,33 @@ function runPsql(
         `${stderr}\n角色權限不符標準，SQL 未執行。照 prod-access 規約 § 接入重跑 bootstrap，NEVER 換別的憑證繞過。`,
       )
     if (stderr.includes(ABORT_TAG)) throw new CliError(EXIT.aborted, stderr)
+    if (AUTH_FAILED.test(stderr))
+      throw new CliError(EXIT.credential, `${stderr}\n${authFailedHint(deps)}`)
     throw new CliError(EXIT.query, stderr || `psql exit ${result.status}`)
   }
   return result.stdout
+}
+
+const AUTH_FAILED = /password authentication failed/iu
+
+/**
+ * 密碼驗證失敗幾乎都是別台機器對同一個 DB 重跑了 bootstrap（密碼只寫進那台的憑證檔）。
+ * 不能叫人直接重跑 bootstrap：那會反過來讓那台斷線，兩台輪流把對方踢掉。指向 ledger。
+ */
+export function authFailedHint(deps: Deps) {
+  let ledgerAt =
+    '（本機 ledger：${XDG_STATE_HOME:-~/.local/state}/clade/prod-access/<consumer_id>/ledger.jsonl）'
+  try {
+    ledgerAt = `（本機 ledger：${ledgerPath(consumerOf(deps), deps)}）`
+  } catch {
+    // 認不出 consumer 就用通用路徑
+  }
+  return (
+    '這份憑證的密碼已失效：多半是別台機器對同一個 DB 重跑了 bootstrap（輪替密碼，新密碼只寫在那台）。\n' +
+    `NEVER 直接重跑 bootstrap：那會讓那台反過來斷線。先查 ledger ${ledgerAt}\n` +
+    '  `node scripts/prod-sql.ts ledger`：找最後一筆 op=bootstrap、event=apply 的時間與 host；每台機器各有一份 ledger，比對各台最後一筆，最新的那台持有有效憑證。\n' +
+    '  處置見 rules/core/prod-access.md § 憑證驗證失敗（`password authentication failed`）。'
+  )
 }
 
 const cwdOf = (deps: Deps) => deps.cwd ?? process.cwd()
@@ -2216,7 +2254,49 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ${STATS_SCHEMA} TO ${READ_ROLE};`
  * 表新增或刪除），任何一個成功就 RAISE，連同建角色一起回滾。可重跑：角色已存在時重設屬性、授權與密碼。
  * BYPASSRLS：業務表開了 RLS，沒有它角色一列都看不到；它不給寫入權。
  */
-export function renderRoleSql(role: Role, cfg: BootstrapConfig, password: string) {
+/**
+ * prod 的 bootstrap 守門（只在同一個交易內判斷，沒有 TOCTOU）：密碼只有一組，重跑會讓上一位持有者
+ * 當場驗證失敗。角色註解（`COMMENT ON ROLE`，所有機器共用的 DB 內唯一處）記著最後一次 bootstrap 的機器。
+ */
+export type BootstrapGuard = {
+  host: string
+  at: string
+  /** --force-rotate：不拒絕，只用 NOTICE 列出會斷線的上一位持有者 */
+  force: boolean
+  /** 這台機器的憑證檔還在：舊版 bootstrap 沒留標記時，視為這台自己做的 */
+  ownsCredential: boolean
+}
+
+export function renderGuardSql(role: Role, guard: BootstrapGuard) {
+  const holderRe = quoteLiteral(`${HOLDER_MARKER} host=([^ ]+) at=([^ ]+)`)
+  // 訊息只含 host= at= 的 token，不放冒號接字母（psql 會把 :name 當變數）
+  return `DO $guard$ DECLARE r record; m text[]; BEGIN
+  SELECT oid, shobj_description(oid, 'pg_authid') AS c INTO r FROM pg_roles WHERE rolname = '${role}';
+  IF NOT FOUND THEN RETURN; END IF;
+  m := regexp_match(coalesce(r.c, ''), ${holderRe});
+  IF m IS NULL THEN
+    IF ${guard.ownsCredential} THEN RETURN; END IF;
+    IF ${guard.force} THEN RAISE NOTICE '${ROTATE_TAG} host=unknown at=unknown'; RETURN; END IF;
+    RAISE EXCEPTION '${GUARD_TAG} holder=unknown at=unknown' USING ERRCODE = 'P0001';
+  ELSIF m[1] <> ${quoteLiteral(guard.host)} THEN
+    IF ${guard.force} THEN RAISE NOTICE '${ROTATE_TAG} host=% at=%', m[1], m[2]; RETURN; END IF;
+    RAISE EXCEPTION '${GUARD_TAG} holder=% at=%', m[1], m[2] USING ERRCODE = 'P0001';
+  END IF;
+END $guard$;
+`
+}
+
+/** 成功輪替後記下新的持有者；與密碼同一個交易，一起提交或一起回滾。 */
+export function renderHolderSql(role: Role, guard: BootstrapGuard) {
+  return `COMMENT ON ROLE ${role} IS ${quoteLiteral(`${HOLDER_MARKER} host=${guard.host} at=${guard.at}`)};\n`
+}
+
+export function renderRoleSql(
+  role: Role,
+  cfg: BootstrapConfig,
+  password: string,
+  guard?: BootstrapGuard,
+) {
   const schemas = cfg.read_schemas
   const writeTables = cfg.write_tables
   const grants =
@@ -2256,12 +2336,12 @@ ALTER ROLE ${role} SET lock_timeout = '${WRITE_LOCK_TIMEOUT}';`
   return `BEGIN;
 SET LOCAL log_statement = 'none';
 SET LOCAL log_min_duration_statement = -1;
-DO $role$ BEGIN
+${guard ? renderGuardSql(role, guard) : ''}DO $role$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN CREATE ROLE ${role}; END IF;
 END $role$;
 ALTER ROLE ${role} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS
   CONNECTION LIMIT ${role === READ_ROLE ? 3 : 2} PASSWORD ${quoteLiteral(password)};
-${settings}
+${guard ? renderHolderSql(role, guard) : ''}${settings}
 ALTER ROLE ${role} SET idle_in_transaction_session_timeout = '60s';
 -- 重跑時先收回舊授權，白名單縮小才會生效
 DO $revoke$ DECLARE s text; BEGIN
@@ -2366,7 +2446,10 @@ async function cmdBootstrap(opts: Opts, positional: string[], deps: Deps) {
         ? `  可讀 schema：${cfg.read_schemas.join(', ')}\n`
         : `  可 UPDATE 的表：${cfg.write_tables.join(', ')}\n`),
   )
-  const url = runBootstrap(role, cfg, consumerId, target, deps)
+  const url = runBootstrap(role, cfg, consumerId, target, deps, {
+    force: opts['force-rotate'] === true,
+    ownsCredential: existsSync(path),
+  })
   writePrivate(path, `${url}\n`)
   out(deps, `BOOTSTRAPPED ${role}（${TARGET_LABEL[target]}）：憑證已存到 ${path}\n`)
   const legacy = join(prodAccessDir(consumerId, deps.env), LEGACY_KEYRING_FILE)
@@ -2384,6 +2467,30 @@ export function bootstrapEnv(base: NodeJS.ProcessEnv) {
   )
 }
 
+const GUARD_HIT = new RegExp(`${GUARD_TAG} holder=(\\S+) at=(\\S+)`, 'u')
+const ROTATE_HIT = new RegExp(`${ROTATE_TAG} host=(\\S+) at=(\\S+)`, 'gu')
+
+function guardRefusal(
+  role: Role,
+  holder: string,
+  at: string,
+  me: string,
+  consumerId: string,
+  deps: Deps,
+) {
+  const who =
+    holder === 'unknown'
+      ? '別台機器（舊版 bootstrap 沒留持有者標記，不知道是哪台）'
+      : `${holder}（${at} bootstrap）`
+  return (
+    `bootstrap 拒絕（DB 未變更）：${role} 的有效憑證目前在 ${who}，本機（${me}）沒有；重跑 bootstrap 會輪替密碼，那台當場驗證失敗。\n` +
+    `  - 要用 ${role}：到持有那台執行，不必在本機 bootstrap\n` +
+    `  - 查證：ledger 在每台機器的 ${ledgerPath(consumerId, deps)}（\`node scripts/prod-sql.ts ledger\`），最後一筆 op=bootstrap、event=apply 所在的那台就是持有者\n` +
+    `  - 確定要把持有者換成本機：加 --force-rotate（會印出因此斷線的機器；之後那台再 bootstrap 又會讓本機失效，多機長期並用要另案改成每機一角色）\n` +
+    '  見 rules/core/prod-access.md § 憑證驗證失敗'
+  )
+}
+
 /** 執行 superuser 路徑，回傳新角色的連線字串。 */
 function runBootstrap(
   role: Role,
@@ -2391,14 +2498,29 @@ function runBootstrap(
   consumerId: string,
   target: TargetClass,
   deps: Deps,
+  own: { force: boolean; ownsCredential: boolean },
 ) {
   const password = randomBytes(24).toString('base64url')
   const [bin, ...args] = cfg.admin_psql
+  const host = hostOf(deps)
+  // 只有 prod 守門：演練目標是各機自己的 loopback DB，沒有「別台持有」的問題
+  const guard: BootstrapGuard | undefined =
+    target === 'prod'
+      ? {
+          host,
+          at: nowOf(deps).toISOString(),
+          force: own.force,
+          ownsCredential: own.ownsCredential,
+        }
+      : undefined
   // SQL 走 stdin：密碼不進 argv，也不進 ssh 的遠端指令列
   const result = (deps.run ?? systemRunner)(
     bin,
     [...args, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-f', '-'],
-    { env: bootstrapEnv(deps.env ?? process.env), input: renderRoleSql(role, cfg, password) },
+    {
+      env: bootstrapEnv(deps.env ?? process.env),
+      input: renderRoleSql(role, cfg, password, guard),
+    },
   )
   const base = {
     op: 'bootstrap',
@@ -2406,9 +2528,21 @@ function runBootstrap(
     target_class: target,
     target: bootstrapTarget(cfg),
     transport: cfg.admin_psql,
+    host,
   }
   if (result.error || result.status !== 0) {
     const message = (result.error?.message ?? result.stderr).trim()
+    const held = GUARD_HIT.exec(message)
+    if (held) {
+      ledger(consumerId, deps, {
+        event: 'bootstrap-refused',
+        ...base,
+        outcome: 'not-applied',
+        holder: held[1],
+        holder_at: held[2],
+      })
+      throw new CliError(EXIT.refused, guardRefusal(role, held[1], held[2], host, consumerId, deps))
+    }
     // server 回 ERROR 才確定整筆回滾；連線層的失敗可能發生在 COMMIT 之後
     const rejected = !result.error && /^(psql:.*)?ERROR:/mu.test(message)
     ledger(consumerId, deps, {
@@ -2424,7 +2558,21 @@ function runBootstrap(
         : `bootstrap 結果不明（角色密碼可能已重設、憑證檔未寫入）：${message}\n重跑 bootstrap 即可收斂：它會重設密碼並寫入憑證。`,
     )
   }
-  ledger(consumerId, deps, { event: 'apply', ...base })
+  const rotated = [...(result.stderr ?? '').matchAll(ROTATE_HIT)].map((m) => ({
+    host: m[1],
+    at: m[2],
+  }))
+  ledger(consumerId, deps, {
+    event: 'apply',
+    ...base,
+    ...(rotated.length > 0 ? { force_rotate: true, rotated_from: rotated } : {}),
+  })
+  if (rotated.length > 0)
+    out(
+      deps,
+      `FORCE-ROTATE ${role}：下列機器的憑證已失效（驗證會失敗，要再 bootstrap 才能用，而那會反過來讓這台失效）：\n` +
+        rotated.map((r) => `  - ${r.host}（它上次 bootstrap：${r.at}）\n`).join(''),
+    )
   const user = bootstrapUser(role, cfg)
   return `postgres://${encodeURIComponent(user)}:${password}@${cfg.connect.host}:${cfg.connect.port}/${encodeURIComponent(cfg.connect.database)}`
 }

@@ -1,6 +1,6 @@
 ---
 name: dispatch-fallback
-description: '原 Pi 列的載體（Opus 5.5（effort: low））——接手 notion-ops／screenshot-review-verify／copywriting-draft／web-search／readonly delegate-sub，以及 Haiku 不可用時的 mechanical-fanout／read-heavy-scan（首跳是 haiku-scanner）。Pi 鏈是空鏈，**主線直接派本 agent 當首跳**。'
+description: '原 Pi 列載體（Opus 5.5・low）：notion-ops／screenshot-review-verify／copywriting-draft／web-search／readonly delegate-sub，及 Haiku 不可用時的 mechanical-fanout／read-heavy-scan。主線直接派本 agent。'
 tools: Bash, Read, Grep, Glob, WebSearch, WebFetch
 model: opus
 effort: low
@@ -23,8 +23,8 @@ effort: low
 | `web-search`（需要 WebSearch／WebFetch，工具已給你） | **你** |
 | `delegate-sub`（原判 sonnet／haiku 的委派工作），readonly | **你** |
 | `delegate-sub`，mutation（你沒有 Edit／Write） | `sonnet-implementer`（Sonnet 5.5（effort: high）），**不經你** |
-| 原 Sol 六列（non-ui-implementation、implementation-decision、detailed-planning、nuxt-core-implementation、version-upgrade-first-pass、commit-0c-fix-verify；native Claude，不在 Pi 上）、`version-upgrade-research`、`code-locate` | 主線（Opus 5.5（effort: medium）），**不經你** |
-| review 席、Claude-only 各列（`ui-view-implementation`、`design-review`、`ui-detailed-planning`、`screenshot-match-analysis`、`dotclaude-authoring`） | 無 fallback；review 額度耗盡 → gate 未完成，**不經你** |
+| 原 Sol 四列（non-ui-implementation、nuxt-core-implementation、version-upgrade-first-pass、commit-0c-fix-verify；native Claude，不在 Pi 上）、`version-upgrade-research`、`code-locate` | 主線（Opus 5.5（effort: medium）），**不經你** |
+| review 席、Claude-only 各列（`design-review`、`ui-detailed-planning`、`screenshot-match-analysis`）；`ui-view-implementation`、`dotclaude-authoring`（照 routing table § 照列分工與 fallback chain：codex → agy → Claude 兜底） | 不經你；Claude-only 列無 fallback，review 額度耗盡 → gate 未完成 |
 
 brief 的工作不屬於上表「**你**」那幾列時，回 `NEEDS_CONTEXT` 說明它該走哪個載體；屬於這幾列就直接做，**NEVER** 因為 brief 沒寫鏈的狀態而停下來問。
 

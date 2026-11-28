@@ -129,3 +129,5 @@ yarn-error.log*
 
 .evlog/
 .nostics.log
+
+!.agents/skills/

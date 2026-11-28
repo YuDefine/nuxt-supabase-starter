@@ -14,14 +14,15 @@
 //
 // 收據合格＝target 的 sha256 等於現在內容（審完又改就失效，要重審）、critique 與 audit 兩份報告
 // 檔存在且 sha256 吻合、兩者 P0 與 P1 都是 0。
-// 目前只記不擋：check 把不合格項印成 warning、一律 exit 0；沒有 --enforce、沒有 pre-push 與 CI 關卡，
-// 本檔也刻意不帶 action.yml（不當 CI action 投影）。exit 2 只給用法／環境錯。
+// 轉擋（Charles flow e30fec95e753a470：先只記不擋、7 天窗滿才擋）：check 不合格項在 ENFORCE_FROM
+// 之前印成 warning、exit 0（記錄階段）；之後印成 error、exit 1。--enforce 不看日期一律擋、
+// --record-only 不看日期一律只記；本檔帶 action.yml（CI）與 pre-push check，判定同一支。exit 2 只給用法／環境錯。
 // 政策輸入（routePattern、投影清單）一律取 merge base，PR 改不動自己的判定範圍；PR 版 page-review.json 壞了照報。
 // 用法：
 //   （targets／check 加 --worktree：連未 commit 與 untracked 的新檔一起算，供 /commit 0-B.3 在 commit 前用）
 //   node gate.ts active                               exit 0＝本 repo 已啟用（採用標記），3＝未啟用，其他＝環境錯
 //   node gate.ts targets --base <ref>                 列出本 PR 需要收據的檔（一行一個）
-//   node gate.ts check   --base <ref>                 0-B.3 核對；不合格只印 warning，exit 0（2＝用法／環境錯）
+//   node gate.ts check   --base <ref> [--enforce|--record-only]   0-B.3／CI／pre-push 核對；exit 0 過或只記、1 擋、2 環境錯
 //   node gate.ts stamp   --target <file> --critique-report <md> --audit-report <md>
 //                        --critique P0,P1,P2,P3 --audit P0,P1,P2,P3
 //                        [--reviewer <who>] [--account <ccN>] [--tokens <n>] [--duration-s <n>]
@@ -48,9 +49,37 @@ const DEFAULT_ROUTE = '(^|/)pages/.+\\.(vue|tsx|jsx)$'
 const RECEIPT_DIR = '.impeccable/page-reviews'
 const SEVERITIES = ['P0', 'P1', 'P2', 'P3']
 
-// 一律走 stderr：`targets` 的 stdout 只放檔名，0-B.3 以「有沒有印出一行」判觸發
+// 轉擋時刻：此刻之前 check 只記、之後不合格就擋；文件、runner、pre-push 都指向本常數，改日期只改這裡與 pre-push 的 epoch。
+// 測試與演練用 IMPECCABLE_PAGE_REVIEW_ENFORCE_FROM（ISO 時間）覆寫；值不是合法時間一律 die，NEVER 靜默退回只記。
+export const ENFORCE_FROM = '2026-11-28T16:00:00.000Z'
+
+export function enforceFrom(env = process.env): number {
+  const raw = env.IMPECCABLE_PAGE_REVIEW_ENFORCE_FROM
+  const t = Date.parse(raw ? raw : ENFORCE_FROM)
+  if (Number.isNaN(t)) die(`IMPECCABLE_PAGE_REVIEW_ENFORCE_FROM '${raw}' is not a valid ISO time`)
+  return t
+}
+
+// flag 優先（--enforce／--record-only），其次看日期；兩個 flag 同時給是用法錯
+export function resolveEnforce(
+  flags: { enforce?: boolean; recordOnly?: boolean },
+  now = Date.now(),
+) {
+  if (flags.enforce && flags.recordOnly) {
+    console.error('--enforce and --record-only are mutually exclusive')
+    process.exit(2)
+  }
+  if (flags.enforce) return true
+  if (flags.recordOnly) return false
+  return now >= enforceFrom()
+}
+
+// 本機走 stderr：`targets` 的 stdout 只放檔名，0-B.3 以「有沒有印出一行」判觸發
 function annotate(level, msg) {
-  console.error(`[${level}] ${msg}`)
+  // workflow command 只給 check：targets 的 stdout 只放檔名，stamp 的 die 也不該把 ::error:: 混進去
+  if (process.env.GITHUB_ACTIONS === 'true' && process.argv[2] === 'check')
+    console.log(`::${level}::${msg}`)
+  else console.error(`[${level}] ${msg}`)
 }
 
 function die(msg) {
@@ -72,7 +101,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (!a.startsWith('--')) continue
-    if (a === '--worktree') {
+    if (a === '--worktree' || a === '--enforce' || a === '--record-only') {
       out[a.slice(2)] = '1'
       continue
     }
@@ -86,8 +115,10 @@ function parseArgs(argv) {
 // 別處看不到，NEVER 讓本機因此判 PASS。--worktree（0-B.3 commit 前）讀 working tree，但收據與報告
 // 必須已 tracked 或已 staged：被 gitignore 的永遠進不了 commit，untracked 的會被精確路徑 commit 漏掉。
 let WORKTREE = false
+let ENFORCE = false
 
-// 政策檔壞掉：照報 warning、由呼叫端退回較寬的判定（多要收據，不少要）
+// 政策檔壞掉：照報 warning、由呼叫端退回較寬的判定（多要收據，不少要）。轉擋後也不 die：政策輸入讀的是 merge base，
+// 修壞掉政策檔的 PR 讀到的仍是 base 的壞版本，die 會把整個 repo 鎖死，而退回較寬判定本來就 fail-safe
 function policyProblem(msg: string) {
   annotate('warning', `impeccable-page-review: ${msg}`)
 }
@@ -440,10 +471,16 @@ function cmdCheck(a) {
     `impeccable-page-review: ${reason}, ${targets.length} target(s) need critique+audit receipts`,
   )
   const bad = targets.map(verifyReceipt).filter(Boolean)
-  for (const b of bad) annotate('warning', b)
+  for (const b of bad) annotate(ENFORCE ? 'error' : 'warning', b)
   if (bad.length > 0) {
     const summary = `${bad.length}/${targets.length} target(s) without a passing receipt`
-    console.log(`impeccable-page-review: RECORDED — ${summary} (record only, not blocking)`)
+    if (ENFORCE) {
+      console.log(`impeccable-page-review: FAIL — ${summary}`)
+      process.exit(1)
+    }
+    console.log(
+      `impeccable-page-review: RECORDED — ${summary} (not blocking yet; blocks from ${new Date(enforceFrom()).toISOString()}, --enforce blocks now)`,
+    )
     return
   }
   console.log(
@@ -542,6 +579,9 @@ if (top === null) die('not inside a git repository')
 const TOP = top.trim()
 process.chdir(TOP)
 WORKTREE = 'worktree' in a
+// 只有 check 決定擋不擋；其他子命令（stamp／targets／active）永不因日期改行為
+ENFORCE =
+  cmd === 'check' && resolveEnforce({ enforce: 'enforce' in a, recordOnly: 'record-only' in a })
 if (cmd === 'active') cmdActive()
 else if (cmd === 'targets' || cmd === 'check') {
   loadProjection(mergeBaseOf(a.base))
@@ -550,7 +590,7 @@ else if (cmd === 'targets' || cmd === 'check') {
 } else if (cmd === 'stamp') cmdStamp(a)
 else {
   console.error(
-    'usage: gate.ts active | targets|check --base <ref> [--worktree] | stamp --target <file> ...',
+    'usage: gate.ts active | targets --base <ref> [--worktree] | check --base <ref> [--worktree] [--enforce|--record-only] | stamp --target <file> ...',
   )
   process.exit(2)
 }

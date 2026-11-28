@@ -25,6 +25,9 @@
 import type { H3Event } from 'h3'
 import { createError, useLogger } from 'evlog'
 import { serverSupabaseClient } from '#supabase/server'
+// toError 來自同目錄 snippet to-error.ts，安裝到 shared/utils/to-error.ts（理由見 clade rules evlog/logging.error-contract.md § log.error 的 Error 轉換）。
+// NEVER 改回型別斷言：Supabase 回的 PostgrestError 不是 Error 實例，斷言不檢查型別（no-unsafe-type-assertion）。
+import { toError } from '#shared/utils/to-error'
 
 export type AuditOutcome = 'success' | 'denied' | 'failure'
 
@@ -82,7 +85,7 @@ export async function audit(event: H3Event, input: AuditInput): Promise<AuditRes
     .single<AuditRow>()
 
   if (error) {
-    log.error(error as Error, { step: 'audit-insert', action: input.action })
+    log.error(toError(error), { step: 'audit-insert', action: input.action })
     throw createError({
       status: 500,
       message: '稽核紀錄寫入失敗',

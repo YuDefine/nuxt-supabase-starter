@@ -12,7 +12,7 @@
  *
  * 流程：
  *   SubagentStop（`subagent-stop`）：從 agent transcript 第一則 user 訊息（brief）取 `test-command:` 行，
- *     逐條在 subagent 起跑的 cwd 重跑。
+ *     逐條在 brief 的 `test-cwd:`（必填）那棵樹重跑；沒寫或目錄不存在 → unverifiable，不退回起跑 cwd（見 resolveRerunCwd）。
  *     - 越界 gate 記過越權（haiku-implementer-boundary.ts）→ 不論測試綠不綠都判 failed（boundary-violation）。
  *     - 全綠 → exit 0 放行。
  *     - 任一紅／逾時／起不來、brief 沒 `test-command:`（routing table：沒有可跑測試定義完成就不該派 Haiku）、
@@ -43,10 +43,11 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const OUTPUT_TAIL_CHARS = 6000
@@ -118,8 +119,16 @@ export function parseRoutingRow(brief: string): string {
   return /^\s*(?:[-*]\s+)?routing-row:\s*`?([\w-]+)`?/m.exec(brief)?.[1] ?? 'non-ui-implementation'
 }
 
-/** transcript 第一則 user 訊息就是 brief；haiku 之後的 tool result 也是 user role，所以只取第一則。 */
-export function readBrief(transcriptPath: unknown): { brief: string; cwd?: string } | null {
+export interface ParsedTranscript {
+  brief: string
+  /** Haiku 起跑的 cwd（第一則 user 訊息）。 */
+  cwd?: string
+}
+
+/**
+ * transcript 第一則 user 訊息就是 brief；haiku 之後的 tool result 也是 user role，所以只取第一則當 brief。
+ */
+export function readBrief(transcriptPath: unknown): ParsedTranscript | null {
   if (typeof transcriptPath !== 'string' || !transcriptPath) return null
   let raw: string
   try {
@@ -150,6 +159,51 @@ export function readBrief(transcriptPath: unknown): { brief: string; cwd?: strin
     return brief ? { brief, cwd: entry.cwd } : null
   }
   return null
+}
+
+/** brief 行首（code fence 外）的 `test-cwd: <絕對路徑>`：主線指定 Haiku 工作、測試要重跑的樹。 */
+export function parseTestCwd(brief: string): string | null {
+  let inFence = false
+  for (const line of brief.split('\n')) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const match = /^\s*(?:[-*]\s+)?test-cwd:\s*(.+?)\s*$/.exec(line)
+    if (match) return match[1].replace(/^`([^`]+)`$/, '$1').trim() || null
+  }
+  return null
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export type RerunCwd = { ok: true; cwd: string; source: 'test-cwd' } | { ok: false; reason: string }
+
+/**
+ * 測試要在 Haiku 實際改檔的樹重跑，不是它起跑的樹：主線常在主 checkout 派工、Haiku 在 worktree 改檔與新增測試，
+ * 在起跑 cwd 重跑會找不到新測試檔而誤判紅；反過來 Haiku 在別棵樹改、起跑樹測試本來就綠，又會假綠。
+ * transcript 證明不了改的是哪棵樹（Bash 寫檔不留路徑），所以重跑樹只認派工端寫進 prompt 本體的 `test-cwd:`（必填）：
+ * 沒寫、不是絕對路徑或目錄不存在 → 判不出（unverifiable），不退回起跑 cwd。
+ */
+export function resolveRerunCwd(parsed: ParsedTranscript): RerunCwd {
+  const declared = parseTestCwd(parsed.brief)
+  if (declared === null)
+    return {
+      ok: false,
+      reason:
+        'dispatch prompt 沒有 `test-cwd: <絕對路徑>` 行（implementer-brief.ts 會印），判不出 Haiku 在哪棵樹工作；' +
+        'transcript 證明不了改的是哪棵樹（Bash 寫檔不留路徑），所以不從起跑 cwd 或 transcript 推',
+    }
+  if (!isAbsolute(declared) || !isDirectory(declared))
+    return { ok: false, reason: `brief 的 test-cwd 不是存在的絕對路徑目錄：${declared}` }
+  return { ok: true, cwd: declared, source: 'test-cwd' }
 }
 
 // 測試 runner 前綴；後面只接參數。shell 控制字元（串接、管線、重導、替換、背景、跳脫、換行）一律不收。
@@ -283,6 +337,7 @@ function writeLatch(
   detail: string,
   brief: string,
   cwd?: string,
+  startCwd?: string,
 ): Latch {
   const sessionId = String(payload.session_id ?? '')
   const agentId = String(payload.agent_id ?? '')
@@ -299,7 +354,9 @@ function writeLatch(
       '',
       'Haiku 的改動還留在工作樹，從現況接手，不要假設它做對；完成條件同原 brief。',
       '',
-      `測試重跑所在的工作樹（Haiku 起跑的 cwd，sonnet 要在這裡接手）：${cwd ?? '（讀不到：向主線要）'}`,
+      cwd
+        ? `測試重跑所在的工作樹（Haiku 改檔的樹，sonnet 要在這裡接手）：${cwd}`
+        : `Haiku 改檔的樹：判不出，向主線要（test-cwd 沒寫或無效）。${startCwd ? `Haiku 起跑的 cwd 是 ${startCwd}，但那不一定是它改檔的樹（主線常在主 checkout 派工、Haiku 在 worktree 改檔），不要直接當接手的樹。` : ''}`,
       '',
       '## 複驗結果',
       '',
@@ -389,11 +446,21 @@ function subagentStop(payload: Payload): number {
     return 2
   }
 
+  // 測試要重跑、sonnet 要接手的樹：先解出來，下面每種 latch 的 handoff 都指到同一棵
+  const rerun = resolveRerunCwd(parsed)
+  const handoffCwd = 'reason' in rerun ? undefined : rerun.cwd
   // 越權（commit／push 等）由 PreToolUse 越界 gate 擋下並記錄：不論測試綠不綠都轉交，越權的那棵樹不可信
   const violation = readViolation(sessionId, agentId)
   if (violation) {
     const detail = `Haiku 嘗試越權（已被擋下）：${violation}。依現行升級鏈轉交 sonnet-implementer。`
-    const latch = writeLatch(payload, 'boundary-violation', detail, parsed.brief, parsed.cwd)
+    const latch = writeLatch(
+      payload,
+      'boundary-violation',
+      detail,
+      parsed.brief,
+      handoffCwd,
+      parsed.cwd,
+    )
     process.stderr.write(`${failedMessageForHaiku(latch, detail)}\n`)
     return 2
   }
@@ -402,20 +469,26 @@ function subagentStop(payload: Payload): number {
   if (commands.length === 0) {
     const detail =
       'brief 沒有 `test-command:` 行：沒有可重跑的測試定義完成，依 routing table 不該由 Haiku 收尾。'
-    const latch = writeLatch(payload, 'no-test-command', detail, parsed.brief, parsed.cwd)
+    const latch = writeLatch(
+      payload,
+      'no-test-command',
+      detail,
+      parsed.brief,
+      handoffCwd,
+      parsed.cwd,
+    )
     process.stderr.write(`${failedMessageForHaiku(latch, detail)}\n`)
     return 2
   }
 
-  // transcript 沒記 Haiku 起跑的 cwd 就判不出該在哪棵樹重跑：退回主線 cwd 會在沒有改動的樹上假綠
-  if (!parsed.cwd) {
-    const detail =
-      'agent transcript 第一則 user 訊息沒有 cwd，判不出 Haiku 在哪棵樹起跑，無法複驗。'
-    const latch = writeLatch(payload, 'unverifiable', detail, parsed.brief)
+  // 判不出該在哪棵樹重跑就判 failed：退回主線 cwd 會在沒有改動的樹上假綠
+  if ('reason' in rerun) {
+    const detail = `${rerun.reason}，無法複驗。`
+    const latch = writeLatch(payload, 'unverifiable', detail, parsed.brief, undefined, parsed.cwd)
     process.stderr.write(`${failedMessageForHaiku(latch, detail)}\n`)
     return 2
   }
-  const cwd = parsed.cwd
+  const cwd = rerun.cwd
   const timeoutMs = testTimeoutMs(process.env.CLADE_HAIKU_GATE_TEST_TIMEOUT_MS)
   const deadline = Date.now() + timeoutMs
   const results = commands.map((command) =>
@@ -429,7 +502,19 @@ function subagentStop(payload: Payload): number {
           output: '',
         },
   )
-  if (results.every((r) => r.ok)) return 0
+  if (results.every((r) => r.ok)) {
+    // 綠燈也留下驗的是哪棵樹、怎麼判的，事後查得到不是在沒有改動的樹上假綠
+    try {
+      mkdirSync(stateRoot(), { recursive: true, mode: 0o700 })
+      appendFileSync(
+        join(stateRoot(), 'rerun-cwd.jsonl'),
+        `${JSON.stringify({ at: new Date().toISOString(), session_id: sessionId, agent_id: agentId, cwd, source: rerun.source })}\n`,
+      )
+    } catch {
+      // 記錄失敗不影響判定
+    }
+    return 0
+  }
 
   const detail = formatResults(results)
   const latch = writeLatch(payload, 'test-red', detail, parsed.brief, cwd)

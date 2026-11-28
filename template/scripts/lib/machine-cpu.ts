@@ -133,6 +133,74 @@ export function cpuUsePerCore(m: {
   return typeof m.cpu_busy_pct === 'number' ? m.cpu_busy_pct / 100 : loadPerCore(m)
 }
 
+/**
+ * 回落節點（registry `dispatch_fallback`）的降權只在其他機器「還沒填到這條線」時有效：CPU 用量（每核）到此值、
+ * 或 load1／核到 1，就不再硬排最後，回到各排序端原本的容量／CPU 比較，兩台分攤。
+ * 目的：先把派工填進純做事節點，但不是等它飽和（`SATURATED_LOAD_PER_CORE`、`LOAD_CAP_PER_CORE`）才用回落節點。
+ */
+export const FALLBACK_FILL_CPU_PER_CORE = 0.6
+
+/**
+ * 這台還沒填到回落降權的填充線（見 `FALLBACK_FILL_CPU_PER_CORE`）；讀不到用量視為還沒填滿。
+ * `placedPerCore`＝本輪已放進這台的件數／核數（量測值看不到本輪才放的件，與 `cpuPrefersPeer` 的投影同一把尺）：
+ * 一輪放很多件時，量測還空的 dev-2 也會在本輪中途填到線，後面的件才分給回落節點。
+ */
+export function belowFallbackFill(
+  m: { load1?: number | null; cores?: number | null; cpu_busy_pct?: number | null },
+  placedPerCore = 0,
+): boolean {
+  return (
+    (cpuUsePerCore(m) ?? 0) + placedPerCore < FALLBACK_FILL_CPU_PER_CORE &&
+    (loadPerCore(m) ?? 0) + placedPerCore < 1
+  )
+}
+
+/**
+ * 相對比較用的每核負載：CPU 用量（每核，封頂 1）與 load1／核取大者，加本輪已放件數／核數。CPU 用量封頂在 1.0、
+ * 表達不出超載，load1／核看得到排隊——dev-1 load1／核 2.1 時 CPU 平均窗可能只讀 55%，單看 CPU 會誤判它比 61% 的 dev-2 閒。
+ * 兩個都讀不到回 null（呼叫端不比）。
+ */
+export function relativeLoadPerCore(
+  m: { load1?: number | null; cores?: number | null; cpu_busy_pct?: number | null },
+  placedPerCore = 0,
+): number | null {
+  const cpu = cpuUsePerCore(m)
+  const load = loadPerCore(m)
+  if (cpu === null && load === null) return null
+  return Math.max(cpu ?? 0, load ?? 0) + placedPerCore
+}
+
+/**
+ * 點名／填充偏好是硬名額（例如本機補位「低於目標且還有名額」，放完再驗收）：沒命中偏好的非回落機器平常不參與相對比較，
+ * 免得名額用完但每核只略輕的 dev-2 把還有名額的 dev-1 壓到後面、件改走 cloud。回落機器每核負載到此值（≥1：每核一個在跑、
+ * 一個在等，超載是實的）才連沒命中偏好的機器一起比。
+ */
+export const FALLBACK_OUTWEIGH_ANY_PER_CORE = 1
+
+/**
+ * 回落節點的相對降權：非回落機器已填到 `belowFallbackFill` 線之後，回落機器仍比「同樣收得了」的非回落機器重
+ * （`relativeLoadPerCore` 較高）就繼續排後，NEVER 只看非回落機器的絕對值——dev-2 每核 0.61、dev-1 每核 2.1 時新件落 dev-2，
+ * dev-1 每核 0.3、dev-2 每核 0.9 時才可落 dev-1。持平不降權（照各排序端原本的比較）。`others` 空、任一側讀不到不降權。
+ * `placedPerCore`＝本輪已放進該台的件數／核數，與 `belowFallbackFill` 同一把尺。
+ */
+export function fallbackOutweighed(
+  fallback: { m: Parameters<typeof relativeLoadPerCore>[0]; placedPerCore?: number },
+  others: readonly {
+    m: Parameters<typeof relativeLoadPerCore>[0]
+    placedPerCore?: number
+    /** 呼叫端帶了點名／填充偏好時，這台有沒有命中（省略＝命中）；沒命中的只在回落機器每核負載到 `FALLBACK_OUTWEIGH_ANY_PER_CORE` 才參與比較。 */
+    preferred?: boolean
+  }[],
+): boolean {
+  const mine = relativeLoadPerCore(fallback.m, fallback.placedPerCore ?? 0)
+  if (mine === null) return false
+  const theirs = others
+    .filter((o) => o.preferred !== false || mine >= FALLBACK_OUTWEIGH_ANY_PER_CORE)
+    .map((o) => relativeLoadPerCore(o.m, o.placedPerCore ?? 0))
+    .filter((v): v is number => v !== null)
+  return theirs.length > 0 && mine > Math.min(...theirs)
+}
+
 /** 計數差換成秒（`USER_HZ` 在 Linux 固定 100）：探測內取樣的實際窗長（探測步驟加 2 秒）。 */
 export function cpuWindowSeconds(a: CpuCounters, b: CpuCounters, cores: number): number | null {
   return cores > 0 && b.total > a.total ? (b.total - a.total) / (cores * 100) : null

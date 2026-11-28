@@ -1437,6 +1437,16 @@ export type MergedTreeScope = MainPushScope | 'unknown' | 'workflow-changed'
 export function scopeOfMergedTree(merged: MergedTreeWorkflows): MergedTreeScope {
   if (!merged.files?.length) return 'unknown'
   if (merged.githubChanged) return 'workflow-changed'
+  return scopeIgnoringCiChange(merged)
+}
+
+/**
+ * 同一份合併樹的能力判定，**不**因 PR 改了 CI 本身就提早回 'workflow-changed'：HQ 人工放行列（主管看過 workflow diff）是 CI 改動的人工確認，
+ * 但 PR 改的 workflow 仍可能讓 main push 部署正式機——那條仍要維持人工（production／unknown），所以放行前另判這個值，只有 none／staging-only 才放。
+ * 判定吃合併樹（含 PR 自己改的 workflow），不是 base；讀不到 workflows 回 'unknown'。
+ */
+export function scopeIgnoringCiChange(merged: MergedTreeWorkflows): MainPushScope | 'unknown' {
+  if (!merged.files?.length) return 'unknown'
   if (merged.baseDeploy === 'unreadable') return 'unknown'
   return deriveMainPushScope(merged.files, {
     actions: merged.actions,
@@ -1452,8 +1462,12 @@ export function scopeOfMergedTree(merged: MergedTreeWorkflows): MergedTreeScope 
 export function mergedTreeScopeDetail(merged: MergedTreeWorkflows): {
   production: { file: string; basis: string }[]
   runnerShared: string[]
+  /** 合併樹判 workflow-changed 時，忽略 CI 改動本身的能力判定（HQ 人工放行列放行前要它是 none／staging-only）；其他情形缺。 */
+  underlying?: MainPushScope | 'unknown'
 } {
-  if (!merged.files?.length || merged.githubChanged || merged.baseDeploy === 'unreadable')
+  if (merged.files?.length && merged.githubChanged)
+    return { production: [], runnerShared: [], underlying: scopeIgnoringCiChange(merged) }
+  if (!merged.files?.length || merged.baseDeploy === 'unreadable')
     return { production: [], runnerShared: [] }
   const verdicts = reachableScopes(merged.files, {
     actions: merged.actions,

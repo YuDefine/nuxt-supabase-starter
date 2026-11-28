@@ -31,6 +31,9 @@ export const REGISTER_PREFIXES: readonly string[] = [
   'specs/plans/',
   // lifecycle repo 的 evidence sidecar（舊 `docs/evidence/` 同屬 `docs/` 前綴；C6 組 1 雙模化後的新落點）。
   'specs/evidence/',
+  // 機制回本紀錄（`flow plan open` 寫、`roi-verify` 與 cancel／supersede／drop 更新）；
+  // 同一個 commit 還含 `specs/plans/`，不放進來就會被 register-land 拒收、被 triage 當成非登記簿 PR。
+  'specs/mechanism-roi/',
   'specs/coordinator/',
   'specs/sessions/',
 ]
@@ -42,6 +45,15 @@ export const REGISTER_PREFIXES: readonly string[] = [
 // ledger-writer.ts 的 CLADE_HOME_STALE_LOCK_MS（每檔最壞 +20s 持鎖）。
 export const LEDGER_APPEND_PATHS: ReadonlySet<string> = new Set([
   'vendor/ledger/signals.jsonl',
+  'vendor/ledger/candidates.jsonl',
+  'vendor/ledger/outcomes.jsonl',
+  'vendor/ledger/digest-runs.jsonl',
+  'vendor/ledger/pitfall-detector-runs.jsonl',
+])
+
+// digest 產物四檔的列沒有 event_id（improvement-digest 直接寫行）：register-land 對這四檔改以「整行不重複」
+// 取代 event_id 檢查（仍要求純檔尾追加＋每行合法 JSON）。signals.jsonl 照舊要求 event_id。
+export const LEDGER_LINE_KEYED_PATHS: ReadonlySet<string> = new Set([
   'vendor/ledger/candidates.jsonl',
   'vendor/ledger/outcomes.jsonl',
   'vendor/ledger/digest-runs.jsonl',

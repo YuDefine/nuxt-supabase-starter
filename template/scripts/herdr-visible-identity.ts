@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { herdrArgsToRequest, herdrSocketCallSync } from './lib/herdr-socket.ts'
+import { callerBackend } from './lib/hc-herdr-shim.ts'
 import { isRecord } from './lib/json-unknown.ts'
 
 /** Daily work uses one server. A caller's pane ID has meaning only on that server. */
@@ -24,7 +25,59 @@ function canonical(path: string): string {
   }
 }
 
+/**
+ * 在 hc（herdr-core）terminal 內。只有 `HC_TERMINAL_ID` 沒有 `HERDR_PANE_ID` 就是 hc（`HERDR_ENV=1` 可能是過期的：core 若從
+ * herdr pane 起，每個 hc terminal 都帶著起 core 那個 pane 的 `HERDR_ENV`／`HERDR_PANE_ID`）。
+ * 兩個變數都在時兩邊都可能是繼承來的（herdr server 從 hc terminal 起，每個 herdr pane 就繼承 `HC_TERMINAL_ID`），
+ * 身分只有一條證據規則——`callerBackend`（行程祖先鏈證明，證明不了就是 unproven）；這裡與它共用，不另立一套。
+ */
+export function isHcCaller(env: NodeJS.ProcessEnv = process.env): boolean {
+  return callerBackend(env) === 'hc'
+}
+
+/**
+ * 守門站點（改 pane／Tab 名、登記 daemon 身分）的共用判斷：這個環境不能當 herdr 身分用就回原因，否則 null。
+ * hc terminal 帶的 HERDR_ENV／HERDR_PANE_ID 是起 core 的 pane 留下的過期值；兩邊變數並存又證明不了是誰時同樣不動作
+ * （猜錯會動到別的 session 的 pane）。
+ */
+export function herdrIdentityRefusal(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!env.HC_TERMINAL_ID?.trim()) return null
+  const backend = callerBackend(env)
+  if (backend === 'hc')
+    return 'hc terminal（HC_TERMINAL_ID 有設）沒有 herdr 身分：它帶的 HERDR_ENV／HERDR_PANE_ID 是起 core 的 pane 留下的過期值'
+  if (backend === 'unproven')
+    return 'HC_TERMINAL_ID 與 HERDR_PANE_ID 並存、又證明不了這個行程在哪一邊（祖先鏈上沒有 herdr server／herdr-core，前景行程也對不上）：不當成 herdr 身分'
+  return null
+}
+
+export type CallerIdentity =
+  | { backend: 'herdr'; address: string }
+  | { backend: 'hc'; address: string }
+
+/**
+ * 呼叫者在哪個 multiplexer 的哪個位址：herdr pane 回 `HERDR_PANE_ID`（`wN:pX`），hc terminal 回
+ * `HC_TERMINAL_ID`（`tN`，`HC_MACHINE` 有設時是 `<machine>/tN`）。兩邊都不在回 undefined。
+ */
+export function callerIdentity(env: NodeJS.ProcessEnv = process.env): CallerIdentity | undefined {
+  const backend = callerBackend(env)
+  if (backend === 'unproven') return undefined
+  if (backend === 'hc') {
+    const terminal = env.HC_TERMINAL_ID!.trim()
+    const machine = env.HC_MACHINE?.trim()
+    return {
+      backend: 'hc',
+      address: machine && !terminal.includes('/') ? `${machine}/${terminal}` : terminal,
+    }
+  }
+  const pane = env.HERDR_PANE_ID?.trim()
+  return env.HERDR_ENV === '1' && pane ? { backend: 'herdr', address: pane } : undefined
+}
+
 export function assertDefaultHerdrCaller(env: NodeJS.ProcessEnv = process.env): void {
+  // hc terminal 內：這支檢查守的是 herdr default session 的 pane ID，hc 位址不經它；herdr 命令照送 default session。
+  // 身分證明不了（unproven）不在這裡擋：這支守的只是 socket，每個 herdr 命令與 launcher admission 都走它，而它們多半不用呼叫者身分；
+  // 拒絕只放在真的會綁身分／動別人 pane 的站點（herdrIdentityRefusal）。
+  if (isHcCaller(env)) return
   if (env.HERDR_ENV !== '1') return
   if (
     !env.HERDR_SOCKET_PATH ||
@@ -590,7 +643,18 @@ export async function main(): Promise<void> {
     if (misleading.length) process.exitCode = 1
     return
   }
+  if (isHcCaller() && !values.pane) {
+    // hc 的名稱在 `hc run --name` 時就定了、沒有 Tab 這一層要驗：只確認位址並回報。
+    assertDefaultHerdrCaller()
+    process.stderr.write(`hc → ${callerIdentity()!.address}\n`)
+    return
+  }
   if (process.env.HERDR_ENV !== '1' && !values.pane) return
+  // 兩邊變數並存又證明不了是誰：不命名（猜錯會改到別的 session 的 pane），也不擋 launcher。
+  if (!values.pane && herdrIdentityRefusal()) {
+    process.stderr.write(`${herdrIdentityRefusal()}；略過命名\n`)
+    return
+  }
   assertDefaultHerdrCaller()
   const paneId = values.pane ?? process.env.HERDR_PANE_ID
   if (!paneId) throw new Error('Herdr caller 缺少 pane ID，停止啟動')

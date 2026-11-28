@@ -4,9 +4,16 @@
 # 約束（允許 agent 關機，不是只有人能按）：電源指令只在「會被這條指令關掉的機器上，除了呼叫者自己，沒有 herdr pane 的
 # agent_status=working」時放行；有就擋並列出；herdr 查不到（含目標機器連不上）也擋。延遲關機一律擋。
 # 受害機器（每個電源子指令各算各的）：不在 ssh 底下＝本機；`ssh <host>`（前綴或字串引數）＝該 host；systemctl -H、
-# curl／wget 的 URL 主機也算目標。對應：本機標籤／本機 hostname／localhost／127.*／::1 → 本機；yudefine-proxmox／desk → desk
-# （只有 yudefine-proxmox 是 desk 的母機）；zenbook → zenbook；herdr machine list 有的 label → 該 label；認不得的 host
-# （含帶引號的變數 `ssh "$H" reboot`）→ 本機＋所有啟用的 peer 都查。本機算進去、但整條另有 ssh 時，ssh 的目標也一併查（超集）。
+# curl／wget 的 URL 主機也算目標。對應：本機標籤／本機 hostname／localhost／127.*／::1 → 本機；
+# 機器清單（registry/dev-nodes.json 的 nodes[]，唯一來源；NEVER 在這裡寫死機器名）認得的 host → 這條指令會關掉的 herdr 節點
+# ＝目標本身＋它底下所有 VM／CT 裡的節點（node 的 guest_of 欄位指向母機的名字，可巢狀）：關母機 yudefine-proxmox 查
+# desk（它的 guest）、關 yudefine-proxmox-1 查 dev-1、關 dev-2 只查 dev-2；herdr machine list 有的 label → 該 label；
+# 認不得的 host（含帶引號的變數 `ssh "$H" reboot`、清單沒有的機器如已退役的 zenbook）→ 本機＋所有啟用的 peer 都查（@all，倒向擋）。
+# 清單讀不到（找不到檔、jq 失敗、nodes 為空）＝沒有任何 host 認得，行為同上（全查或 machine list 也失敗時擋），不放寬。
+# 清單位置：$POWER_GATE_REGISTRY（測試用，設了就只認它）→ 本檔往上三層的 registry/（在 clade checkout 內跑）→
+# ${CLADE_HOME:-~/offline/clade}/registry/dev-nodes.json（user scope 副本跑在 ~/.claude/hooks/clade-machine-safety/，讀各節點同路徑的 checkout）。
+# 選型：clade 已有的 dev-nodes registry 就是 herdr-peers 與每節點檔案的唯一來源，host→guest 關係加在同一份（guest_of），不另立第三份。
+# 本機算進去、但整條另有 ssh 時，ssh 的目標也一併查（超集）。
 # 本機標籤順序：$POWER_GATE_LOCAL_HOST（測試用）→ $CLADE_HERDR_MACHINE → ~/.config/clade/herdr-machine → hostname -s。
 # pvesh 寫入 /nodes/<node>/status：受害機器是 <node>（cluster 會轉送過去），照上面的對應查。
 # 受害者是 guest VM／CT（qm／pct 的 stop 類、pvesh 打 …/qemu|lxc/<id>/status…）：herdr 看不到 guest 裡的 pane，一律擋。
@@ -23,7 +30,7 @@
 # 繞行場景：
 #   | 繞法 | 預期攔截點 |
 #   | `ssh "$H" reboot`、`ssh pve 'poweroff'`、`bash -c 'ssh pve reboot'` | 進 herdr 檢查：認不得的 host 查全部機器 |
-#   | `ssh yudefine-proxmox reboot`、`pvesh create /nodes/yudefine-proxmox/status` | 進 herdr 檢查：只查 desk，zenbook 的 pane 不算 |
+#   | `ssh yudefine-proxmox reboot`、`pvesh create /nodes/yudefine-proxmox/status` | 進 herdr 檢查：只查 desk（母機底下的 guest 節點），其他節點的 pane 不算 |
 #   | `qm stop 100`、`bash -c 'qm stop 100'`、`pvesh create /nodes/pve/qemu/100/status/stop` | 擋：受害者是 guest |
 #   | `sudo reboot`、`/sbin/halt` | 進 herdr 檢查 |
 #   | `sleep 60 && reboot`、`echo reboot | at now+1min`、`shutdown -h +60` | 擋：判定 7 |
@@ -65,7 +72,7 @@ deny() {
 }
 
 # 立即電源指令：受害機器上除了呼叫者自己，有 herdr pane 的 agent_status=working 就擋；查不到也擋。
-# 受害機器：ssh 的目標 host（沒有 ssh 就是本機），母機 yudefine-proxmox 對應 desk。
+# 受害機器：ssh 的目標 host（沒有 ssh 就是本機）；母機展開成它底下的 guest 節點（機器清單的 guest_of）。
 peers_check() {
   local what=$1 targets=${2:-} herdr="${HERDR_BIN_PATH:-}" self="${HERDR_PANE_ID:-}"
   # 本機的 herdr 機器標籤（peer 的 machine list 認得的名字）：desk 的 hostname 不是 desk，NEVER 只靠 hostname。
@@ -114,9 +121,54 @@ peers_check() {
     done <<<"$dlabels"
   fi
 
+  # 機器清單（registry/dev-nodes.json）：每列 label|hostname|guest_of（小寫）。讀不到＝空，沒有任何 host 認得。
+  local reg="" reg_rows="" rf
+  if [ -n "${POWER_GATE_REGISTRY:-}" ]; then
+    reg=$POWER_GATE_REGISTRY
+  else
+    # 相對路徑只在 gate 自己躺在 clade checkout 裡才試（user scope 副本旁邊沒有 checkout，往上爬會撿到不相干的檔）
+    local hd
+    hd=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)
+    for rf in "${hd:+$hd/../../../registry/dev-nodes.json}" \
+      "${CLADE_HOME:-${HOME:-/nonexistent}/offline/clade}/registry/dev-nodes.json"; do
+      [ -n "$rf" ] || continue
+      case "$rf" in "$hd"/*) [ -d "$hd/../../../capabilities/core/hooks" ] || continue ;; esac
+      if [ -r "$rf" ]; then
+        reg=$rf
+        break
+      fi
+    done
+  fi
+  if [ -n "$reg" ] && [ -r "$reg" ]; then
+    reg_rows=$(jq -r 'if (.nodes | type) == "array" then .nodes[] | [((.label // "") | ascii_downcase), ((.hostname // "") | ascii_downcase), (((.guest_of // .vm.host) // "") | ascii_downcase)] | join("|") else error("no nodes") end' "$reg" 2>/dev/null) || reg_rows=""
+  fi
+  # 目標名字 $1 → 會被關掉的節點 label（每行一個）：目標本身（label／hostname）或以它為母機（guest_of）的節點，
+  # 再往下找它們的 guest（巢狀）。名字不在清單裡＝沒有輸出，由呼叫端走認不得的分支。
+  registry_victims() {
+    local known="|$1|" out="" changed=1 lab hn go
+    while ((changed)); do
+      changed=0
+      while IFS='|' read -r lab hn go; do
+        [ -n "$lab" ] || continue
+        case "$out" in *"|$lab|"*) continue ;; esac
+        if [[ $known == *"|$lab|"* ]] || { [ -n "$hn" ] && [[ $known == *"|$hn|"* ]]; } || { [ -n "$go" ] && [[ $known == *"|$go|"* ]]; }; then
+          out="$out|$lab|"
+          known="$known$lab|"
+          [ -n "$hn" ] && known="$known$hn|"
+          changed=1
+        fi
+      done <<<"$reg_rows"
+    done
+    out=${out//||/|}
+    out=${out#|}
+    out=${out%|}
+    [ -n "$out" ] && printf '%s\n' "${out//|/$'\n'}"
+    return 0
+  }
+
   # 目標機器 → scope（"@local" 或 peer label）；"@all" = 本機＋所有啟用的 peer
   local -a scopes=()
-  local h m found y x
+  local h m found y x v victims
   add_scope() {
     x=$1
     if [ "$x" = "$me" ] || { [ -n "$myhost" ] && [ "$x" = "$myhost" ]; }; then x="@local"; fi
@@ -135,9 +187,13 @@ peers_check() {
       fi
       case "$h" in
         "@local" | localhost | 127.* | ::1) add_scope "@local" ;;
-        yudefine-proxmox | desk) add_scope desk ;;
-        zenbook) add_scope zenbook ;;
         *)
+          victims=""
+          if [ -n "$reg_rows" ]; then victims=$(registry_victims "$h"); fi
+          if [ -n "$victims" ]; then
+            while IFS= read -r v; do add_scope "$v"; done <<<"$victims"
+            continue
+          fi
           found=""
           for m in "${enabled[@]:-}"; do if [ "${m,,}" = "$h" ]; then found=$m; fi; done
           for m in "${disabled[@]:-}"; do

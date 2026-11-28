@@ -15,6 +15,7 @@
 #                        補 pre-commit staged 版的盲區——歷史既有違規）
 #   - data-perf-check   偵測 nuxt.config.* 才跑（全站掃 .vue setup context raw $fetch）
 #   - evlog-map-gate     CI workflow 有 evlog-map-gate 步驟才跑（照 CI 的 mode／cwd，判定與 CI 同一支）
+#   - impeccable-page-review  .github/actions/impeccable-page-review/gate.ts 散播到且 `gate.ts active`（採用標記）才跑；新頁面／新專案收據，判定與 CI 同一支；轉擋時刻見該 gate.ts 的 ENFORCE_FROM
 #   - test-typecheck     opt-in：CLADE_PREPUSH_TEST_TYPECHECK 非空才跑（=1 → typecheck:tests，
 #                        0／false／no／off 報設定錯誤，其他值 = script 名）；docs-only push（*.md / docs/**）跳過，
 #                        refs 算不出 fail-open 照跑；排在平行 checks 之後序列執行
@@ -90,7 +91,9 @@ CHECKS=(
   review-rules-ratchet  # patterns.json 全站掃 + baseline 比對（只擋新增違規；存量走分批清償）
   nuxt-ui-mixed-slot    # 全站掃 UDashboardPanel named template + stray 子元素混用（blocking；fleet 基線 0 hit）
   utable-slots          # 全站掃 UTable 內漏掉 -cell 後綴的 cell slot（blocking；fleet 基線 0 hit）
+  nuxt-ui-menu          # 全站掃 Nuxt UI 選單刪節、缺 locale、寫死英文預設字串（warn-only 回溯型）
   evlog-map-gate        # 與 CI 同一道 evlog map gate（CI workflow 有這一步才跑；判定在 local.ts → run.sh）
+  impeccable-page-review # 新頁面／新專案 critique＋audit 收據（gate.ts 散播到且已啟用才跑；判定與 CI 同一支；轉擋時刻見 gate.ts ENFORCE_FROM）
 )
 
 for name in "${CHECKS[@]}"; do
@@ -150,6 +153,9 @@ relevance_globs() {
     # 五支全站 .vue 掃描。detector 本身被改動時也要跑：新 detector 會在既有存量上有新發現。
     native-picker-ban|data-perf-check|mutation-loading|nuxt-ui-mixed-slot|utable-slots)
       echo '*.vue scripts/checks/* vendor/scripts/checks/*' ;;
+    # 選單寬度覆寫可以只寫在 app.config；locale 判定看 manifest 的 uiLanguage，以及 nuxt.config 與 app 樹 .ts／.js 的 html lang
+    nuxt-ui-menu)
+      echo '*.vue *.ts *.mts *.cts *.js *.mjs *.cjs .clade/manifest.json .claude/hub.json scripts/checks/* vendor/scripts/checks/*' ;;
     # 規則自身異動一律跑；規則的 fileGlob 另外問 scan.ts（見 check_is_relevant）
     review-rules-ratchet) echo 'vendor/review-rules/* review-rules-baseline.json' ;;
     # entry point（Nitro server 四類目錄、pages、Next route/page/middleware）、baseline 與放行單、

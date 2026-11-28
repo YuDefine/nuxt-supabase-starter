@@ -10,7 +10,7 @@
 # 「Shows stderr to Claude; the tool already ran」，不阻擋任何東西，warn-only 語義不變）。
 #
 # 節流：並行 batch 完成會連環觸發，10 分鐘 bucket 內只響一次（一次提醒涵蓋整個 batch）。
-# read-only agent（Explore / Plan / commit-0a-reviewer）不改檔 → 跳過。commit-0a-reviewer 的 tools 只有
+# read-only agent（Explore / Plan / commit-0a-reviewer / commit-0a-reviewer-fable）不改檔 → 跳過。commit-0a-reviewer 的 tools 只有
 # Read, Grep, Glob（capabilities/core/agents/commit-0a-reviewer.md）；主持者每輪 0-A 派多批，提醒全是雜訊。
 # 去重鍵 session_id＋10 分鐘 bucket（hook-authoring `rules/提醒注入型的送達去重與噪音.md` Rule 2；
 # NEVER 用 ${PPID}：主線與 subagent 共用 harness 行程、行程 ID 會被回收）。payload 缺 session_id
@@ -29,7 +29,7 @@ command -v jq >/dev/null 2>&1 || exit 0
 
 SUBAGENT_TYPE=$(printf '%s' "$INPUT" | jq -r '.tool_input.subagent_type // ""' 2>/dev/null) || exit 0
 case "$SUBAGENT_TYPE" in
-  Explore | Plan | commit-0a-reviewer | hub-core:commit-0a-reviewer) exit 0 ;;
+  Explore | Plan | commit-0a-reviewer | hub-core:commit-0a-reviewer | commit-0a-reviewer-fable | hub-core:commit-0a-reviewer-fable) exit 0 ;;
 esac
 
 AGENT=$(printf '%s' "$INPUT" | jq -r '.agent_id // empty' 2>/dev/null) || exit 0

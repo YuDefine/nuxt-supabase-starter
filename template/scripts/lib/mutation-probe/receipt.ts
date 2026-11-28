@@ -485,7 +485,10 @@ export interface ReceiptChange {
   indeterminateFiles: ReadonlySet<string>
   /** C 刪除的全部 test case `(file, 完整名稱)`（有效性 5 排除用）。 */
   deletedCases: readonly Vouch[]
-  /** head 版該檔的 test case 完整名稱；檔案不存在或名稱判不出回 null（無法確認＝不成立）。 */
+  /**
+   * head 版該檔判得出名稱的 test case 完整名稱（indeterminate 檔只含靜態名稱，`.each`／`.for` 展開的名稱不在內）；
+   * 檔案不存在回 null（無法確認＝不成立）。
+   */
   headTestNames: (file: string) => readonly string[] | null
   /** head 版檔案的 git blob sha；檔案不存在回 null。 */
   headBlobSha: (file: string) => string | null
