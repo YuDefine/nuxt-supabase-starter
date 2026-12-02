@@ -136,6 +136,40 @@ describe('--theme 驗證', () => {
     expect(existsSync(dir)).toBe(false)
   })
 
+  it('自動補 ui 不把 nuxthub-d1 濾掉的 database feature 加回來', () => {
+    const name = 'theme-d1'
+    const result = spawnSync(
+      process.execPath,
+      [
+        TSX,
+        join(PKG_ROOT, 'src', 'cli.ts'),
+        name,
+        '--yes',
+        '--preset',
+        'minimal',
+        '--db',
+        'nuxthub-d1',
+        '--no-register-consumer',
+        '--techstack-playground-exempt',
+        '--no-install',
+        '--theme',
+        THEME_IDS[0]!,
+      ],
+      {
+        cwd: TEST_DIR,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 120_000,
+        env: { ...process.env, PWD: TEST_DIR, INIT_CWD: TEST_DIR },
+      },
+    )
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    const pkg = JSON.parse(readFileSync(join(TEST_DIR, name, 'package.json'), 'utf8'))
+    expect(pkg.dependencies).toHaveProperty('@nuxt/ui')
+    expect(pkg.dependencies ?? {}).not.toHaveProperty('@supabase/supabase-js')
+    expect(existsSync(join(TEST_DIR, name, 'supabase'))).toBe(false)
+  }, 150_000)
+
   it('--theme 與 --without ui 互斥', () => {
     const result = spawnSync(
       process.execPath,

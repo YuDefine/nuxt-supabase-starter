@@ -1094,7 +1094,9 @@ const main = defineCommand({
           }
           selections = {
             ...selections,
-            features: resolveFeatureDependencies([...selections.features, THEME_REQUIRED_FEATURE]),
+            // ui 沒有 dependencies：直接 append，不重跑 resolveFeatureDependencies——那會把
+            // buildSelectionsFromArgs 對 DB_STACKS_WITHOUT_SUPABASE 濾掉的 database 加回來。
+            features: [...selections.features, THEME_REQUIRED_FEATURE],
           }
           consola.info(`--theme 需要 Nuxt UI：已加入 ${THEME_REQUIRED_FEATURE} feature`)
         }
