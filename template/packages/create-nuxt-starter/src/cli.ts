@@ -12,7 +12,14 @@ import {
   describeRejection,
 } from './target-dir'
 import { featureModules, getModuleById, resolveFeatureDependencies } from './features'
-import { confirmScaffold, displaySummary, getDefaultSelections, promptUser } from './prompts'
+import {
+  confirmScaffold,
+  displaySummary,
+  getDefaultSelections,
+  promptTheme,
+  promptUser,
+} from './prompts'
+import { listThemeIds, loadTheme } from './themes'
 import {
   adoptExistingProject,
   findCladeRoot,
@@ -781,6 +788,11 @@ const main = defineCommand({
       description: 'scaffold 後執行 pnpm install（--no-install 跳過，CI / e2e 測試用）',
       default: true,
     },
+    theme: {
+      type: 'string',
+      description: `主題檔位（themes/<id>.json）：${listThemeIds().join(' | ')}；寫死進 app.config.ts / main.css（不做執行期切換）`,
+      required: false,
+    },
     'evlog-preset': {
       type: 'string',
       description:
@@ -937,6 +949,14 @@ const main = defineCommand({
     ) {
       failRun('POLICY_INVALID', `--update-policy 只接受 ${UPDATE_POLICIES.join(' | ')}`)
     }
+    const themeArg = args.theme as string | undefined
+    if (themeArg !== undefined) {
+      try {
+        loadTheme(themeArg)
+      } catch (error) {
+        return failRun('INTAKE_INVALID', `--theme：${(error as Error).message}`)
+      }
+    }
     const releaseArg = args['release'] as string | undefined
     if (releaseArg !== undefined && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(releaseArg)) {
       failRun('INTAKE_INVALID', '--release 必須是 semver（例如 1.13.16）')
@@ -1062,6 +1082,8 @@ const main = defineCommand({
         return failRun(intakeCode(error), (error as Error).message)
       }
 
+      if (themeArg) selections = { ...selections, theme: themeArg }
+
       const displayName = basename(resolve(invocationCwd, name))
       if (hasCustomFlags || answersDriven) {
         consola.info(`使用自訂參數配置建立專案：${displayName}`)
@@ -1079,6 +1101,8 @@ const main = defineCommand({
         )
       }
       selections = await promptUser(projectName)
+      const pickedTheme = themeArg ?? (await promptTheme())
+      if (pickedTheme) selections = { ...selections, theme: pickedTheme }
     }
 
     // Resolve target directory and use basename as project name for package.json.
@@ -1299,7 +1323,7 @@ const main = defineCommand({
         selections.agentTargets,
         selections.evlogPreset,
         selections.dbStack,
-        { mergeExistingGitignore: adoptState?.kind === 'adoptable' },
+        { mergeExistingGitignore: adoptState?.kind === 'adoptable', theme: selections.theme },
       )
       consola.success('專案檔案建立完成！')
     } catch (error) {

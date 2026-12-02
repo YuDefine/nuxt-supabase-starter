@@ -13,6 +13,7 @@ import { applyEvlogPreset } from './evlog-preset'
 import { getModuleById } from './features'
 import { applyOverlay } from './overlays'
 import { applyStripManifest, loadStripManifest } from './strip-manifest'
+import { applyTheme, loadTheme } from './themes'
 import {
   DB_STACKS_WITHOUT_SUPABASE,
   DEFAULT_DB_STACK,
@@ -31,6 +32,8 @@ export interface AssembleProjectOptions {
    * 既有的 `.gitignore` 聯集，而不是直接覆蓋掉它。
    */
   mergeExistingGitignore?: boolean
+  /** 主題檔位 id（themes/<id>.json）；寫死進 app.config.ts / main.css / nuxt.config.ts。 */
+  theme?: string
 }
 
 export function assembleProject(
@@ -110,6 +113,11 @@ export function assembleProject(
 
   // 10. Replace template placeholders
   replacePlaceholders(targetDir, projectName)
+
+  // 10b. 主題檔位（plans/82 S1）：在 nuxt.config.ts 生成之後、strip 之前寫入。
+  if (options.theme) {
+    applyTheme(targetDir, loadTheme(options.theme))
+  }
 
   // 11. Apply evlog preset (overlay file set on top of starter template)
   // baseline 是 default — starter template 自家已含 baseline wiring (M3b.1)，
