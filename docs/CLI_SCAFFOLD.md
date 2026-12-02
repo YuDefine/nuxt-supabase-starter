@@ -80,7 +80,7 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-app \
 - `--with`：逗號分隔 feature id，加入功能
 - `--without`：逗號分隔 feature id，移除功能（含跳過 testing：`--without testing-full,testing-vitest`）
 - `--minimal`：從空白功能集開始（新版改用 `--preset minimal` 更明確）
-- `--theme`：主題檔位 id（`template/packages/create-nuxt-starter/themes/<id>.json`；見下方「主題檔位」）；不帶 = 不寫 `ui.colors`，維持 Nuxt UI 預設
+- `--theme`：主題檔位 id（`template/packages/create-nuxt-starter/themes/<id>.json`；見下方「主題檔位」）；不帶 = 不寫 `ui.colors`，維持 Nuxt UI 預設；需要 `ui` feature，沒有時自動加入（與 `--without ui` 互斥）
 - `--dev-port`：Clade 配號；可 `auto`
 - `--deploy-track`：`wrangler-action` | `void-cloud` | `node-server` | `none`（self-hosted 無公網 HTTPS prod DB 時必須 `none`）
 
@@ -164,7 +164,8 @@ CLI 傳入舊值時會 fail 並提示等價寫法。
 
 - 值在 scaffold 時**寫死**進專案，正式機固定客戶選定的那一組；不做執行期主題切換。
 - 現有 3 組是 **起點值**（`status: seed`），待 `presale-visual-direction-20261202` 定版後替換；`nuxt-default`（Nuxt UI 官方預設）、`indigo-clean`（SaaS 後台）、`warm-stone`（內容／生活服務）。
-- `--preset minimal` 沒有 ui feature 也會寫出 `app/app.config.ts` 與 main.css 區塊。
+- 主題只寫進 Nuxt UI 會讀的設定，所以需要 `ui` feature：`--preset minimal` 這類沒有 ui 的組合帶 `--theme` 時會自動加入 `ui`（`@nuxt/ui`）；明確 `--without ui`、或互動選單選了不裝 Nuxt UI 時，`--theme` 直接拒絕（互動選單也不會出主題題）。
+- 採用既有業務專案（managed adopt）不改業務檔，帶 `--theme` 直接拒絕。
 - 新增檔位：加一個 `themes/<id>.json`；`test/themes.test.ts` 會自動對每個檔位跑 scaffold 驗證。
 
 ```bash

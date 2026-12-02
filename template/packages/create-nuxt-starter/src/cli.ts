@@ -19,7 +19,7 @@ import {
   promptTheme,
   promptUser,
 } from './prompts'
-import { listThemeIds, loadTheme } from './themes'
+import { THEME_REQUIRED_FEATURE, listThemeIds, loadTheme } from './themes'
 import {
   adoptExistingProject,
   findCladeRoot,
@@ -1082,7 +1082,24 @@ const main = defineCommand({
         return failRun(intakeCode(error), (error as Error).message)
       }
 
-      if (themeArg) selections = { ...selections, theme: themeArg }
+      if (themeArg) {
+        // 主題只對 Nuxt UI 生效：沒有 ui feature 的組合（例如 --preset minimal）自動補上；
+        // 明確 --without ui 則與 --theme 互斥。
+        if (!selections.features.includes(THEME_REQUIRED_FEATURE)) {
+          if (parseCsv(args.without as string | undefined).includes(THEME_REQUIRED_FEATURE)) {
+            return failRun(
+              'INTAKE_INVALID',
+              `--theme 需要 ${THEME_REQUIRED_FEATURE} feature（Nuxt UI），不能與 --without ${THEME_REQUIRED_FEATURE} 同時使用`,
+            )
+          }
+          selections = {
+            ...selections,
+            features: resolveFeatureDependencies([...selections.features, THEME_REQUIRED_FEATURE]),
+          }
+          consola.info(`--theme 需要 Nuxt UI：已加入 ${THEME_REQUIRED_FEATURE} feature`)
+        }
+        selections = { ...selections, theme: themeArg }
+      }
 
       const displayName = basename(resolve(invocationCwd, name))
       if (hasCustomFlags || answersDriven) {
@@ -1101,7 +1118,15 @@ const main = defineCommand({
         )
       }
       selections = await promptUser(projectName)
-      const pickedTheme = themeArg ?? (await promptTheme())
+      const hasUi = selections.features.includes(THEME_REQUIRED_FEATURE)
+      if (themeArg && !hasUi) {
+        return failRun(
+          'INTAKE_INVALID',
+          `--theme 需要 ${THEME_REQUIRED_FEATURE} feature（Nuxt UI），但選單選了不裝 Nuxt UI`,
+        )
+      }
+      // 沒有 Nuxt UI 就不出主題題：主題只寫進 Nuxt UI 會讀的設定。
+      const pickedTheme = themeArg ?? (hasUi ? await promptTheme() : undefined)
       if (pickedTheme) selections = { ...selections, theme: pickedTheme }
     }
 
@@ -1116,6 +1141,14 @@ const main = defineCommand({
     if (adoptState.kind === 'occupied' && !managedAdopt) {
       const [headline, ...rest] = describeRejection(pkgName, adoptState)
       failRun('TARGET_OCCUPIED', [headline, ...rest].join('\n'))
+    }
+
+    if (managedAdopt && selections.theme) {
+      // adopt 只交付 managed bootstrap、不動業務檔，主題不會被套用；明確拒絕而不是靜默略過。
+      failRun(
+        'INTAKE_INVALID',
+        '--theme 只在 scaffold 新專案時套用；採用既有業務專案（managed adopt）不改業務檔，請拿掉 --theme',
+      )
     }
 
     // Display summary and confirm

@@ -49,6 +49,12 @@ export const ICON_SETS = ['lucide'] as const
 
 export const DARK_MODES = ['system', 'light', 'dark'] as const
 
+/**
+ * 主題只寫進 Nuxt UI 會讀的設定（app.config ui.colors、--ui-radius、colorMode、@nuxt/fonts），
+ * 所以套用主題的專案必須有 ui feature（@nuxt/ui）。
+ */
+export const THEME_REQUIRED_FEATURE = 'ui'
+
 const themeSchema = z.object({
   schemaVersion: z.literal(THEME_SCHEMA_VERSION),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
@@ -144,11 +150,14 @@ export function applyTheme(targetDir: string, theme: ThemePreset): void {
     const config = readFileSync(configPath, 'utf8')
     const block = `  colorMode: {\n    preference: '${theme.dark}',\n  },\n\n`
     const anchor = '  devtools: {'
-    if (config.includes(anchor)) {
-      writeFileSync(
-        configPath,
-        config.replace(anchor, () => `${block}${anchor}`),
+    if (!config.includes(anchor)) {
+      throw new Error(
+        `nuxt.config.ts 找不到 \`${anchor.trim()}\` 錨點，無法寫入 colorMode（主題 ${theme.id} 的 dark=${theme.dark}）`,
       )
     }
+    writeFileSync(
+      configPath,
+      config.replace(anchor, () => `${block}${anchor}`),
+    )
   }
 }

@@ -13,7 +13,7 @@ import { applyEvlogPreset } from './evlog-preset'
 import { getModuleById } from './features'
 import { applyOverlay } from './overlays'
 import { applyStripManifest, loadStripManifest } from './strip-manifest'
-import { applyTheme, loadTheme } from './themes'
+import { THEME_REQUIRED_FEATURE, applyTheme, loadTheme } from './themes'
 import {
   DB_STACKS_WITHOUT_SUPABASE,
   DEFAULT_DB_STACK,
@@ -45,6 +45,13 @@ export function assembleProject(
   dbStack: DbStack = DEFAULT_DB_STACK,
   options: AssembleProjectOptions = {},
 ): void {
+  // 主題只對 Nuxt UI 生效：沒有 ui feature 就在寫第一個檔之前拒絕（CLI 端已自動補 ui）。
+  if (options.theme && !selectedFeatureIds.includes(THEME_REQUIRED_FEATURE)) {
+    throw new Error(
+      `主題檔位 ${options.theme} 需要 ${THEME_REQUIRED_FEATURE} feature（@nuxt/ui），目前 features 沒有它`,
+    )
+  }
+
   // 1. Copy base template
   const existingGitignore =
     options.mergeExistingGitignore && existsSync(join(targetDir, '.gitignore'))
