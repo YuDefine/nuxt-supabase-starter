@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "indigo-clean",
+  "label": "Indigo 俐落",
+  "description": "靛藍主色搭 zinc 灰階、Inter、圓角 0.5rem；偏 SaaS／專案管理工具的俐落感（Linear、Stripe Dashboard 一類）",
+  "status": "seed",
+  "statusNote": "起點值，待 presale-visual-direction-20261202 定版替換",
+  "primary": "indigo",
+  "neutral": "zinc",
+  "font": "Inter",
+  "icons": "lucide",
+  "radius": 0.5,
+  "dark": "system"
+}

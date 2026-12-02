@@ -80,6 +80,7 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-app \
 - `--with`：逗號分隔 feature id，加入功能
 - `--without`：逗號分隔 feature id，移除功能（含跳過 testing：`--without testing-full,testing-vitest`）
 - `--minimal`：從空白功能集開始（新版改用 `--preset minimal` 更明確）
+- `--theme`：主題檔位 id（`template/packages/create-nuxt-starter/themes/<id>.json`；見下方「主題檔位」）；不帶 = 不寫 `ui.colors`，維持 Nuxt UI 預設；需要 `ui` feature，沒有時自動加入（與 `--without ui` 互斥）
 - `--dev-port`：Clade 配號；可 `auto`
 - `--deploy-track`：`wrangler-action` | `void-cloud` | `node-server` | `none`（self-hosted 無公網 HTTPS prod DB 時必須 `none`）
 
@@ -124,6 +125,8 @@ CLI 傳入舊值時會 fail 並提示等價寫法。
 - 開發時資料庫要跑在哪（僅 Supabase 軌）：這台電腦 Docker，或連到已在跑的伺服器
 - 要不要登記進共用名單；要的話繼續問 GitHub 名稱、怎麼進正式版、專案階段、port、上線方式
 
+互動模式最後多一題 **主題檔位**（不套用 / 各檔位）；`--theme` 已給就不再問。它不在 catalog、也不是 `--yes` 的必填題（沒帶就是不套用）。
+
 `--yes` 或 `--preset` / `--auth` 等旗標非互動不能拿預設值略過這些題；Supabase 軌沒有 `--db-host` 會直接失敗。要登記進 fleet 時 `--repo-id` / `--workflow-model` / `--business-activity` / `--dev-port` / `--deploy-track` 也必須是 flag，否則加 `--no-register-consumer`。
 
 選 `custom` 時走完整 15-prompt 路徑：
@@ -143,6 +146,31 @@ CLI 傳入舊值時會 fail 並提示等價寫法。
 13. CI 模式（Simple / Advanced）
 14. AI runtime（多選）
 15. evlog preset + DB stack
+
+## 主題檔位（`--theme`）
+
+檔位檔放在 `template/packages/create-nuxt-starter/themes/<id>.json`（隨 package 發布），六個欄位對應 [Nuxt UI theme builder](https://ui.nuxt.com/theme) 的六項：
+
+| 欄位 | 值域 | 寫到哪 |
+| --- | --- | --- |
+| `primary` | Tailwind 調色盤色名 | `app/app.config.ts` → `ui.colors.primary` |
+| `neutral` | `slate` \| `gray` \| `zinc` \| `neutral` \| `stone` | `app/app.config.ts` → `ui.colors.neutral` |
+| `font` | 字型家族名 | `app/assets/css/main.css` → `@theme { --font-sans }`（由 `@nuxt/fonts` 載入） |
+| `icons` | 目前只有 `lucide`（Nuxt UI 預設） | 不寫檔；其他圖示集等有檔位需要再擴充 |
+| `radius` | `0` \| `0.125` \| `0.25` \| `0.375` \| `0.5`（rem） | `app/assets/css/main.css` → `:root { --ui-radius }` |
+| `dark` | `system` \| `light` \| `dark` | `nuxt.config.ts` → `colorMode.preference`（`system` 不寫） |
+
+另有 `schemaVersion`（目前 1）、`id`（須等於檔名）、`label`、`description`、`status`（`seed` | `final`）、`statusNote`。
+
+- 值在 scaffold 時**寫死**進專案，正式機固定客戶選定的那一組；不做執行期主題切換。
+- 現有 3 組是 **起點值**（`status: seed`），待 `presale-visual-direction-20261202` 定版後替換；`nuxt-default`（Nuxt UI 官方預設）、`indigo-clean`（SaaS 後台）、`warm-stone`（內容／生活服務）。
+- 主題只寫進 Nuxt UI 會讀的設定，所以需要 `ui` feature：`--preset minimal` 這類沒有 ui 的組合帶 `--theme` 時會自動加入 `ui`（`@nuxt/ui`）；明確 `--without ui`、或互動選單選了不裝 Nuxt UI 時，`--theme` 直接拒絕（互動選單也不會出主題題）。
+- 採用既有業務專案（managed adopt）不改業務檔，帶 `--theme` 直接拒絕。
+- 新增檔位：加一個 `themes/<id>.json`；`test/themes.test.ts` 會自動對每個檔位跑 scaffold 驗證。
+
+```bash
+pnpm --dir template/packages/create-nuxt-starter dev temp/x --yes --preset minimal --no-register-consumer --techstack-playground-exempt --theme indigo-clean
+```
 
 ## 功能模組一覽
 

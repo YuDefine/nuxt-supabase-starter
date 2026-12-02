@@ -16,6 +16,7 @@ import { applyEvlogPreset } from './evlog-preset'
 import { getModuleById } from './features'
 import { applyOverlay } from './overlays'
 import { applyStripManifest, loadStripManifest } from './strip-manifest'
+import { THEME_REQUIRED_FEATURE, applyTheme, loadTheme } from './themes'
 import {
   DB_STACKS_WITHOUT_SUPABASE,
   DEFAULT_DB_STACK,
@@ -34,6 +35,8 @@ export interface AssembleProjectOptions {
    * 既有的 `.gitignore` 聯集，而不是直接覆蓋掉它。
    */
   mergeExistingGitignore?: boolean
+  /** 主題檔位 id（themes/<id>.json）；寫死進 app.config.ts / main.css / nuxt.config.ts。 */
+  theme?: string
 }
 
 export function assembleProject(
@@ -45,6 +48,13 @@ export function assembleProject(
   dbStack: DbStack = DEFAULT_DB_STACK,
   options: AssembleProjectOptions = {},
 ): void {
+  // 主題只對 Nuxt UI 生效：沒有 ui feature 就在寫第一個檔之前拒絕（CLI 端已自動補 ui）。
+  if (options.theme && !selectedFeatureIds.includes(THEME_REQUIRED_FEATURE)) {
+    throw new Error(
+      `主題檔位 ${options.theme} 需要 ${THEME_REQUIRED_FEATURE} feature（@nuxt/ui），目前 features 沒有它`,
+    )
+  }
+
   // 1. Copy base template
   const existingGitignore =
     options.mergeExistingGitignore && existsSync(join(targetDir, '.gitignore'))
@@ -113,6 +123,11 @@ export function assembleProject(
 
   // 10. Replace template placeholders
   replacePlaceholders(targetDir, projectName)
+
+  // 10b. 主題檔位（plans/82 S1）：在 nuxt.config.ts 生成之後、strip 之前寫入。
+  if (options.theme) {
+    applyTheme(targetDir, loadTheme(options.theme))
+  }
 
   // 11. Apply evlog preset (overlay file set on top of starter template)
   // baseline 是 default — starter template 自家已含 baseline wiring (M3b.1)，

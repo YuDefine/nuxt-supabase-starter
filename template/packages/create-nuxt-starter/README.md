@@ -40,6 +40,7 @@ pnpm create nuxt-supabase-starter my-app --yes \
 | `--with`              | feature ids                                               | Comma-separated features to add                      |
 | `--without`           | feature ids                                               | Comma-separated features to remove                   |
 | `--minimal`           | —                                                         | Empty feature set, build up with `--with`            |
+| `--theme`             | theme id (`themes/<id>.json`)                             | Bake a theme (colors/font/radius/dark) into app.config.ts + main.css; adds the `ui` feature if missing (conflicts with `--without ui`) |
 | `--evlog-preset`      | `none` \| `baseline` \| `d-pattern-audit` \| `nuxthub-ai` | evlog (wide event logging) tier — default `baseline` |
 | `--register-consumer` | —                                                         | Register through Clade registry (default `true`)     |
 | `--repo-id`           | `owner/repo`                                              | Stable Clade fleet identity                          |

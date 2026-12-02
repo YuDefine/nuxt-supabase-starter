@@ -85,4 +85,6 @@ export interface UserSelections {
   deployTrack?: 'wrangler-action' | 'void-cloud' | 'node-server' | 'none'
   /** managed 流程的更新政策；registerFleet=false 時不得攜帶。未提供由 normalizer 套 catalog default（pinned）。 */
   updatePolicy?: UpdatePolicy
+  /** 主題檔位 id（themes/<id>.json）；未設 = 不寫 ui.colors，維持 Nuxt UI 預設。 */
+  theme?: string
 }

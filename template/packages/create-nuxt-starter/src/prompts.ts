@@ -11,6 +11,7 @@ import {
 } from './types'
 import { questionById, REPO_ID_PATTERN, usesSupabaseDatabase } from './question-catalog'
 import { featureModules, getModuleById, resolveFeatureDependencies } from './features'
+import { listThemeIds, loadTheme } from './themes'
 import { PRESETS, applyPreset, getPresetById, type PresetDefinition } from './presets'
 
 function normalizePromptValues(values: unknown): string[] {
@@ -683,6 +684,29 @@ async function promptCatalogTail(partial: UserSelections): Promise<UserSelection
   }
 }
 
+/**
+ * 主題檔位題（plans/82 S1）。不在 QUESTION_CATALOG：它不屬 register 流程，
+ * 且 --yes／answers-file 路徑不必答（沒帶 --theme = 不套用）。
+ */
+export async function promptTheme(): Promise<string | undefined> {
+  const ids = listThemeIds()
+  if (ids.length === 0) return undefined
+  const options = [
+    { label: '不套用 — 維持 Nuxt UI 預設，之後自己設定', value: 'none' },
+    ...ids.map((id) => {
+      const theme = loadTheme(id)
+      return { label: `${theme.label} — ${theme.description}`, value: id }
+    }),
+  ]
+  const value = (await consola.prompt('要套用哪一組主題檔位（顏色、字體、圓角、明暗）？', {
+    type: 'select',
+    options,
+    initial: 'none',
+  })) as string
+  if (typeof value === 'symbol') process.exit(0)
+  return value === 'none' ? undefined : value
+}
+
 export function displaySummary(selections: UserSelections): void {
   // Use basename for display — projectName may be an absolute path from scripts
   const displayName = selections.projectName.includes('/')
@@ -693,6 +717,9 @@ export function displaySummary(selections: UserSelections): void {
   consola.log(`   專案名稱：${displayName}`)
   consola.log(`   AI Runtime：${selections.agentTargets.join(', ')}`)
   consola.log(`   DB stack：${selections.dbStack}`)
+  if (selections.theme) {
+    consola.log(`   主題檔位：${selections.theme}`)
+  }
   if (selections.dbHost) {
     consola.log(
       `   開發資料庫：${selections.dbHost === 'this-machine' ? '這台電腦' : '已在跑的伺服器'}`,
