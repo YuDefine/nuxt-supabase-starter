@@ -21,13 +21,13 @@
   "dependencies": {
     "citty": "^0.1.6",
     "consola": "^3.4.2",
-    "nypm": "^0.6.0",
+    "nypm": "^0.6.12",
     "pathe": "^2.0.3",
-    "zod": "^4.3.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^25.0.0",
-    "tsx": "^4.19.0",
+    "@types/node": "^25.9.12",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite-plus": "catalog:",
     "vitest": "catalog:"

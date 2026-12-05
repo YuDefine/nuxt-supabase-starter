@@ -32,7 +32,7 @@ export const featureModules: FeatureModule[] = [
     dependencies: ['database'],
     packages: {
       // @nuxtjs/better-auth 的硬 peer 是 `better-auth >=1.7.1 <2`，降版會裝不起來。
-      'better-auth': '^1.7.1',
+      'better-auth': '^1.7.29',
       '@nuxtjs/better-auth': '^0.1.4',
     },
     nuxtModules: ['@nuxtjs/better-auth'],
@@ -217,10 +217,10 @@ export const featureModules: FeatureModule[] = [
     devPackages: {
       '@nuxt/test-utils': '^4.3.3',
       '@playwright/test': '^1.58.2',
-      '@vitest/coverage-v8': '5.0.1',
+      '@vitest/coverage-v8': '5.1.0',
       '@vue/test-utils': '^2.4.6',
-      'happy-dom': '^20.8.4',
-      vitest: '5.0.1',
+      'happy-dom': '^21.0.4',
+      vitest: '5.1.0',
     },
     packages: {},
     nuxtModules: ['@nuxt/test-utils/module'],
@@ -238,10 +238,10 @@ export const featureModules: FeatureModule[] = [
     dependencies: ['quality'],
     devPackages: {
       '@nuxt/test-utils': '^4.3.3',
-      '@vitest/coverage-v8': '5.0.1',
+      '@vitest/coverage-v8': '5.1.0',
       '@vue/test-utils': '^2.4.6',
-      'happy-dom': '^20.8.4',
-      vitest: '5.0.1',
+      'happy-dom': '^21.0.4',
+      vitest: '5.1.0',
     },
     packages: {},
     nuxtModules: ['@nuxt/test-utils/module'],
