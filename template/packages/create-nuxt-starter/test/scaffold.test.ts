@@ -419,7 +419,7 @@ describe('scaffold: Better Auth 模組身分', () => {
     const pkg = JSON.parse(readFileSync(join(targetDir, 'package.json'), 'utf-8'))
     expect(pkg.dependencies['@nuxtjs/better-auth']).toBe('^0.1.4')
     expect(pkg.dependencies['@onmax/nuxt-better-auth']).toBeUndefined()
-    expect(pkg.dependencies['better-auth']).toBe('^1.7.1')
+    expect(pkg.dependencies['better-auth']).toBe('^1.7.29')
 
     const nuxtConfig = readFileSync(join(targetDir, 'nuxt.config.ts'), 'utf-8')
     expect(nuxtConfig).toContain('@nuxtjs/better-auth')
