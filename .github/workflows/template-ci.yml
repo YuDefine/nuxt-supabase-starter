@@ -68,7 +68,7 @@ jobs:
         working-directory: template
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # td-priority-gate 要跟 base ref 取 merge-base，shallow clone 會讓它退化成 skip。
           fetch-depth: 0
@@ -128,7 +128,7 @@ jobs:
         working-directory: template
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # evlog map gate 要跟 base ref 比對，才判斷得出「本次 diff 觸及哪些
           # entry point」。shallow clone 會讓那條判定退化成 warning。
