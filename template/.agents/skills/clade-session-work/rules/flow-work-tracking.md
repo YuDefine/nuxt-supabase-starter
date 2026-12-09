@@ -18,8 +18,8 @@ paths:
 `WorkState` 八態（優先序：終態 > `done` > `in-flight` > `failed` > `settled`；讀取端以 `held`／`stale-held` 覆寫 `settled`）：
 - `in-flight`：有 span 在跑。
 - `failed`：最近 span 失敗且無人接手。
-- `held`：有子項／活 `/commit` lock／活 worktree claim／24h 內未終態 dispatch（共用 main 樹不算 claimed）。
-- `stale-held`：過期 claim 且有未提交檔、owner 已死 `/commit` lock、或已 `settled` 但仍有 open PR 點名。
+- `held`：有子項／活 `/commit` lock／活 worktree claim／24h 內未終態 dispatch（共用 main 樹不算 claimed）；另有一種保守成因：過期 claim 遇上 live pane 探針讀不完整（herdr／hc 失敗、格式不符），無法確認 session 是否還在此樹，改以 `held` 顯示（`held_by[].detail` 寫「live pane 探針讀不到」，`stale_held_probe.complete=false`）——這種 `held` 是「未知」，不是「確認有人持有」。
+- `stale-held`：過期 claim 且有未提交檔、owner 已死 `/commit` lock、或已 `settled` 但仍有 open PR 點名。live pane 探針讀不完整時，過期 claim 不做 dirty 判定、不進 `stale-held`（上一條的保守 `held`），`pending`／`status` 以 `stale_held_probe` 與 `⚠ stale-held 探測不完整` 明示。
 - `settled`：無 span、未宣告 done、無持有者（刻意非終態）。
 - `done`：已宣稱完成並附憑證（之後再出現新 span 自動回 `in-flight`，不另發 reopen）。
 - `accepted` / `dropped`：終態。

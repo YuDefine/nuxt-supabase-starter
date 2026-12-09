@@ -420,7 +420,7 @@ export function normalizeHcAgent(name: string): string {
 }
 
 function terminalOf(json: Record<string, unknown> | null): HcTerminal | undefined {
-  if (!json || typeof json.address !== 'string') return undefined
+  if (!json || typeof json.address !== 'string' || !json.address) return undefined
   const labels = asRecord(json.labels)
   // `hc ls` 一列的 status 是字串、agent 是名稱；`hc get` 的 status 是物件 {app, state, kind?, msg?}、沒有 agent 欄
   //（前景程式在 foreground.name）。兩種形狀都收成同一個 HcTerminal。
@@ -498,6 +498,23 @@ export function hcLs(
   const machines = Array.isArray(result.json.machines)
     ? (result.json.machines as unknown[])
     : undefined
+  const terminals: HcTerminal[] = []
+  let invalidRows = 0
+  for (const row of rows) {
+    const terminal = terminalOf(asRecord(row))
+    if (terminal) terminals.push(terminal)
+    else invalidRows += 1
+  }
+  if (invalidRows > 0)
+    return {
+      ok: false,
+      error: {
+        ...result,
+        ok: false,
+        kind: 'bad_response',
+        message: `hc ls returned ${invalidRows} terminal row(s) without an address`,
+      },
+    }
   return {
     ok: true,
     connected: machines
@@ -508,10 +525,7 @@ export function hcLs(
           }),
         )
       : undefined,
-    terminals: rows.flatMap((row) => {
-      const terminal = terminalOf(asRecord(row))
-      return terminal ? [terminal] : []
-    }),
+    terminals,
   }
 }
 

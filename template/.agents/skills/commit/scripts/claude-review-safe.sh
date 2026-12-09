@@ -117,8 +117,8 @@
 #      - RESULT「要求的席位未到齊，本輪不算通過」：Claude 席已審過但 GPT 席缺席或未記，0-A 未通過（rounds waive-seat 或 push 新 head）
 #      - RESULT「此 head 有未解阻擋紀錄，不開審」：同 head 另有阻擋輪、peer_blocking 或無主輪記了 Critical／Major，0-A 未通過（修完 push 新 head 或 rounds adjudicate 裁決假 Major）
 #   （14、15 已不使用）
-#   24 輪數上限：交裁決——自上次通過以來連續 5 個擋關輪（非 base-check、未通過），prepare 拒絕開新輪（ledger.cap_stops[] 記一筆）。出路只有兩條：主管席用 rounds adjudicate 逐條裁決，或拆小 PR；Critical／Major 仍照擋。
-#      通過後的必要第二輪不受擋。reviewer 可用 [Info]（不擋）與 [Pre-existing]（同列帶未觸碰＋無因果兩條舉證才不計，缺一照 Major）；3 輪沒過另印 SPLIT-ADVICE（只建議拆小）
+#   24 輪數上限：交裁決——自上次通過以來連續 5 個擋關輪（非 base-check、未通過），prepare 拒絕開新輪（ledger.cap_stops[] 記一筆）。出路：主管席用 rounds adjudicate 逐條裁決；> 1000 行的 PR 另可拆小 PR，≤ 1000 行只走裁決（決策帶 small_pr，不列拆張）；Critical／Major 仍照擋。
+#      通過後的必要第二輪不受擋。reviewer 可用 [Info]（不擋）與 [Pre-existing]（同列帶未觸碰＋無因果兩條舉證才不計，缺一照 Major）；3 輪沒過且整張 PR > 1000 行才印 SPLIT-ADVICE（只建議拆小；≤ 1000 行不印）
 #   17 prepare 不能走 in-process 子代理，改走 Herdr carrier（review 沒跑、不記輪）：① Code Mode session（CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 為真）——
 #      子代理跑 REPL、finalize 讀不懂；② 判到 Fable 席、但呼叫端帳號不是 Fable 專用帳號——子代理會花呼叫端的額度。
 #      ① 依呼叫端分流：working-tree 模式（不帶 --pr-number）改走無子命令 Herdr carrier（帶 CLAUDE_REVIEW_LAUNCHER；cwd 是 session 自己的樹）；
@@ -175,7 +175,7 @@
 #   .claude/scripts/claude-review-safe.sh rounds seat-absent --mode pr --branch <b> --pr-number <n> --round <n> --part <i/N> --head <sha> --reason <原因> [--opened-at <t>] [--part-files <hash>] [--quota yes --quota-status <runner 的 gpt-status.json>]
 #       記某批 GPT 席缺席（逾時／未登入等；手動補記，或由呼叫端帶 --ledger 記）：該批 seats_missing、整輪不算通過；之後 record --seat gpt --model gpt-6.2-sol --effort xhigh 補到 verdict 會換掉它（缺 model／effort 或組合不符的 verdict 不算 GPT 席到齊）。
 #   .claude/scripts/claude-review-safe.sh rounds grant|revoke-grant …（已退場）
-#       印「grant 已退場：輪數上限為硬擋（連續 5 輪擋下 exit 24），不靠簽核放寬」、exit 0、不寫 ledger；舊 ledger 的 grants 紀錄照讀不刪（稽核）。輪數上限（5）為硬擋（exit 24 cap-stop）；3 輪沒過另印 SPLIT-ADVICE（只建議拆小）
+#       印「grant 已退場：輪數上限為硬擋（連續 5 輪擋下 exit 24），不靠簽核放寬」、exit 0、不寫 ledger；舊 ledger 的 grants 紀錄照讀不刪（稽核）。輪數上限（5）為硬擋（exit 24 cap-stop）；3 輪沒過且整張 PR > 1000 行才印 SPLIT-ADVICE（只建議拆小；≤ 1000 行不印）
 #   .claude/scripts/claude-review-safe.sh rounds reopen --mode pr --branch <b> --pr-number <n> --head <sha> --by supervisor|charles --evidence <出處>
 #       主管或 Charles 要求在該 head 開一輪完整審查（covered／已通過／沒有通過輪都可）：append 請求進 ledger，下一次 prepare 開 kind=independent 的輪，受輪數上限管
 #   .claude/scripts/claude-review-safe.sh rounds findings --mode pr --branch <b> [--pr-number <n>] [--round <n>] [--part <i/N>]

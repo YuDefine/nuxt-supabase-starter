@@ -954,7 +954,7 @@ PROMPT_BASE_CHECK
     printf '\nNon-blocking labels (every round): `- [Info] <file>:<line> — <note>` is never a blocker and never opens another round. `- [Pre-existing] <file>:<line> — <what> Untouched: <why this change does not touch that line>. No causal link: <why this change cannot trigger, worsen or expose it; check callers, tests and generated files that use it>` marks old code and does not block, but ONLY if BOTH proofs are written on that same line; with either proof missing, or if this change could make the old path reachable or hotter, it counts as Major. A finding that points outside the diff but is caused by this change (a missed caller, a stale test) is a normal Critical/Major, not Pre-existing.\n'
   fi
   if [ "${REVIEW_ROUND_KIND:-}" = verify ]; then
-    printf '\nThis is verification round %s for this change (base-check rounds are not counted; after %s consecutive blocked rounds no further round is opened and the author must split the PR or get per-finding adjudication).\n' "${REVIEW_ROUND_COUNTED:-$REVIEW_ROUND_N}" "${REVIEW_ROUND_MAX:-$REVIEW_MAX_ROUNDS}"
+    printf '\nThis is verification round %s for this change (base-check rounds are not counted; after %s consecutive blocked rounds no further round is opened and the findings go to per-finding adjudication; a PR over the size limit may instead be split).\n' "${REVIEW_ROUND_COUNTED:-$REVIEW_ROUND_N}" "${REVIEW_ROUND_MAX:-$REVIEW_MAX_ROUNDS}"
     if [ "${REVIEW_ROUND_INCREMENT:-0}" = 1 ] && [ -n "${REVIEW_ROUND_BASE_SCOPE_FILES:-}" ]; then
       echo 'Main moved since the previous round. The CHANGESET above is the increment since the previous round'"'"'s patch replayed onto the new main, plus, in full, the files where this change meets main'"'"'s changes (check those for conflicts between the two sides).'
     elif [ "${REVIEW_ROUND_INCREMENT:-0}" = 1 ]; then
@@ -1215,7 +1215,8 @@ review_register_staging_baseline() {
 #     超過 200 行、新增檔案、中間有篩選／無可審檔的輪或判不出（git 失敗）一律不沿用（fail-closed），要新的完整輪。
 #     沿用只在 HQ 也認的 repo 成立：認得出是 clade 以外的 owner/name、或 gh 答不出 repo（離線、未登入、shim cooldown）時一律不沿用（hqIgnoresInherited；GH_REPO 先認，再問 gh repo view），--independent 照開。
 #   grant 已退場（rounds grant／revoke-grant 印「grant 已退場：輪數上限為硬擋（連續 5 輪擋下 exit 24），不靠簽核放寬」、exit 0、不寫 ledger）：輪數上限不再靠簽核放寬；舊 ledger 的 grants／grant_revocations 紀錄照讀不刪（稽核）、不再影響任何判定。
-#   3 輪沒過只建議拆小：PR 模式計數輪 ≥ 3 且最後一輪的 head 沒有通過輪時，決策帶 split_advice、wrapper 印 SPLIT-ADVICE（E-default 拆成不同子集的新 PR，每張 ≤1000 行、body 加 Split-From: #<母>，NEVER 關單重開同一份改動），只是建議、不擋任何事。
+#   3 輪沒過只對大 PR 建議拆小：PR 模式計數輪 ≥ 3、最後一輪的 head 沒有通過輪、且整張 PR diff（base → head）> 1000 行時，決策帶 split_advice、wrapper 印 SPLIT-ADVICE（E-default 拆成不同子集的新 PR，每張 ≤1000 行、body 加 Split-From: #<母>，NEVER 關單重開同一份改動），只是建議、不擋任何事。
+#     ≤ 1000 行（或行數判不出）的 PR 不印 SPLIT-ADVICE、cap-stop 訊息也不列拆張出路（決策帶 small_pr: true）：拆出來的新 PR 從第 1 輪重審，不省輪數；只走 rounds adjudicate 裁決與 clade-review-cap3。
 #   明示完整輪（rounds reopen，oa-batches prepare --reopen-by／--reopen-evidence）：主管或 Charles 要求時，在 covered／已通過或沒有通過輪的 head 開新的完整審查輪。
 #     --head 一律以 git rev-parse --verify -q <ref>^{commit} 解成完整 40 碼小寫 commit sha 再寫 ledger（解析失敗就拒，exit 2），避免短 sha 寫入後比對失準。
 #     請求 append 進 ledger.full_reopens（pr／head／by／evidence／requested_at／at_round）；開輪對該 head 及所有非其舊祖先的後續 head 持續有效（認領輪未收齊前換 head restart 亦保留 full_reopen 與完整 diff），開出的輪 kind=independent（新 reviewer、不帶前輪 findings、審完整 diff），
@@ -1248,7 +1249,7 @@ review_register_staging_baseline() {
 #     （fail-closed 不變）。原始計數（slot.critical／major／minor）NEVER 被改寫——裁決只疊在上面，recount／jev ledger 讀的還是原始數字。
 #     指紋取自該批 verdict 檔實際被計數的 finding 列（`rounds findings` 列出），指紋對不上、Minor、已裁決過（除非帶 --supersede）、
 #     缺 by／evidence、by 名稱含 reviewer、verdict 檔不存在、--all-undisposed 與 --finding 並用一律 exit 2 且不寫 ledger；處置為 act｜dismiss（舊紀錄的 false-positive 視為 dismiss）：
-#     Critical 與 Major 都收 act 與 dismiss，但只有 Major 的 dismiss 扣 gate 計數，Critical 的處置只留紀錄（一律要修，誤報靠下一輪 reviewer 的 resolved 清掉）；沒有「下調」或「刪除」；同一指紋 append-only，不覆寫舊列；主管席更正既有處置須帶 `--supersede --by manager|charles --reason <理由>`（追加後列取代前列，有效處置以最後一筆為準）。
+#     Critical 與 Major 都收 act 與 dismiss，但只有 Major 的 dismiss 扣 gate 計數，Critical 的處置只留紀錄（一律要修，誤報靠下一輪 reviewer 的 resolved 清掉）；處置只能追加（沒有改級或刪除既有 finding 的 verdict）；同一指紋 append-only，不覆寫舊列；主管席更正既有處置須帶 `--supersede --by manager|charles --reason <理由>`（追加後列取代前列，有效處置以最後一筆為準）。
 #     out-of-diff（held／finding 指向這張 PR 沒動過的檔，典型：merge main 帶進來、被舊 base 的輪審進來）是**人給的裁決**（--verdict out-of-diff，Major 的 Dismiss 之一），
 #     gate NEVER 自己推導「不是這張 PR 的」（自動推導是啟發式、必然 fail-open）：held／原始 Major 預設照擋，主線或 Charles 附證據
 #     `rounds adjudicate --verdict out-of-diff --base <當下 merge-base> --head <PR head>` 才解除。額外前提（事實檢查，不是推論）：--head 是該 PR 在 ledger 上的 head、--base 是 BASE_REF 與 head 當下的 merge-base（且不等於 head），finding 破折號前的所有位置都確定不在整張 PR 的 diff（base→head），否則 exit 2；紀錄存 diff_base／diff_head 供稽核；
@@ -1657,13 +1658,46 @@ function scoped(ledger) {
 // 輪數上限硬擋（cap-stop）：「上次通過以來連續擋關輪」數 ≥ MAX_ROUNDS 時 prepare 拒絕開新輪（action cap-stop，wrapper exit 24），交裁決。
 // 計數器是連續擋關輪（收齊或有阻擋、沒通過的非 base-check 輪，遇到通過輪歸零），不是累計輪數：高風險 PR 通過後要開的必要第二輪、
 // 通過後的修補輪都不受影響。已開著的輪續跑（reuse／restart／同輪其他批）不擋——只擋「新開的輪」。base-check 不計。
-// 硬停後只有兩條路：主管席用 `rounds adjudicate` 逐條裁決，或拆小 PR；NEVER 關單重開同一份改動。
-const CAP_STOP_RULING = '出路只有兩條：主管席用 `rounds adjudicate` 逐條裁決這些 findings（Major 的 Dismiss／out-of-diff 要附證據），或把改動拆小成不同子集的 PR（body 加 `Split-From: #<母>`，各自從第 1 輪走）；Critical／Major 仍照擋，NEVER 關單重開同一份改動、NEVER 刪 ledger。自動裁決不用等主管席：clade-review-cap3 timer（10 分鐘一輪；急可手動 `node ~/offline/clade/ops/review-cap3/adjudicate.ts start --repo <owner/repo> --pr <n>`）由另一家模型對最後一輪每條 Critical／Major 在 PR head 寫失敗測試——寫得出的 push 進分支，修到轉綠後 push（不再開 0-A，timer 在新 head 複驗）；寫不出的轉 PR body「## 後續待辦」不擋（環境／沙箱限制 `env_error` 或撰寫者失敗則保留阻擋記 retry、不放行）；全收斂排入合入佇列（CI 綠自動合，客戶 repo 留人放行）；修不好才 `adjudicate.ts escalate --repo <owner/repo> --pr <n> --reason <原因>` 升級主管席。進度看 PR 留言與 ledger 旁的 <key>.cap3.json'
+// 硬停後：> PR_SPLIT_LINES 行的 PR 有兩條路（主管席 `rounds adjudicate` 裁決，或拆小 PR）；≤ PR_SPLIT_LINES 行只有裁決；NEVER 關單重開同一份改動。
+// 大小 PR 的尺只有一把：CLADE_HOME（沒設退回 ~/offline/clade，同 risk-exempt）的 second-pass-pr.ts diffSizeVerdict／SECOND_PASS_LINE_LIMIT
+// ＝gh-pr-create-hygiene.ts judgePrSize／PR_SIZE_LIMITS.lines，扣投影複本；NEVER 在這裡另寫門檻或自算 numstat（投影複本會把小 PR 量成大 PR）。
+// 與 0-A 第二輪同尺：不吃 body 的 `Mechanical:` 豁免（作者自填宣告，0-A 判不出多審不少審）。載不到 → 行數判不出（當小 PR，不推拆張）。
+let prSizeRuler = null
+try {
+  const home = process.env.CLADE_HOME || join(process.env.HOME || '', 'offline', 'clade')
+  const mod = await import(pathToFileURL(join(home, 'vendor', 'scripts', 'lib', 'second-pass-pr.ts')).href)
+  if (typeof mod.diffSizeVerdict === 'function' && Number.isFinite(mod.SECOND_PASS_LINE_LIMIT)) prSizeRuler = mod
+} catch {}
+const PR_SPLIT_LINES = prSizeRuler ? prSizeRuler.SECOND_PASS_LINE_LIMIT : null
+const CAP_STOP_TAIL = '自動裁決不用等主管席：clade-review-cap3 timer（10 分鐘一輪；急可手動 `node ~/offline/clade/ops/review-cap3/adjudicate.ts start --repo <owner/repo> --pr <n>`）由另一家模型對最後一輪每條 Critical／Major 在 PR head 寫失敗測試——寫得出的 push 進分支，修到轉綠後 push（不再開 0-A，timer 在新 head 複驗）；寫不出的轉 PR body「## 後續待辦」不擋（環境／沙箱限制 `env_error` 或撰寫者失敗則保留阻擋記 retry、不放行）；全收斂排入合入佇列（CI 綠自動合，客戶 repo 留人放行）；修不好才 `adjudicate.ts escalate --repo <owner/repo> --pr <n> --reason <原因>` 升級主管席。進度看 PR 留言與 ledger 旁的 <key>.cap3.json'
+const CAP_STOP_RULING_LARGE = '出路只有兩條：主管席用 `rounds adjudicate` 逐條裁決這些 findings（Major 的 Dismiss／out-of-diff 要附證據），或把改動拆小成不同子集的 PR（body 加 `Split-From: #<母>`，各自從第 1 輪走）；Critical／Major 仍照擋，NEVER 關單重開同一份改動、NEVER 刪 ledger。' + CAP_STOP_TAIL
+// ≤ 1000 行的 PR（small_pr）只走裁決：拆出來的新 PR 從第 1 輪重審、不省輪數（oversight-dir-20261209-1）。
+const CAP_STOP_RULING_SMALL = '出路只有一條：主管席用 `rounds adjudicate` 逐條裁決這些 findings（Major 的 Dismiss／out-of-diff 要附證據）；本 PR 不超過 ' + PR_SPLIT_LINES + ' 行，不拆張（新 PR 會從第 1 輪重審）；Critical／Major 仍照擋，NEVER 關單重開同一份改動、NEVER 刪 ledger。' + CAP_STOP_TAIL
+// 行數判不出（lines === null）：同樣不推拆張，但不把「不超過 1000 行」當事實寫（稽核看得出是未知）。
+const CAP_STOP_RULING_UNKNOWN = '出路只有一條：主管席用 `rounds adjudicate` 逐條裁決這些 findings（Major 的 Dismiss／out-of-diff 要附證據）；本 PR 行數判不出（不當成大 PR），不拆張（新 PR 會從第 1 輪重審）；Critical／Major 仍照擋，NEVER 關單重開同一份改動、NEVER 刪 ledger。' + CAP_STOP_TAIL
+const capStopRulingOf = (small, lines = undefined) => (small ? (lines === null ? CAP_STOP_RULING_UNKNOWN : CAP_STOP_RULING_SMALL) : CAP_STOP_RULING_LARGE)
 // 通過條件完全不放寬（Critical／Major 任何輪都擋）。舊 ledger 的 grants／grant_revocations 照讀不刪（稽核），不再影響任何判定。
 const WORKTREE_MODE = opt.mode === 'worktree'
 // 3 輪沒過只建議拆小（只是建議、不擋任何事）：PR 模式計數輪 ≥ SPLIT_AFTER_ROUNDS 且最後一輪的 head 沒有任何通過輪。
-// 1000 行與 gh-pr-create-hygiene.ts 的 PR_SIZE_LIMITS.lines 同值（test/claude-review-safe-rounds.02.test.ts 的 SPLIT-ADVICE 測試以 PR_SIZE_LIMITS.lines 核對訊息）。
+// 門檻＝PR_SPLIT_LINES（上方 prSizeRuler，與 PR_SIZE_LIMITS.lines 同源；test/claude-review-safe-rounds.02.test.ts 的 SPLIT-ADVICE 測試以 PR_SIZE_LIMITS.lines 核對訊息）。
 const SPLIT_AFTER_ROUNDS = 3
+// 整張 PR 的 numstat 行數＝與被量的 head 成對的 merge-base → head；判不出（無 base、git 失敗）回 null。
+// base 必須和 head 同一時點：PR 最後一輪之後又同步過 main 時，舊輪記的 base 會把 main 的 commit 一併算進去、把小 PR 量成大 PR。
+// cap-stop 量的是現在要開輪的 head → 用現在的 merge-base（opt.base，與 plan／wrapper PR_BASE 同源），沒帶才退回最後一輪記的 base；
+// split-advice 量的是最後一個收齊輪的 head → 用該輪自己記的 base。
+// 量法＝prSizeRuler.diffSizeVerdict（扣投影複本）；尺載不到、無 base、git 失敗回 null。
+function prDiffLines(base, head) {
+  if (!prSizeRuler || !base || !head) return null
+  try {
+    return prSizeRuler.diffSizeVerdict(gitRaw(['-c', 'core.quotepath=off', 'diff', '--no-color', '--no-ext-diff', '--no-renames', base, head])).lines
+  } catch {
+    return null
+  }
+}
+// 只有確定 > PR_SPLIT_LINES 的大 PR 才給拆張出路；≤ 門檻或判不出一律當小 PR（不推 worker 去拆張重審）。
+function isLargeLines(n) {
+  return n !== null && PR_SPLIT_LINES !== null && n > PR_SPLIT_LINES
+}
 function splitAdviceOf(ledger) {
   if (opt.mode !== 'pr' || !PR_NO) return null
   const rounds = scoped(ledger)
@@ -1673,7 +1707,8 @@ function splitAdviceOf(ledger) {
   const n = countedRounds(settled)
   const lastSettled = settled.at(-1)
   if (!lastSettled || n < SPLIT_AFTER_ROUNDS || passingRounds(rounds, lastSettled.head).length) return null
-  return `E-default 拆小：PR #${PR_NO} 計數輪 ${n}（≥ ${SPLIT_AFTER_ROUNDS}）仍沒有本 head 通過輪，建議把改動按功能切片拆成不同子集的新 PR、各帶自己的測試（單一測試檔太大先拆測試檔再分配，NEVER 把測試全放最後一張；真分不開且測試 PR 自己的 CI 能獨立綠、測試是 PR CI 必跑的（不是分層會略過的 truth feature）時才在程式 PR body 寫 \`Tests-in: #N\` 並加 \`Depends-on: #N\`（merge-queue 機械擋住程式 PR 先於測試 PR 合入，自動入列也一樣；batch 模式兩張同批、測試 PR 排前），測試 PR 合入後程式 PR 再 update-branch 到含測試的 main、等新一趟 CI 綠才入列，NEVER 讓程式 PR 先單獨合入；測試依賴程式新碼的不要拆成兩張，留同一張）（每張 ≤1000 行、body 加 \`Split-From: #${PR_NO}\`，各自從第 1 輪走完整 0-A），NEVER 關單重開同一份改動；只是建議，不擋審查`
+  if (!isLargeLines(prDiffLines(lastSettled.base || opt.base, lastSettled.head))) return null
+  return `E-default 拆小：PR #${PR_NO} 計數輪 ${n}（≥ ${SPLIT_AFTER_ROUNDS}）仍沒有本 head 通過輪，建議把改動按功能切片拆成不同子集的新 PR、各帶自己的測試（單一測試檔太大先拆測試檔再分配，NEVER 把測試全放最後一張；真分不開且測試 PR 自己的 CI 能獨立綠、測試是 PR CI 必跑的（不是分層會略過的 truth feature）時才在程式 PR body 寫 \`Tests-in: #N\` 並加 \`Depends-on: #N\`（merge-queue 機械擋住程式 PR 先於測試 PR 合入，自動入列也一樣；batch 模式兩張同批、測試 PR 排前），測試 PR 合入後程式 PR 再 update-branch 到含測試的 main、等新一趟 CI 綠才入列，NEVER 讓程式 PR 先單獨合入；測試依賴程式新碼的不要拆成兩張，留同一張）（每張 ≤${PR_SPLIT_LINES} 行、body 加 \`Split-From: #${PR_NO}\`，各自從第 1 輪走完整 0-A），NEVER 關單重開同一份改動；只是建議，不擋審查`
 }
 // ledger 沒記任何 verdict 路徑（亦無 items／entries／open held 證據）的純回聲佔位輪：
 // rounds adjudicate 必然回「verdict 檔不存在：（ledger 沒記路徑）」，不得算成擋關輪；
@@ -1721,13 +1756,15 @@ function capStopOf(d, ledger) {
   if (existing && !d.restart && (roundState(existing).hasVerdict || roundState(existing).blocking > 0)) return null
   const streak = blockedStreak(scoped(ledger).filter((r) => r.n < d.round))
   if (streak < MAX_ROUNDS) return null
-  return { max: MAX_ROUNDS, counted_round: d.counted_round ?? null, blocked_streak: streak,
-    note: `輪數上限：交裁決。自上次通過以來已連續 ${streak} 個擋關輪（上限 ${MAX_ROUNDS}），不再開新輪。${CAP_STOP_RULING}` }
+  const pr_lines = prDiffLines(opt.base || scoped(ledger).findLast((r) => r.base)?.base, d.head)
+  const small_pr = !isLargeLines(pr_lines)
+  return { max: MAX_ROUNDS, counted_round: d.counted_round ?? null, blocked_streak: streak, small_pr, pr_lines,
+    note: `輪數上限：交裁決。自上次通過以來已連續 ${streak} 個擋關輪（上限 ${MAX_ROUNDS}），不再開新輪。${capStopRulingOf(small_pr, pr_lines)}` }
 }
 function decide(ledger) {
   const d = decideNext(ledger)
   const cap_stop = capStopOf(d, ledger)
-  if (cap_stop) return { max_rounds: MAX_ROUNDS, part: d.part, head: d.head, action: 'cap-stop', round: d.round, kind: d.kind, counted_round: d.counted_round, blocked_streak: cap_stop.blocked_streak, cap_stop, reason: cap_stop.note }
+  if (cap_stop) return { max_rounds: MAX_ROUNDS, part: d.part, head: d.head, action: 'cap-stop', round: d.round, kind: d.kind, counted_round: d.counted_round, blocked_streak: cap_stop.blocked_streak, small_pr: cap_stop.small_pr, pr_lines: cap_stop.pr_lines, cap_stop, reason: cap_stop.note }
   const split_advice = d.action === 'review' ? splitAdviceOf(ledger) : null
   return { ...d, ...(split_advice ? { split_advice } : {}) }
 }
@@ -6093,7 +6130,7 @@ if (cmd === 'counts') {
     if (d.action === 'cap-stop') {
       // 硬擋：不開輪；ledger 記一筆 cap_stop（同 PR 同 head 同計數輪只記一次）
       if ((cmd === 'open' || cmd === 'cap-stop-record') && !(ledger.cap_stops ?? []).some((c) => String(c.pr ?? '') === String(PR_NO ?? '') && c.head === d.head && c.counted_round === d.counted_round))
-        ledger.cap_stops = [...(ledger.cap_stops ?? []), { pr: PR_NO ? Number(PR_NO) : null, head: d.head, round: d.round, counted_round: d.counted_round, blocked_streak: d.blocked_streak, max: MAX_ROUNDS, ruling: CAP_STOP_RULING, stopped_at: now }]
+        ledger.cap_stops = [...(ledger.cap_stops ?? []), { pr: PR_NO ? Number(PR_NO) : null, head: d.head, round: d.round, counted_round: d.counted_round, blocked_streak: d.blocked_streak, max: MAX_ROUNDS, small_pr: d.small_pr === true, pr_lines: d.pr_lines ?? null, ruling: capStopRulingOf(d.small_pr === true, d.pr_lines ?? null), stopped_at: now }]
       return d
     }
     if (cmd === 'open' && d.action === 'review') {
@@ -7310,7 +7347,7 @@ if (cmd === 'counts') {
   const rawVerdict = opt.verdict
   const normFixed = rawVerdict === 'fixed' || rawVerdict === '已修'
   if (rawVerdict !== 'false-positive' && rawVerdict !== 'dismiss' && rawVerdict !== 'act' && rawVerdict !== 'out-of-diff' && !normFixed)
-    fail(`adjudicate 只收 --verdict act｜dismiss｜false-positive｜out-of-diff｜fixed｜已修（dismiss 與 false-positive 同義；已修與 fixed 同義）（收到 ${rawVerdict ?? '無'}）：沒有「下調」或「刪除」`)
+    fail(`adjudicate 只收 --verdict act｜dismiss｜false-positive｜out-of-diff｜fixed｜已修（dismiss 與 false-positive 同義；已修與 fixed 同義）（收到 ${rawVerdict ?? '無'}）`)
   const disposition = (rawVerdict === 'act' || normFixed) ? 'act' : 'dismiss'
   const verdict = rawVerdict === 'act' ? 'act' : normFixed ? FIXED_VERDICT : rawVerdict === 'out-of-diff' ? 'out-of-diff' : 'false-positive'
   const rawSupersede = opt.supersede
@@ -7696,7 +7733,12 @@ review_open_round() {
       exit 13 ;;
     cap-stop)
       echo "[$REVIEW_SAFE_TAG] RESULT: 輪數上限：交裁決（exit 24）— $(_round_field reason)" >&2
-      echo "[$REVIEW_SAFE_TAG] NEXT: 不開新輪、ledger 已記 cap_stop（${REVIEW_ROUND_LEDGER}）。出路只有兩條：主管席用 rounds adjudicate 逐條裁決，或拆小 PR（Split-From）；Critical／Major 仍照擋。NEVER 刪 ledger、NEVER 改 REVIEW_MAX_ROUNDS 繞過、NEVER 關單重開同一份改動。自動裁決不用等主管席：clade-review-cap3 timer（10 分鐘一輪；急可手動 \`node ~/offline/clade/ops/review-cap3/adjudicate.ts start --repo <owner/repo> --pr <n>\`）由另一家模型對最後一輪每條 Critical／Major 在 PR head 寫失敗測試——寫得出的 push 進分支，修到轉綠後 push（不再開 0-A，timer 在新 head 複驗）；寫不出的轉 PR body「## 後續待辦」不擋（環境／沙箱限制 `env_error` 或撰寫者失敗則保留阻擋記 retry、不放行）；全收斂排入合入佇列（CI 綠自動合，客戶 repo 留人放行）；修不好才 \`adjudicate.ts escalate --repo <owner/repo> --pr <n> --reason <原因>\` 升級主管席。進度看 PR 留言與 ledger 旁的 <key>.cap3.json。" >&2
+      if [ "$(_round_field small_pr)" = true ]; then
+      if [ -n "$(_round_field pr_lines)" ]; then SMALL_PR_NOTE="本 PR $(_round_field pr_lines) 行、≤1000"; else SMALL_PR_NOTE="本 PR 行數判不出、不當成大 PR"; fi
+      echo "[$REVIEW_SAFE_TAG] NEXT: 不開新輪、ledger 已記 cap_stop（${REVIEW_ROUND_LEDGER}）。出路只有一條：主管席用 rounds adjudicate 逐條裁決（${SMALL_PR_NOTE}，不拆張：新 PR 會從第 1 輪重審）；Critical／Major 仍照擋。NEVER 刪 ledger、NEVER 改 REVIEW_MAX_ROUNDS 繞過、NEVER 關單重開同一份改動。自動裁決不用等主管席：clade-review-cap3 timer（10 分鐘一輪；急可手動 \`node ~/offline/clade/ops/review-cap3/adjudicate.ts start --repo <owner/repo> --pr <n>\`）由另一家模型對最後一輪每條 Critical／Major 在 PR head 寫失敗測試——寫得出的 push 進分支，修到轉綠後 push（不再開 0-A，timer 在新 head 複驗）；寫不出的轉 PR body「## 後續待辦」不擋（環境／沙箱限制 \`env_error\` 或撰寫者失敗則保留阻擋記 retry、不放行）；全收斂排入合入佇列（CI 綠自動合，客戶 repo 留人放行）；修不好才 \`adjudicate.ts escalate --repo <owner/repo> --pr <n> --reason <原因>\` 升級主管席。進度看 PR 留言與 ledger 旁的 <key>.cap3.json。" >&2
+      else
+      echo "[$REVIEW_SAFE_TAG] NEXT: 不開新輪、ledger 已記 cap_stop（${REVIEW_ROUND_LEDGER}）。出路只有兩條：主管席用 rounds adjudicate 逐條裁決，或拆小 PR（Split-From）；Critical／Major 仍照擋。NEVER 刪 ledger、NEVER 改 REVIEW_MAX_ROUNDS 繞過、NEVER 關單重開同一份改動。自動裁決不用等主管席：clade-review-cap3 timer（10 分鐘一輪；急可手動 \`node ~/offline/clade/ops/review-cap3/adjudicate.ts start --repo <owner/repo> --pr <n>\`）由另一家模型對最後一輪每條 Critical／Major 在 PR head 寫失敗測試——寫得出的 push 進分支，修到轉綠後 push（不再開 0-A，timer 在新 head 複驗）；寫不出的轉 PR body「## 後續待辦」不擋（環境／沙箱限制 \`env_error\` 或撰寫者失敗則保留阻擋記 retry、不放行）；全收斂排入合入佇列（CI 綠自動合，客戶 repo 留人放行）；修不好才 \`adjudicate.ts escalate --repo <owner/repo> --pr <n> --reason <原因>\` 升級主管席。進度看 PR 留言與 ledger 旁的 <key>.cap3.json。" >&2
+      fi
       exit 24 ;;
     blocked)
       echo "[$REVIEW_SAFE_TAG] RESULT: 此 head 有未解阻擋紀錄，不開審（exit 13）— $(_round_field reason)" >&2
@@ -7760,7 +7802,7 @@ review_open_round() {
   else
     echo "[$REVIEW_SAFE_TAG] 0-A round ${REVIEW_ROUND_COUNTED:-$REVIEW_ROUND_N}/${REVIEW_ROUND_MAX:-$REVIEW_MAX_ROUNDS}（${REVIEW_ROUND_KIND}，第 ${ROUND_PART:-1/1} 批${FINDINGS:+，帶上一輪 findings}）ledger $REVIEW_ROUND_LEDGER" >&2
   fi
-  # 超過 ${REVIEW_MAX_ROUNDS} 輪 prepare 已在上面 cap-stop 拒絕（exit 24）；3 輪沒過只建議拆小（SPLIT-ADVICE）
+  # 超過 ${REVIEW_MAX_ROUNDS} 輪 prepare 已在上面 cap-stop 拒絕（exit 24）；3 輪沒過只對 >1000 行的 PR 建議拆小（SPLIT-ADVICE）
   [ -n "$(_round_field split_advice)" ] && echo "[$REVIEW_SAFE_TAG] SPLIT-ADVICE: $(_round_field split_advice)" >&2
   echo "[$REVIEW_SAFE_TAG] 審查範圍：${REVIEW_ROUND_SCOPE:-${REVIEW_ROUND_INCREMENT_BASE:+增量 ${REVIEW_ROUND_INCREMENT_BASE:0:9}..}${REVIEW_ROUND_INCREMENT_BASE:-完整 diff（merge-base → head）}}${REVIEW_ROUND_BASE_SCOPE_FILES:+；交會檔 ${REVIEW_ROUND_BASE_SCOPE_FILES}}" >&2
 }
