@@ -48,30 +48,6 @@
         "clade_version": "1.13.119",
         "sha256": "64a8e0922ccf699a21e047e0323175edb595a04652164bfe1cb1ea5ec2669fc6"
       }
-    },
-    {
-      "id": "clade-projection.template-.claude-skills-commit-scripts-claude-review-safe.sh",
-      "paths": [
-        "template/.claude/skills/commit/scripts/claude-review-safe.sh"
-      ],
-      "evidence": {
-        "kind": "projection",
-        "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
-        "clade_version": "1.13.119",
-        "sha256": "2e555aa68981a6017d3493324075200962d3a75340b3b504302e8d121fc00323"
-      }
-    },
-    {
-      "id": "clade-projection.template-.claude-skills-commit-scripts-lib-review-common.sh",
-      "paths": [
-        "template/.claude/skills/commit/scripts/lib/review-common.sh"
-      ],
-      "evidence": {
-        "kind": "projection",
-        "source": ".agents/skills/commit/scripts/lib/review-common.sh",
-        "clade_version": "1.13.119",
-        "sha256": "64a8e0922ccf699a21e047e0323175edb595a04652164bfe1cb1ea5ec2669fc6"
-      }
     }
   ]
 }
