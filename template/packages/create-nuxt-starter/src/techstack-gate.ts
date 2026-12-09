@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'pathe'
+import { basename, dirname, isAbsolute, join, resolve } from 'pathe'
 
 /**
  * tech stack 確認閘門（S4-b）：`--yes`／managed 路徑在寫第一個檔之前，先確認
@@ -45,6 +45,8 @@ export function playgroundExemptEnvMatches(
 ): boolean {
   const value = env[PLAYGROUND_EXEMPT_ENV]
   if (value === undefined || value.trim() === '') return false
+  // contract 是絕對路徑：相對值（shell 殘留如 `pg`）會隨 cwd 放行任何同名 target，一律不放行。
+  if (!isAbsolute(value)) return false
   return canonicalPath(value) === canonicalPath(targetDir)
 }
 

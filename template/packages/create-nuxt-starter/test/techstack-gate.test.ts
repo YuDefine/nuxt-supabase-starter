@@ -389,6 +389,38 @@ describe('S4-d：env 具名放行 CLADE_TECHSTACK_PLAYGROUND_EXEMPT（rescaffold
     expect(out(r)).toContain('framework: 缺 confirmed_by')
   })
 
+  it(
+    'env 等於 target 但 --register-consumer：照拒（與 --techstack-playground-exempt 同規則，零檔案）',
+    { timeout: 60_000 },
+    () => {
+      const run = freshRun('env-register')
+      const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: join(run.cwd, 'env-register') }
+      const r = runCli(
+        [
+          'env-register',
+          ...SCAFFOLD_ONLY.filter((a) => a !== '--no-register-consumer'),
+          '--register-consumer',
+          '--repo-id',
+          'fixture/project',
+          '--workflow-model',
+          'trunk-based',
+          '--business-activity',
+          'pre-production',
+          '--dev-port',
+          'auto',
+          '--deploy-track',
+          'none',
+          '--no-push',
+          '--offline',
+        ],
+        run,
+        env,
+      )
+      expectNothingHappened(r, run, 'env-register')
+      expect(out(r)).toContain('--techstack-record')
+    },
+  )
+
   it('playgroundExemptEnvMatches：空白／未設不放行；realpath 相等（含不存在的 target、symlink 父目錄）才放行', () => {
     const run = freshRun('env-unit')
     const real = join(run.dir, 'real-parent')
@@ -399,6 +431,9 @@ describe('S4-d：env 具名放行 CLADE_TECHSTACK_PLAYGROUND_EXEMPT（rescaffold
     expect(playgroundExemptEnvMatches(target, {})).toBe(false)
     expect(playgroundExemptEnvMatches(target, { [PLAYGROUND_EXEMPT_ENV]: '  ' })).toBe(false)
     expect(playgroundExemptEnvMatches(target, { [PLAYGROUND_EXEMPT_ENV]: target })).toBe(true)
+    // 相對值（shell 殘留如 `pg`）不放行：contract 是絕對路徑
+    expect(playgroundExemptEnvMatches('pg', { [PLAYGROUND_EXEMPT_ENV]: 'pg' })).toBe(false)
+    expect(playgroundExemptEnvMatches(resolve('pg'), { [PLAYGROUND_EXEMPT_ENV]: 'pg' })).toBe(false)
     // target 還不存在（rescaffold 已先刪）：父目錄經 symlink 也要相等
     expect(playgroundExemptEnvMatches(target, { [PLAYGROUND_EXEMPT_ENV]: join(link, 'pg') })).toBe(
       true,

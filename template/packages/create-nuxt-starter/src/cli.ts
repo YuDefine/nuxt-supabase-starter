@@ -1155,9 +1155,10 @@ const main = defineCommand({
       techstackStatus = 'playground-exempt'
     } else if (
       // S4-d：clade rescaffold-playground 經 env 傳 target 絕對路徑；只在 --yes、沒帶紀錄、
-      // 不是採用既有專案時，且 realpath 相等才放行。有紀錄時 env 無效（走下方驗紀錄）。
+      // 不是採用既有專案、不登記 fleet（同 --techstack-playground-exempt）時，且 realpath 相等才放行。有紀錄時 env 無效（走下方驗紀錄）。
       effectiveYes &&
       !managedAdopt &&
+      !registerConsumer &&
       techstackRecordArg === undefined &&
       playgroundExemptEnvMatches(targetDir)
     ) {
