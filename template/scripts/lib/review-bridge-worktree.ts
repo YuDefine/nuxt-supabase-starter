@@ -8,10 +8,14 @@
  *    project_id 由 init 產生，每棵樹一個，狀態在 data home 的 `projects/<project_id>/`（M4、M6、M7）。
  *
  * ③ 清理前檢查：結果檔住在樹內 `.review-bridge/results/<工單>/`，樹一刪就跟著消失（M9）。
- *    樹內有結果、但 `~/handoff/bridge-results/<任一 machine>/<run_id>/` 沒有完整收割的，清理就擋，
- *    並印出收割指令。收割器（②，HQ 段）寫到同一個路徑。每個 run 只比它自己的檔（記了該 run_id 的 .md；
- *    工單夾只有一個 run 時是整夾）：收割夾某一層有這組檔、相對路徑與大小都原樣對上才判已收割；
- *    多 run 時沒記 run_id 的檔整組在任一 run 的收割夾某一層原樣有一份即可（缺時落點 `<run_id>/<工單>-shared`）。
+ *    樹內有結果、但 `~/handoff/bridge-results/<任一 machine>/<run_id>/`（worker 暫存）與
+ *    `~/.cache/yudefine-hq/bridge-results/<任一 machine>/<run_id>/`（HQ 收割庫，可由 `HQ_BRIDGE_STORE` 覆寫）
+ *    兩處都沒有完整收割的，清理就擋，並印出收割指令。若設了 `CLADE_BRIDGE_HARVEST_ROOT`，只查該單一根目錄。
+ *    每個 run 只比它自己的檔（記了該 run_id 的 .md；工單夾只有一個 run 時是整夾）：收割夾某一層有這組檔、
+ *    相對路徑與大小都原樣對上才判已收割；HQ 收割器把 `contract.v<N>.<hex>.json` 存於
+ *    `.../contracts/<sha256>.json`，同大小且逐位元組相同亦判已收割。
+ *    多 run 時沒記 run_id 的檔除上述 canonical 合約外，其餘整組須在任一 run 的收割夾某一層原樣有一份
+ *    （缺時落點 `<run_id>/<工單>-shared`）。
  *
  * 只用 Bridge 公開 CLI 與它寫在專案資料夾的檔，不碰 Bridge 原始碼、不連它的 DB。
  */
@@ -46,8 +50,26 @@ export function bridgeMachine(env = process.env): string {
   return env.CLADE_BRIDGE_MACHINE?.trim() || hostname().split('.')[0]
 }
 
+const homeOf = (env: NodeJS.ProcessEnv): string => env.HOME?.trim() || homedir()
+
 export function bridgeHarvestRoot(env = process.env): string {
-  return env.CLADE_BRIDGE_HARVEST_ROOT?.trim() || join(homedir(), 'handoff', 'bridge-results')
+  return env.CLADE_BRIDGE_HARVEST_ROOT?.trim() || join(homeOf(env), 'handoff', 'bridge-results')
+}
+
+export function bridgeHqStoreRoot(env = process.env): string {
+  return env.HQ_BRIDGE_STORE?.trim() || join(homeOf(env), '.cache', 'yudefine-hq', 'bridge-results')
+}
+
+/**
+ * 查詢已收割 run 的所有根目錄：
+ * - 若設定 `CLADE_BRIDGE_HARVEST_ROOT`，只查該單一覆寫目錄（保留測試隔離與單根鎖定語意）。
+ * - 否則同時查 worker 暫存路徑 `~/handoff/bridge-results` 與 HQ 收割庫
+ *   `HQ_BRIDGE_STORE || ~/.cache/yudefine-hq/bridge-results`。
+ */
+export function bridgeHarvestRoots(env = process.env): string[] {
+  const override = env.CLADE_BRIDGE_HARVEST_ROOT?.trim()
+  if (override) return [override]
+  return [...new Set([bridgeHarvestRoot(env), bridgeHqStoreRoot(env)])]
 }
 
 export interface BridgeInitResult {
@@ -119,9 +141,12 @@ export interface UnharvestedBridgeRun {
   state: 'missing' | 'incomplete' | 'no-run-id' | 'unreadable'
   /** true＝缺的是多 run 工單夾裡沒記 run_id 的共用檔（該 run 自己的檔已收割），落點是 `<run_id>/<工單>-shared`。 */
   shared?: boolean
+  /** 此次檢查實際查詢過的收割根目錄清單（供錯誤訊息準確列示）。 */
+  searchedRoots?: readonly string[]
 }
 
 const RUN_ID_LINE = /^run_id:\s*([0-9A-Fa-f][0-9A-Fa-f-]{7,})\s*$/mu
+const CONTRACT_FILE = /^contract\.v\d+\.([0-9a-f]{7,64})\.json$/iu
 
 /** 結果夾頂層 .md 檔 → 該檔記的 run_id。沒有 run_id 行或讀不到的檔不列。 */
 function runIdsByFile(dir: string): Map<string, string> {
@@ -151,27 +176,102 @@ function filesWithSize(dir: string, base = dir, out = new Map<string, number>())
   return out
 }
 
+function prefixCovers(
+  have: ReadonlyMap<string, number>,
+  want: readonly (readonly [string, number])[],
+): boolean {
+  if (want.length === 0) return true
+  const [anchor] = want[0]
+  for (const h of have.keys()) {
+    if (h !== anchor && !h.endsWith(`/${anchor}`)) continue
+    const prefix = h.slice(0, h.length - anchor.length)
+    if (want.every(([rel, size]) => have.get(`${prefix}${rel}`) === size)) return true
+  }
+  return false
+}
+
+/**
+ * 檢查 `contract.v<N>.<hex>.json` 是否已被 HQ 收割器（bridge-harvest.ts）以 canonical 路徑
+ * `.../contracts/<sha256>.json` 原樣收進 `harvestDir`（同大小且逐位元組相同）。
+ */
+function contractCoveredInHarvest(
+  resultsDir: string,
+  rel: string,
+  size: number,
+  harvestDir: string,
+  have: ReadonlyMap<string, number>,
+): boolean {
+  const m = CONTRACT_FILE.exec(rel)
+  if (!m) return false
+  const prefix = m[1].toLowerCase()
+  let srcBuf: Buffer | null = null
+  for (const [h, hSize] of have) {
+    if (hSize !== size) continue
+    const contractMatch = /(?:^|\/)contracts\/([0-9a-f]+)\.json$/iu.exec(h)
+    if (!contractMatch || !contractMatch[1].toLowerCase().startsWith(prefix)) continue
+    try {
+      srcBuf ??= readFileSync(join(resultsDir, rel))
+      if (srcBuf.equals(readFileSync(join(harvestDir, ...h.split('/'))))) return true
+    } catch {
+      /* 讀檔失敗視同未命中，fail-closed */
+    }
+  }
+  return false
+}
+
+function listHarvestFiles(dir: string): Map<string, number> | null {
+  const have = new Map<string, number>()
+  try {
+    for (const [rel, size] of filesWithSize(dir)) have.set(rel.split(sep).join('/'), size)
+  } catch {
+    return null
+  }
+  return have
+}
+
+function isCanonicallyHarvestedContract(
+  runDirs: readonly string[],
+  resultsDir: string,
+  rel: string,
+  size: number,
+): boolean {
+  if (!CONTRACT_FILE.test(rel)) return false
+  for (const d of runDirs) {
+    const have = listHarvestFiles(d)
+    if (have && contractCoveredInHarvest(resultsDir, rel, size, d, have)) return true
+  }
+  return false
+}
+
 /**
  * 收割是否完整：runDirs 其中一個收割夾（遞迴、任何層）底下，有一個前綴 P 讓這組結果檔每個都在
  * `P/<相對路徑>` 而且大小相同——也就是工單夾原樣複製在收割夾的某一層。前綴由第一個檔推出，
  * 其餘檔都要在同一前綴下精確對到，所以一份收割檔只抵一個結果檔，不會被別層的同名同大小檔頂替。
+ * 若收割夾為 HQ 收割器產出（`bridge-harvest.ts`），頂層 `contract.v<N>.<hex>.json` 會落在
+ * `.../contracts/<sha256>.json`；同大小且逐位元組一致時亦視同已收割，其餘檔仍須同一前綴對齊。
  * 只看「夾在不在」會讓半途中斷的複製（空夾、少檔）放行清理，把唯一完整的一份刪掉。
  */
-function harvestCovers(runDirs: readonly string[], results: Map<string, number>): boolean {
+function harvestCovers(
+  runDirs: readonly string[],
+  results: Map<string, number>,
+  resultsDir?: string,
+): boolean {
   const want = [...results].map(([rel, size]) => [rel.split(sep).join('/'), size] as const)
   if (want.length === 0) return true
-  const [anchor] = want[0]
+  const contracts = resultsDir ? want.filter(([rel]) => CONTRACT_FILE.test(rel)) : []
+  const nonContracts =
+    contracts.length > 0 ? want.filter(([rel]) => !CONTRACT_FILE.test(rel)) : want
   for (const d of runDirs) {
-    const have = new Map<string, number>()
-    try {
-      for (const [rel, size] of filesWithSize(d)) have.set(rel.split(sep).join('/'), size)
-    } catch {
-      continue
-    }
-    for (const h of have.keys()) {
-      if (h !== anchor && !h.endsWith(`/${anchor}`)) continue
-      const prefix = h.slice(0, h.length - anchor.length)
-      if (want.every(([rel, size]) => have.get(`${prefix}${rel}`) === size)) return true
+    const have = listHarvestFiles(d)
+    if (!have) continue
+    if (prefixCovers(have, want)) return true
+    if (
+      resultsDir &&
+      contracts.length > 0 &&
+      prefixCovers(have, nonContracts) &&
+      contracts.every(([rel, size]) => contractCoveredInHarvest(resultsDir, rel, size, d, have))
+    ) {
+      return true
     }
   }
   return false
@@ -189,19 +289,38 @@ export function findUnharvestedBridgeRuns(
     return []
   }
   const harvestRoot = bridgeHarvestRoot(env)
+  const roots = bridgeHarvestRoots(env)
   const harvestDir = join(harvestRoot, bridgeMachine(env))
-  // run_id 是 UUID、全域唯一：任何機器夾下有它就算數。機器名稱只決定印出的收割落點，
+  // run_id 是 UUID、全域唯一：任何收割根目錄、任何機器夾下有它就算數。機器名稱只決定印出的收割落點，
   // 不拿來判定——收割器若用別的機器名稱寫法（desk／完整 hostname），清理也不會被永遠擋住。
-  const machineDirs = (() => {
+  // 略過隱藏暫存夾（例如 HQ bridge-harvest.ts 的 `.stage`）與 `.partial` 夾，避免把中斷暫存誤當成已收割。
+  const machineDirs = roots.flatMap((root) => {
     try {
-      return readdirSync(harvestRoot).map((m) => join(harvestRoot, m))
+      return readdirSync(root)
+        .filter((m) => !m.startsWith('.') && !m.endsWith('.partial'))
+        .map((m) => join(root, m))
+        .filter((p) => {
+          try {
+            return statSync(p).isDirectory()
+          } catch {
+            return false
+          }
+        })
     } catch {
       return []
     }
-  })()
+  })
   const runDirs = (id: string) =>
     machineDirs.flatMap((d) =>
-      [...new Set([id, id.toLowerCase()])].map((v) => join(d, v)).filter((p) => existsSync(p)),
+      [...new Set([id, id.toLowerCase()])]
+        .map((v) => join(d, v))
+        .filter((p) => {
+          try {
+            return statSync(p).isDirectory()
+          } catch {
+            return false
+          }
+        }),
     )
   const out: UnharvestedBridgeRun[] = []
   for (const wp of readdirSync(resultsRoot)) {
@@ -245,30 +364,42 @@ export function findUnharvestedBridgeRuns(
       )
     for (const id of ids) {
       const found = runDirs(id)
-      if (found.some((d) => harvestCovers([d], ownFiles(id)))) continue
+      if (found.some((d) => harvestCovers([d], ownFiles(id), dir))) continue
       out.push({
         workPackage: wp,
         resultsDir: dir,
         runId: id,
         expected: join(harvestDir, id),
         state: found.length > 0 ? 'incomplete' : 'missing',
+        searchedRoots: roots,
       })
     }
-    // 沒記 run_id 的檔：整組原樣在任一 run 的收割夾某一層有一份即可。本工單夾已有 run 列進未收割時，
-    // 補收那個 run（整夾複製）就一併處理，不重複列。落點放在最後一個 run 底下的新子夾
-    // `<run_id>/<工單>-shared`：該 run 的收割夾已存在，直接 mv -T 進去會撞上非空目標。
+    // 沒記 run_id 的檔：整組原樣在任一 run 的收割夾某一層有一份即可；若屬 HQ 收割器已存於
+    // `.../contracts/<sha256>.json` 的 `contract.v<N>.<hex>.json`，可分散於各 run 的收割夾。
+    // 本工單夾已有 run 列進未收割時，補收那個 run（整夾複製）就一併處理，不重複列。
+    // 落點放在最後一個 run 底下的新子夾 `<run_id>/<工單>-shared`：該 run 的收割夾已存在，直接 mv -T 進去會撞上非空目標。
     if (ids.length > 1 && untagged.size > 0 && !out.some((r) => r.resultsDir === dir)) {
-      if (!harvestCovers(ids.flatMap(runDirs), untagged)) {
-        const id = ids[ids.length - 1]
-        const expected = join(harvestDir, id, `${wp}-shared`)
-        out.push({
-          workPackage: wp,
-          resultsDir: dir,
-          runId: id,
-          expected,
-          shared: true,
-          state: existsSync(expected) ? 'incomplete' : 'missing',
-        })
+      const allRunDirs = ids.flatMap(runDirs)
+      if (!harvestCovers(allRunDirs, untagged, dir)) {
+        const remainingUntagged = new Map(
+          [...untagged].filter(
+            ([rel, size]) =>
+              !isCanonicallyHarvestedContract(allRunDirs, dir, rel.split(sep).join('/'), size),
+          ),
+        )
+        if (remainingUntagged.size > 0 && !harvestCovers(allRunDirs, remainingUntagged, dir)) {
+          const id = ids[ids.length - 1]
+          const expected = join(harvestDir, id, `${wp}-shared`)
+          out.push({
+            workPackage: wp,
+            resultsDir: dir,
+            runId: id,
+            expected,
+            shared: true,
+            state: existsSync(expected) ? 'incomplete' : 'missing',
+            searchedRoots: roots,
+          })
+        }
       }
     }
   }
@@ -288,11 +419,16 @@ export function formatUnharvestedBridgeRuns(
   for (const r of runs) {
     if (r.runId && r.expected) {
       const tmp = `${r.expected}.partial`
-      const root = r.shared ? dirname(dirname(dirname(r.expected))) : dirname(dirname(r.expected))
+      const fallbackRoot = r.shared
+        ? dirname(dirname(dirname(r.expected)))
+        : dirname(dirname(r.expected))
+      const roots = r.searchedRoots?.length ? r.searchedRoots : [fallbackRoot]
+      const suffix = r.shared ? '/<machine>/<run_id>/' : '/<machine>/'
+      const searchedLabel = roots.map((root) => `${root}${suffix}`).join(' or ')
       lines.push(
         r.shared
-          ? `  - ${r.workPackage}: files without run_id (shared by its runs) → ${r.state === 'incomplete' ? 'harvest is incomplete (files missing or size differs)' : 'not found'} under ${root}/<machine>/<run_id>/`
-          : `  - ${r.workPackage} run ${r.runId} → ${r.state === 'incomplete' ? 'harvest is incomplete (files missing or size differs)' : 'not found'} under ${root}/<machine>/`,
+          ? `  - ${r.workPackage}: files without run_id (shared by its runs) → ${r.state === 'incomplete' ? 'harvest is incomplete (files missing or size differs)' : 'not found'} under ${searchedLabel}`
+          : `  - ${r.workPackage} run ${r.runId} → ${r.state === 'incomplete' ? 'harvest is incomplete (files missing or size differs)' : 'not found'} under ${searchedLabel}`,
       )
       // 先複製到暫存夾再 rename 進位：中斷時留下的是 .partial，不會被當成已收割。
       lines.push(
@@ -314,7 +450,7 @@ export function formatUnharvestedBridgeRuns(
     }
   }
   lines.push(
-    '  HQ 收割器（bridge-w7b）寫到同一路徑 ~/handoff/bridge-results/<machine>/<run_id>/；收割完再重跑清理。',
+    '  清理同時承認兩處收割路徑：worker 暫存 ~/handoff/bridge-results/<machine>/<run_id>/ 與 HQ 收割庫 ~/.cache/yudefine-hq/bridge-results/<machine>/<run_id>/（HQ_BRIDGE_STORE 可覆寫；在 HQ 跑 agent-cli bridge-run create --apply 收割）；收割完再重跑清理。',
   )
   return lines.join('\n')
 }

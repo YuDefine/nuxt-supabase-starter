@@ -7,7 +7,7 @@ paths: [".github/workflows/**/*.yml", "void.config.ts"]
 
 # Cloudflare Workers Secrets
 
-**Single source of truth = GitHub repo secret**。所有 worker runtime 用的 secret 一律由 GitHub Actions 在 `void deploy` 前寫成暫存 dotenv，經 `void secret sync <dotenv>` 推進 worker，用畢刪檔（cloudflare-workers § 7.2）。非 void 的純 Worker 改用 `cf workers secrets bulk`，SoT 與流程不變。
+**Single source of truth = GitHub repo secret**。所有 worker runtime 用的 secret 一律由 GitHub Actions 在 `void deploy` 前寫成暫存 dotenv，經 `void secret sync <dotenv>` 推進 worker，用畢刪檔（cloudflare-workers § 7.2）。非 void 的純 Worker 改用 `cf workers secrets bulk-edit`，SoT 與流程不變。
 
 遷移期仍停在舊 deploy 軌道、`registry/consumers.json` 的 `deploy-track` 尚為舊值的既有 consumer，其現有 workflow 的 secret 注入維持原狀、不得為提早合規自行拆掉，見 [[cloudflare-workers]] § 6；新設與遷移後一律照本檔。
 

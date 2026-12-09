@@ -193,9 +193,9 @@ const repoRoot = cli.repo ?? findRepoRoot()
 
 const DEFAULT_CONFIG: ScanConfig = {
   // `shared/schemas` sits beside `shared/types` in most of the fleet (8/13
-  // consumers hold the dir; <consumer-j>'s deleted config listed it explicitly,
+  // consumers hold the dir; <consumer-i>'s deleted config listed it explicitly,
   // as does <consumer-d>'s). Dropping it on config loss silently removed
-  // those enums from the audit — see the <consumer-j>#16 0-A Major.
+  // those enums from the audit — see the <consumer-i>#16 0-A Major.
   typesDirs: ['shared/types', 'shared/schemas', 'packages/*/shared/types'],
   uiDirs: ['app/pages', 'app/components', 'app'],
   uiExtensions: ['.vue', '.ts', '.tsx', '.jsx'],

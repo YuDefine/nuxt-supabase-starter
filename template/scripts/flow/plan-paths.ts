@@ -10,7 +10,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync, type Stats } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import { PLAN_ROOT } from './close-commit.ts'
@@ -18,6 +18,32 @@ import { PLAN_ROOT } from './close-commit.ts'
 export { PLAN_ROOT, planCloseHeader, planCloseTrailer } from './close-commit.ts'
 export const TRUTH_ROOT = 'specs/truth'
 export const LEGACY_MAP = 'specs/truth/legacy-ids.json'
+
+/** WIP 上限判定要讀寫的任何來源出問題（讀不到、讀不懂、鎖拿不到）：呼叫端一律拒絕，NEVER 當成「沒有」繼續算。 */
+export class WipRefusalError extends Error {}
+
+/**
+ * 只有 lstat 得 ENOENT 算不存在（回 null）。lstat 看得到的節點就 MUST 解得開：symlink 指向缺檔、指向
+ * 檔案底下的路徑、迴圈一律原樣 throw，NEVER 逐一列舉哪種錯誤碼算懸空。
+ */
+export function statUnlessMissing(path: string): Stats | null {
+  let node: Stats
+  try {
+    node = lstatSync(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  return node.isSymbolicLink() ? statSync(path) : node
+}
+
+/** `rel` 是否不存在：由 root 往下逐節問，上層的 symlink NEVER 靠下層的 ENOENT 代答。 */
+export function pathMissing(root: string, rel: string): boolean {
+  const segments = rel.split('/')
+  return segments.some(
+    (_, depth) => statUnlessMissing(join(root, ...segments.slice(0, depth + 1))) === null,
+  )
+}
 
 export function planDir(root: string, workId: string): string {
   return join(root, PLAN_ROOT, workId)
@@ -97,6 +123,15 @@ export function resolveLifecycleFile(root: string, workId: string): LifecycleFil
     rel: `${PLAN_ROOT}/${workId}/${file}`,
     resumable,
   }
+}
+
+/** `resolveLifecycleFile` 的選檔判準，給自己讀兩個候選檔的呼叫端（`null`＝不存在）：回該讀哪一份與它的內容。 */
+export function selectLifecycle(
+  work: string | null,
+  legacy: string | null,
+): { file: string; text: string | null } {
+  const { file } = pickLifecycle(work, legacy)
+  return { file, text: file === LIFECYCLE_FILE ? work : legacy }
 }
 
 /** 只有 package 目錄、沒有 repo root 時用（例如呼叫端手上只有 plans 目錄）：回 lifecycle 檔的絕對路徑，判準同上。 */

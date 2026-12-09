@@ -149,6 +149,7 @@ import {
   allLandedLedgerAppend,
   countUserDirty,
   isIgnorableWorktreeDrift,
+  isLandedBootstrapDrift,
   isToolManagedDrift,
   matchesDiscardPathspec,
   parseDiscardPathspecs,
@@ -479,8 +480,8 @@ function makeSlugSafe(s) {
  * 目錄／branch 尾段是否就是這個（已 `makeSlugSafe` 小寫化的）slug。
  *
  * `makeSlugSafe` 先 `toLowerCase()`，但 consumer 名帶大寫時，auto-dispatch 開出的樹目錄與 branch
- * 保留大寫（`<consumer-f>-wt/auto-<consumer-f>-td-010`、`session/…-auto-<consumer-f>-td-010`）。尾段比對若逐字比，
- * 這些樹用任何寫法的 slug 都找不到（`No session worktree found for slug: auto-<consumer-f>-td-010`）。
+ * 保留大寫（`<consumer-e>-wt/auto-<consumer-e>-td-010`、`session/…-auto-<consumer-e>-td-010`）。尾段比對若逐字比，
+ * 這些樹用任何寫法的 slug 都找不到（`No session worktree found for slug: auto-<consumer-e>-td-010`）。
  * 兩邊都小寫後比；`suffix` 帶前導的 `/` 或 `-`。
  */
 function endsWithSlug(value, suffix, cleanSlug) {
@@ -536,7 +537,7 @@ function parseWorktreeList(porcelain) {
  * 「main checkout 不在 main 上」時分岔 —— 這是長命 feature branch（`feat/*`、release
  * branch、fork 的預設分支不叫 main）的常態，不是邊角。
  *
- * 實證（2026-08-22 <consumer-j>）：main checkout 在 `feat/self-host-evlog-admin`
+ * 實證（2026-08-22 <consumer-i>）：main checkout 在 `feat/self-host-evlog-admin`
  * （領先 `main` 16 個 commit），`wt-helper add` 從 stale `main` fork 出來的 worktree
  * 缺應有的規格、`app/`、`DESIGN.md` —— 而 merge-back 會 land 回 `feat/...`。
  * 症狀出現在 worktree 內（檔案不見了），根因在 fork 端，中間隔了整個 session。
@@ -1559,7 +1560,7 @@ export function seedWorktreeCladeSubstrate(
 ) {
   // TD-1037: `.clade/runtime/`、`.clade/projections/`、`.clade/rules/` 與 `.codex/` 全部在
   // consumer .gitignore 內，而 `git worktree` fork 只帶 tracked 檔案 —— 新 worktree 因此
-  // 結構上不可能有它們。三個獨立現場（<consumer-a> / <consumer-h> / <consumer-m>）證實後果
+  // 結構上不可能有它們。三個獨立現場（<consumer-a> / <consumer-g> / <consumer-l>）證實後果
   // 相同：`sync-rules` 在 `.clade/runtime/hooks.json` 以 ENOENT 失敗（訊息 "canonical runtime
   // projection unavailable" 指不到根因），繞過它之後 `.clade/projections/*.json` 缺席又讓
   // ownership 判定把每個既有檔判成本地竄改。
@@ -1586,7 +1587,7 @@ export function seedWorktreeCladeSubstrate(
       copied.push('.agents')
       log('  agent-projection: copied .agents from main')
     } else if (existsSync(agentsSrc)) {
-      // `.agents` can be partially tracked — <consumer-f> keeps `.agents/constitution/`
+      // `.agents` can be partially tracked — <consumer-e> keeps `.agents/constitution/`
       // in git via a `!.agents/constitution/` exception, so a linked worktree
       // already has the directory. Treating its existence as "done" skips
       // `.agents/skills/` forever; reconcile then strips every
@@ -1949,7 +1950,7 @@ export function refreshWorktreeCladeSubstrate(
 
 async function cmdRefreshSubstrate(slug, opts) {
   const consumerRoot = findConsumerRoot()
-  const wtPath = slug ? findCleanupWorktree(consumerRoot, makeSlugSafe(slug)).path : findRepoTop()
+  const wtPath = slug ? findCleanupWorktree(consumerRoot, slug).path : findRepoTop()
   // --json: stdout carries exactly one JSON object; progress goes to stderr.
   const result = refreshWorktreeCladeSubstrate(consumerRoot, wtPath, {
     dryRun: opts.dryRun,
@@ -4766,14 +4767,18 @@ function countWorktreeDirty(wtPath): number | null {
   return countUserDirty(wtPath)
 }
 
+type EnrichedWorktreeRow =
+  | ReturnType<typeof enrichWorktree>
+  | ReturnType<typeof enrichDetachedWorktree>
+
 async function cmdList(opts) {
   if (!opts.noLandedState) enableLandingFetch()
   const consumerRoot = findConsumerRoot()
   const wts = sessionWorktrees(consumerRoot)
   const ctx = enrichContext(consumerRoot)
-  const enriched = wts.map((w) =>
+  const enriched: EnrichedWorktreeRow[] = wts.map((w) =>
     enrichWorktree(consumerRoot, w, { landed: !opts.noLandedState, ctx }),
-  ) as any[]
+  )
   const now = Date.now()
   for (const w of detachedSessionWorktrees(consumerRoot))
     enriched.push(enrichDetachedWorktree(consumerRoot, w, { now }))
@@ -4790,18 +4795,13 @@ async function cmdList(opts) {
   const holderBySlug = new Map(devPortHolders(consumerRoot).map((h) => [h.slug, h.offset]))
   for (const w of enriched) {
     const ageLabel = w.daysOld === null ? '?' : `${w.daysOld}d`
-    const landedTag =
-      w.landedState === undefined
-        ? ''
-        : `, ${w.landedState}${w.landedReason ? ` (${w.landedReason})` : ''}${w.dirty ? `, dirty ${w.dirty}` : w.dirty === null ? ', dirty ?' : ''}`
-    const mergedTag = w.mergedToMain ? `, merged${w.dirty ? `, dirty ${w.dirty}` : ''}` : landedTag
     const offset = holderBySlug.get(basename(w.path))
     // Which worktrees hold a dev-port offset is the one thing this listing was
     // missing when the band ran dry: without it the reader picks a cleanup
     // target by age or status and frees nothing, because most worktrees created
     // after the band filled never held a slot at all.
     const portTag = offset === undefined ? '' : `, dev-port +${offset}`
-    if (w.detached) {
+    if ('detached' in w) {
       const sha = String(w.head ?? '').slice(0, 12)
       const merged = w.mergedToMain
         ? `, merged${w.dirty ? `, dirty ${w.dirty}` : w.dirty === null ? ', dirty ?' : ''}`
@@ -4811,6 +4811,11 @@ async function cmdList(opts) {
       console.log(`  detached HEAD：先 git -C ${w.path} checkout <branch> 才能 merge-back`)
       continue
     }
+    const landedTag =
+      w.landedState === undefined
+        ? ''
+        : `, ${w.landedState}${w.landedReason ? ` (${w.landedReason})` : ''}${w.dirty ? `, dirty ${w.dirty}` : w.dirty === null ? ', dirty ?' : ''}`
+    const mergedTag = w.mergedToMain ? `, merged${w.dirty ? `, dirty ${w.dirty}` : ''}` : landedTag
     console.log(`${w.branch}  (${ageLabel} ago${mergedTag}${portTag})`)
     console.log(`  ${w.path}`)
     if (w.taskSummary) {
@@ -5581,57 +5586,55 @@ function isSquashLanded(consumerRoot, slug, branchName) {
 // 「現況本就會 BLOCKED」的分支上，永不變成新的阻擋來源。
 
 const MERGED_PR_PROBE_TIMEOUT_MS = 15_000
+const MERGED_PR_PROBE_MAX_BUFFER = 32 * 1024 * 1024
+const MERGED_PR_REST_JQ =
+  '[.[] | select(.merged_at != null) | {number: .number, headRefOid: .head.sha, baseRefName: .base.ref, mergeCommit: (if .merge_commit_sha then {oid: .merge_commit_sha} else null end)}]'
 
 /**
- * 預設 probe：`gh pr list` 找 `<branch>` 的 merged PR。回 `Observed` ——
- * 任何失敗（gh 缺席、離線、rate limit、逾時、殘缺回傳）都是 `unknown`，
- * NEVER throw。
+ * 預設 probe：REST `repos/{owner}/{repo}/pulls?state=closed&head={owner}:{branch}` 找 `<branch>`
+ * 的 merged PR（0 GraphQL；`--jq` 最小欄位投影＋32 MiB maxBuffer 防 ENOBUFS）。
+ * 回 `Observed` —— 任何失敗（gh 缺席、離線、rate limit、逾時、殘缺回傳）都是 `unknown`，NEVER throw。
  */
 function defaultMergedPrProbe(consumerRoot, branchName) {
   // repo identity 與 wt-batch 對齊：同一條 remote.origin.url → owner/repo 解析。
   const repository = githubRepositoryFromRemote(consumerRoot)
   if (!repository) return toUnknown('origin is not a GitHub remote (or unset)')
+  const owner = repository.split('/')[0]
+  if (!owner) return toUnknown(`invalid GitHub repository slug: ${repository}`)
   let raw
   try {
     raw = execFileSync(
       'gh',
       [
-        'pr',
-        'list',
-        '--repo',
-        repository,
-        '--head',
-        branchName,
-        '--state',
-        'merged',
-        '--json',
-        'number,headRefOid,baseRefName,mergeCommit',
-        '--limit',
-        '20',
+        'api',
+        `repos/${repository}/pulls?state=closed&head=${encodeURIComponent(`${owner}:${branchName}`)}&per_page=20`,
+        '--jq',
+        MERGED_PR_REST_JQ,
       ],
       {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: MERGED_PR_PROBE_TIMEOUT_MS,
+        maxBuffer: MERGED_PR_PROBE_MAX_BUFFER,
       },
     )
   } catch (e) {
-    return toUnknown(`gh pr list failed: ${errorMessage(e)}`)
+    return toUnknown(`gh api pulls failed: ${errorMessage(e)}`)
   }
   let rows
   try {
     rows = JSON.parse(raw)
   } catch (e) {
-    return toUnknown(`gh pr list returned non-JSON: ${errorMessage(e)}`)
+    return toUnknown(`gh api pulls returned non-JSON: ${errorMessage(e)}`)
   }
-  if (!Array.isArray(rows)) return toUnknown('gh pr list returned a non-array payload')
+  if (!Array.isArray(rows)) return toUnknown('gh api pulls returned a non-array payload')
   for (const r of rows) {
     if (
       typeof r?.number !== 'number' ||
       typeof r?.headRefOid !== 'string' ||
       typeof r?.baseRefName !== 'string'
     ) {
-      return toUnknown('gh pr list returned an incomplete record')
+      return toUnknown('gh api pulls returned an incomplete record')
     }
   }
   return known(rows)
@@ -5685,15 +5688,63 @@ function mergedPrHeadContainsTip(consumerRoot, head, tip) {
 }
 
 /**
- * 「branch tip 是某個已 merge PR 的 head（或其祖先）」的判定（第四條憑證）。
- * 回 `Observed<{landed, pr?}>`；probe 可注入以便測試（比照 wt-batch 的
+ * PR merge 後 worker 又往同一條 branch 合進 base（`pr-head+merge-main`），與 `worktree-freshness.ts`
+ * 的 `extendsPrHead` 逐字對齊：PR head 是 tip 的祖先、`head..tip` 內不在 base 的 commit 全是純雙親
+ * merge commit（tree 與兩 parent 乾淨合併一致）。任何非 merge 新工作、衝突解決或 evil merge 一律 false。
+ */
+function mergedPrExtendsHead(consumerRoot, head, tip, landingBase) {
+  if (!/^[0-9a-f]{40,64}$/.test(head)) return false
+  const remoteBase = `refs/remotes/origin/${landingBase}`
+  let baseRef = landingBase
+  try {
+    git(['rev-parse', '--verify', `${remoteBase}^{commit}`], { cwd: consumerRoot })
+    baseRef = remoteBase
+  } catch {
+    // 沒有 origin/<base> 時退回本機 landingBase
+  }
+  try {
+    git(['merge-base', '--is-ancestor', head, tip], { cwd: consumerRoot })
+  } catch {
+    return false
+  }
+  try {
+    if (
+      git(['rev-list', '--no-merges', '--count', `${head}..${tip}`, `^${baseRef}`], {
+        cwd: consumerRoot,
+      }).trim() !== '0'
+    )
+      return false
+    const merges = git(['rev-list', '--merges', `${head}..${tip}`, `^${baseRef}`], {
+      cwd: consumerRoot,
+    })
+      .split('\n')
+      .filter(Boolean)
+    return merges.every((sha) => {
+      const parents = git(['rev-list', '--parents', '-n', '1', sha], { cwd: consumerRoot })
+        .trim()
+        .split(' ')
+      if (parents.length !== 3) return false
+      const clean = git(['merge-tree', '--write-tree', parents[1], parents[2]], {
+        cwd: consumerRoot,
+      }).trim()
+      const actual = git(['rev-parse', `${sha}^{tree}`], { cwd: consumerRoot }).trim()
+      return Boolean(clean) && clean === actual
+    })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 「branch tip 是某個已 merge PR 的 head（或其祖先，或只多了純 merge-main）」的判定（第四條憑證）。
+ * 回 `Observed<{landed, pr?, contained?, extended?}>`；probe 可注入以便測試（比照 wt-batch 的
  * `RemotePrProbe` 慣例）。只放行、NEVER 擋：任何讀不到都是 `unknown`。
  */
 function detectMergedPrLanding(
   consumerRoot,
   branchName,
   probe = defaultMergedPrProbe,
-): Observed<{ landed: boolean; pr?: number; contained?: boolean }> {
+): Observed<{ landed: boolean; pr?: number; contained?: boolean; extended?: boolean }> {
   let tip
   try {
     tip = git(['rev-parse', '--verify', `${branchName}^{commit}`], { cwd: consumerRoot })
@@ -5718,6 +5769,9 @@ function detectMergedPrLanding(
   )
   for (const r of onBase)
     if (r.headRefOid.trim().toLowerCase() === tip) return known({ landed: true, pr: r.number })
+  for (const r of onBase)
+    if (mergedPrExtendsHead(consumerRoot, r.headRefOid.trim().toLowerCase(), tip, landingBase))
+      return known({ landed: true, pr: r.number, extended: true })
   for (const r of onBase)
     if (mergedPrHeadContainsTip(consumerRoot, r.headRefOid.trim().toLowerCase(), tip))
       return known({ landed: true, pr: r.number, contained: true })
@@ -6943,8 +6997,7 @@ function preserveWorktreeScreenshots(wtPath, mainPath, slug = 'worktree') {
  * Belt-and-braces: carry verify-evidence receipts that only exist in the worktree
  * back to main before cleanup destroys the directory.
  *
- * `specs/evidence/*.jsonl` (lifecycle repo) / `docs/evidence/*.jsonl` is git-tracked (TD-394; pre-purge receipts live under
- * `.spectra/evidence/` and are carried too), so the phase-tick commit
+ * `specs/evidence/*.jsonl` (lifecycle repo) / `docs/evidence/*.jsonl` is git-tracked (TD-394), so the phase-tick commit
  * is the primary transport and `merge-back --squash` normally carries receipts on its
  * own. This function covers the paths that never reach a commit at all: manual merges,
  * flows that bypass the phase-tick discipline, and worktrees forked before TD-394.
@@ -6957,9 +7010,8 @@ function preserveWorktreeScreenshots(wtPath, mainPath, slug = 'worktree') {
  */
 function preserveWorktreeEvidence(wtPath, mainPath, slug = 'worktree') {
   // `specs/evidence/` 是 lifecycle repo 的落點、`docs/evidence/` 是未遷移 consumer 的落點
-  // （evidence-store `sidecarPath`）；`.spectra/evidence/` 留給 openspec purge 前 fork 的
-  // worktree——那裡的 in-flight receipt 照樣要帶回 main。
-  const dirs = ['specs/evidence', 'docs/evidence', '.spectra/evidence']
+  // （evidence-store `sidecarPath`）。
+  const dirs = ['specs/evidence', 'docs/evidence']
   const files = []
   let ok = true
   for (const relDir of dirs) {
@@ -7069,19 +7121,41 @@ function carryEvidenceDir(src, dstRoot, relDir, slug) {
   return { files, ok: files.every((f) => !f.failed) }
 }
 
-function findCleanupWorktree(consumerRoot, cleanSlug) {
-  const sessionHit = findSessionWorktreeForSlug(consumerRoot, cleanSlug)
-  if (sessionHit) return sessionHit
-
+function findCleanupWorktree(consumerRoot, rawSlug) {
+  const cleanSlug = makeSlugSafe(rawSlug)
   const all = parseWorktreeList(git(['worktree', 'list', '--porcelain'], { cwd: consumerRoot }))
   const mainPath = resolve(consumerRoot)
-  const candidates = all.filter((w) => {
-    if (!endsWithSlug(w.path, '/', cleanSlug)) return false
+  const eligible = all.filter((w) => {
     if (resolve(w.path) === mainPath) return false
     const branch = (w.branch || '').replace(/^refs\/heads\//, '')
     if (branch.startsWith('integration/')) return false
     return true
   })
+
+  // 呼叫端給的原始 slug 帶 `.`／`_`／大寫等（不等於 makeSlugSafe 後結果）時，先做逐字 basename 比對，
+  // 避免尾段含 `_` 或同時存在 `x-1.2`／`x-1-2` 時被正規化誤傷。
+  if (rawSlug && rawSlug !== cleanSlug) {
+    const exact = eligible.filter((w) => basename(w.path) === rawSlug)
+    if (exact.length === 1) return exact[0]
+    if (exact.length >= 2) {
+      throw new Error(
+        `No session worktree found for slug: ${cleanSlug}\n${exact.map((c) => c.path).join('\n')}`,
+      )
+    }
+  }
+
+  const sessionHit = findSessionWorktreeForSlug(consumerRoot, cleanSlug)
+  if (sessionHit) return sessionHit
+
+  const literal = eligible.filter((w) => basename(w.path) === rawSlug)
+  if (literal.length === 1) return literal[0]
+  if (literal.length >= 2) {
+    throw new Error(
+      `No session worktree found for slug: ${cleanSlug}\n${literal.map((c) => c.path).join('\n')}`,
+    )
+  }
+
+  const candidates = eligible.filter((w) => endsWithSlug(w.path, '/', cleanSlug))
   if (candidates.length === 1) return candidates[0]
   const extra = candidates.length >= 2 ? `\n${candidates.map((c) => c.path).join('\n')}` : ''
   throw new Error(`No session worktree found for slug: ${cleanSlug}${extra}`)
@@ -7090,7 +7164,7 @@ function findCleanupWorktree(consumerRoot, cleanSlug) {
 async function cmdReconcile(slug: string, opts: WtOptions = {}) {
   if (!slug) throw new Error('Usage: wt-helper reconcile <slug> [--json]')
   const consumerRoot = findConsumerRoot()
-  const target = findCleanupWorktree(consumerRoot, makeSlugSafe(slug))
+  const target = findCleanupWorktree(consumerRoot, slug)
   for (const root of [consumerRoot, target.path]) {
     if (!existsSync(join(root, '.clade', 'projections')))
       throw new Error(`projection receipt is missing in ${root}; run hub:sync to seed it first`)
@@ -7294,8 +7368,10 @@ function saveCleanupResidue(consumerRoot, wtPath, slug, branchName, entries) {
   try {
     const head = git(['rev-parse', 'HEAD'], { cwd: wtPath, env })
     git(['read-tree', head], { cwd: wtPath, env })
+    // -f：force-add 進 index 但符合 .gitignore 的檔（缺口 5）在 scratch index 是新檔，不加 -f 會整筆失敗；
+    // 真正 ignored 的路徑已在 planResidueFiles 濾掉，plan.files 都是要存的。
     for (let i = 0; i < plan.files.length; i += 500)
-      git(['add', '-A', '--', ...plan.files.slice(i, i + 500)], { cwd: wtPath, env })
+      git(['add', '-A', '-f', '--', ...plan.files.slice(i, i + 500)], { cwd: wtPath, env })
     const tree = git(['write-tree'], { cwd: wtPath, env })
     let prev = ''
     try {
@@ -7382,10 +7458,10 @@ async function cmdCleanup(
   if (!opts.dryRun) enableLandingFetch()
   const cleanSlug = makeSlugSafe(slug)
   const consumerRoot = findConsumerRoot()
-  const target = findCleanupWorktree(consumerRoot, cleanSlug)
+  const target = findCleanupWorktree(consumerRoot, slug)
 
   assertLegacyAllowed(consumerRoot, target.path)
-  // Review Bridge 結果檔住在樹內、樹刪就沒了（方案 A ③）：沒收割到 ~/handoff/bridge-results 就整棵保留。
+  // Review Bridge 結果檔住在樹內、樹刪就沒了（方案 A ③）：沒收割到 ~/handoff/bridge-results 或 HQ 收割庫 ~/.cache/yudefine-hq/bridge-results 就整棵保留。
   // prune 與 reclaim-stale --remove-landed 都經這裡，所以一處擋住全部。沒有覆寫旗標：收割完再清。
   // --dry-run 不在這裡丟：照常走完各 gate 判定，於回報裡多印一行 bridge。
   const unharvested = findUnharvestedBridgeRuns(target.path)
@@ -7537,7 +7613,9 @@ async function cmdCleanup(
     console.log(
       mergedPr.value.contained
         ? `cleanup: ${branchLabel} 的 tip 是 GitHub merged PR #${mergedPr.value.pr} headRefOid 的祖先（本樹 commit 全在該 PR 內、已落地到 origin/${landingBase}）—— 略過兩道 ancestry gate`
-        : `cleanup: ${branchLabel} 的 tip 與 GitHub merged PR #${mergedPr.value.pr} 的 headRefOid 逐字相符（內容已落地到 origin/${landingBase}）—— 略過兩道 ancestry gate`,
+        : mergedPr.value.extended
+          ? `cleanup: ${branchLabel} 的 tip 是在 GitHub merged PR #${mergedPr.value.pr} headRefOid 上僅合入 ${landingBase}（pr-head+merge-main，已落地到 origin/${landingBase}）—— 略過兩道 ancestry gate`
+          : `cleanup: ${branchLabel} 的 tip 與 GitHub merged PR #${mergedPr.value.pr} 的 headRefOid 逐字相符（內容已落地到 origin/${landingBase}）—— 略過兩道 ancestry gate`,
     )
   }
   if (squashLanded) {
@@ -7619,8 +7697,20 @@ async function cmdCleanup(
     ...uncommittedAll.untracked.filter(inDiscard),
   ]
   const uncommittedPending = {
-    modified: uncommittedAll.modified.filter((m) => !inDiscard(m)),
-    untracked: uncommittedAll.untracked.filter((u) => !inDiscard(u)),
+    modified: uncommittedAll.modified.filter(
+      (m) =>
+        !inDiscard(m) &&
+        !(
+          branchMerged &&
+          !m.path.includes(' -> ') &&
+          isLandedBootstrapDrift(target.path, m.path, 'modified')
+        ),
+    ),
+    untracked: uncommittedAll.untracked.filter(
+      (u) =>
+        !inDiscard(u) &&
+        !(branchMerged && isLandedBootstrapDrift(target.path, u.path, 'untracked')),
+    ),
   }
   // 剩下的 dirty 全是「ledger 純追加且已在 base」才整批放行（all-or-nothing，見 wip-dirty）。
   const landedLedgerOnly =

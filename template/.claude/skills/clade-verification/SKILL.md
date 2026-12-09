@@ -9,6 +9,7 @@ description: "Verification, testing, review, screenshots, and evidence rules. Us
 
 1. READ 逐條對照接下來要做的事：條件成立才把該 rule 列入候選，NEVER 整批讀。
    - `rules/agent-self-verification.claim-cross-check.md`：MUST 1 / 4 / 10 / 12 / 13 / 14 的全文——派 subagent 收 evidence 前的主線自跑義務、呼叫外部 CLI 前的 contract 驗證、部署宣稱的三方交叉核對與 canonical tuple、帳號可用性的五層逐層驗、改工具定義前從實際生效命令反查 source、外部 daemon 存活判定要對齊自己這條連線。這六條的觸發都綁得到具體檔案（deploy config／auth 路徑／工具定義檔／agent 定義），故 path-scoped；「任何一次下結論就會發作」的那幾條（MUST 11 / 17 / 18 / 19 / 20）留在 [[agent-self-verification]] 常駐層，本檔不複述；且碰 `.claude/agents/**`、`.github/workflows/**`、`void.config.ts` 等 11 處
+   - `rules/agent-self-verification.data-migration.md`：要宣稱資料遷移、匯入、差異匯入、補匯或資料搬移做完之前，或正要把某類資料、附件、步驟寫成「不在範圍」「略過」「未跑」時
    - `rules/agent-self-verification.md`：要宣稱完成、下結論，或跑診斷指令之前
    - `rules/agent-self-verification.screenshot-evidence.md`：收 verify:ui / review:ui 視覺 evidence 的操作規約——截圖與驗證同一個 Bash call、(a)–(e) 五層驗證的 canonical pattern、seed fixture 必須進 seed.sql、worktree .env 先驗再宣稱缺、既有 [x] 要自拍佐證、UI 改動後全批重拍、`(deferred:)` failure trail 逐字範例、收尾前 receipt 齊全核對、截圖收集與符合性判定分兩步；且碰 `screenshots/**`、`specs/plans/**/tasks.md`、`app/**/*.vue` 等 13 處
    - `rules/agent-self-verification.structural-and-exit-evidence.md`：MUST 11 的結構查詢與分頁兩種 negative-search 形態（graph／LSP 的 callers・references・in-degree 恆 0 與「真的沒有」同形；has_more 分頁的第一頁不是全集），以及 MUST 20 常駐義務的 exhibit 指針（三組對照見 TD-1059）；且碰 `scripts/audit-reference-query-oracle.ts`、`test/fixtures/reference-oracle/**`、`packages/*/test/fixtures/reference-oracle/**` 等 7 處

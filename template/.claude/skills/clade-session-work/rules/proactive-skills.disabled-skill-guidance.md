@@ -22,36 +22,28 @@ paths:
 
 ### Sub-skill 禁用清單（永不觸發）
 
-本表由 `scripts/audit-disabled-skill-guidance.ts` 與其 test 現場解析（首欄每列以 `` `name` `` 開頭），列名格式勿動；`/design` 以 slash 形列名，audit 只認呼叫形。常駐層（[[proactive-skills]]）只留一行摘要，由上游 `spectra init` 帶入這些 skill 的 consumer 用本表查替代方式。
+本表由 `scripts/audit-disabled-skill-guidance.ts` 與其 test 現場解析（首欄每列以 `` `name` `` 開頭），列名格式勿動；`/design` 以 slash 形列名，audit 只認呼叫形。常駐層（[[proactive-skills]]）只留一行摘要，逐支替代方式查本表。
 
 | Sub-skill | 替代方式 |
 |---|---|
-| `spectra-commit` | `rules/core/commit.md` 的標準 commit 工序 |
-| `spectra-propose` | `/specify` 建 plan package；純技術工作走 `tasks/<date>-<slug>.md` |
-| `spectra-apply` | `/implement` 按 plan package 的 `tasks.md` 執行 |
-| `spectra-archive` | `flow` 卡標 done ＋ `/commit`；plan package 本身就是歷史，不搬動 |
-| `spectra-discuss` | `/clarify-over-specs`（規格模糊）或依 [[knowledge-and-decisions]] 記 ADR（架構取捨） |
-| `spectra-ingest` | 停下回交 truth owner skill（`/dsl-refine` 等），**NEVER** 就地補寫規格 |
-| `spectra-analyze` / `spectra-clarify` / `spectra-ask` / `spectra-debug` | `/clarify-over-specs`、`/system-analysis`、直接讀 `specs/truth/**` |
-| `opsx` | 上列各條的替代入口 |
 | `/design` | 2026-09-27 退役（hub-core 已刪）；無參數 `impeccable` 推下一支指令，閉環見 [[proactive-skills.design-checkpoint]] |
 
 #### 禁用不只管「不觸發」，也管「不引導」
 
 **任何 skill / rule / snippet / script 輸出，NEVER 出現叫人去跑禁用清單上那支 skill 的句子。**
 不觸發與不引導是兩件事：hook 攔得住 agent 自己 invoke，攔不住一份 SKILL.md 寫著
-「commit 用 `/spectra-commit` 走 selective stage」而 user 照著打——那時被擋下的是 user，
+「視覺定稿用 `/design`」而 user 照著打——那時被擋下的是 user，
 而擋人的理由寫在他讀不到的另一個檔裡。
 
 合法與違規的分界是**語境**，不是有沒有出現那個字串：
 
 | 出現形式 | 判定 |
 | --- | --- |
-| `**NEVER** 在 worktree 內跑 `/spectra-commit`` | ✅ 禁止陳述，MUST 保留 |
+| `**NEVER** 主動跑 `/design`` | ✅ 禁止陳述，MUST 保留 |
 | 本節這種「已停用、改用 X」的說明 | ✅ 禁用宣告 |
 | `docs/archives/` / `docs/pitfalls/` / `tasks/archive/` 的歷史紀錄 | ✅ 不改寫歷史 |
-| 「commit 走 `/spectra-commit`」「必須走 `/spectra-commit` 或 `/commit`」 | ❌ 引導，MUST 改成替代方式 |
-| script 執行期印出「run /spectra-commit」 | ❌ 引導，且它繞過所有文件審查直接到 user 眼前 |
+| 「視覺定稿走 `/design`」「必須走 `/design` 或 `/impeccable`」 | ❌ 引導，MUST 改成替代方式 |
+| script 執行期印出「run /design」 | ❌ 引導，且它繞過所有文件審查直接到 user 眼前 |
 
 **NEVER** 用「它只是描述既有機制」「這句是給知道它已停用的人看的」當保留理由——
 讀到那句話的人不會同時讀到本節，這正是禁用清單存在的前提。

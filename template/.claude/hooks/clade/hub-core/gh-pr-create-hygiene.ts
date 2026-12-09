@@ -34,6 +34,50 @@ import { fileURLToPath } from 'node:url'
 
 export const PR_SIZE_LIMITS = { lines: 1000, files: 50 } as const
 
+/** PW5a（worker-contract.md §7）：PR body 精簡行數上限。 */
+export const PR_BODY_MAX_LINES = 40
+
+/** PW5a PR body 衛生閘的獨立逃生門（與 CLADE_ALLOW_PR_DESC_LINT 一致）。 */
+export const PR_BODY_HYGIENE_ESCAPE_ENV = 'CLADE_ALLOW_PR_HYGIENE_BODY'
+
+/** worker-contract.md §7 規範的 6 個結構標題。 */
+export const PR_REQUIRED_HEADINGS = [
+  'Why',
+  'What changed',
+  'Scope',
+  'Tradeoffs',
+  'Blast Radius',
+  'Verification',
+] as const
+
+export const FIX_OR_REVERT_TITLE_RE =
+  /^(?:[^\p{L}\p{N}\s]+\s*)?(?:fix|revert|hotfix)(?:\([^)]*\))?!?\s*[:：]/iu
+
+export const FEAT_OR_FIX_TITLE_RE =
+  /^(?:[^\p{L}\p{N}\s]+\s*)?(?:feat|fix|hotfix)(?:\([^)]*\))?!?\s*[:：]/iu
+
+const BODY_PLACEHOLDER_RE = /^(?:tbd|todo|n\/?a|none|null|unknown|pending|\?+|-+|—+|\.{2,})$/iu
+
+const PR_FIX_LINK_RE =
+  /(?:\b(?:Refs?|Fix(?:e[sd])?|Fix-of|Reverts?|Closes?|Resolves?|Related)\s*[:：]?\s*(?:#\d+|GH-\d+|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+|https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:issues|pull)\/\d+)|https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(?:issues|pull)\/\d+)/iu
+
+const PR_FIXES_MAIN_RE = /^[ \t]*Fixes-Main\b/mu
+
+const PR_NO_ISSUE_EXEMPT_RE =
+  /^[ \t]*(?:[-*+][ \t]+)?(?:\*{1,2}|_{1,2}|`)?(?:No-Issue|Issue-Exempt)(?:\*{1,2}|_{1,2}|`)?[ \t]*[:：](?:\*{1,2}|_{1,2}|`)?[ \t]*(\S[^\n]*)/gimu
+
+const PR_SAFETY_FACT_RE =
+  /^[ \t]*(?:[-*+][ \t]+)?(?:\*{1,2}|_{1,2}|`)?Safety-Fact(?:\*{1,2}|_{1,2}|`)?[ \t]*[:：](?:\*{1,2}|_{1,2}|`)?[ \t]*(\S[^\n]*)/gimu
+
+const PR_LIVE_RUN_RE =
+  /^[ \t]*(?:[-*+][ \t]+)?(?:\*{1,2}|_{1,2}|`)?Live-Run(?:\*{1,2}|_{1,2}|`)?[ \t]*[:：](?:\*{1,2}|_{1,2}|`)?[ \t]*(\S[^\n]*)/gimu
+
+const CUSTOMER_VISIBLE_PATH_RE =
+  /^(?:(?:apps|packages)\/[^/]+\/)?(?:app|src\/pages|src\/components|pages|components|server\/api|api|supabase\/migrations|prisma\/migrations|migrations)\//u
+
+const EXECUTABLE_CODE_PATH_RE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|go|rs|sh|sql)$/iu
+const NON_CODE_DIR_RE = /^(?:docs|specs\/plans|\.agents|\.claude)\//u
+
 const MECHANICAL_VALUE_RE = /^[ \t]*Mechanical[ \t]*[:：][ \t]*(\S.*)$/mu
 
 /**
@@ -74,6 +118,10 @@ export interface PrCreateTarget {
   opaqueRepo?: boolean
   /** 同一個指令串裡 `gh pr create` 之前有 `git commit` 等：hook 量 HEAD 時那些 commit 還不存在，diff 空或全 allowlist 都不能當成「不是記帳類」。 */
   commitsBefore?: boolean
+  /** 字面 `--title`／`-t` 的值（PW5a：`fix`/`revert` 因果連結與 `feat`/`fix` `Live-Run:` 判定用）。 */
+  title?: string
+  /** `CLADE_ALLOW_PR_HYGIENE_BODY=1` 逃生門：跳過 PW5a body 衛生檢查（保留去重／記帳類／大小）。 */
+  allowBodyHygiene?: boolean
 }
 
 export interface NumstatEntry {
@@ -298,7 +346,7 @@ export function sizeMessage(
         : ''
   return (
     `⛔ gh pr create：扣掉 ${v.projections} 個投影檔後仍有 ${v.lines} 行、${v.files} 檔（上限 ${limits.lines} 行或 ${limits.files} 檔）${exempted}。` +
-    `拆成多張 PR；或這些檔是機械產生的 → body 加一行 \`Mechanical: <產生方式（指令或 codemod）> <路徑或 glob>\`（路徑寫出哪些檔是產生的，只扣掉符合的檔）後重跑（0-A 可走 --independent 範圍分級）。`
+    `按功能切片拆成多張 PR、各帶自己的測試（單一測試檔太大先拆測試檔再分配，NEVER 把測試全放最後一張；真分不開、且測試 PR 自己的 CI 能獨立綠、測試是 PR CI 必跑的（不是分層會略過的 truth feature）時，程式 PR body 才寫 \`Tests-in: #N\` 並加 \`Depends-on: #N\`（merge-queue 機械擋住程式 PR 先於測試 PR 合入，自動入列也一樣；batch 模式兩張同批、測試 PR 排前），測試 PR 合入後程式 PR 再 update-branch 到含測試的 main、等新一趟 CI 綠才入列，NEVER 讓程式 PR 先單獨合入；測試依賴程式新碼、單獨跑會紅的就不要拆成兩張，測試留在同一張）；或這些檔是機械產生的 → body 加一行 \`Mechanical: <產生方式（指令或 codemod）> <路徑或 glob>\`（路徑寫出哪些檔是產生的，只扣掉符合的檔）後重跑（0-A 可走 --independent 範圍分級）。`
   )
 }
 
@@ -316,6 +364,250 @@ export function registerOnlyMessage(files: number): string {
     `⛔ gh pr create：改動的 ${files} 個檔全在登記簿 allowlist 內（紀錄型改動不開 PR、不在 0-A 範圍）。` +
     `不開 PR：在本 worktree commit 後跑 \`node scripts/register-land.ts\`（先過 CONTENT_CHECKS 再直推 main）。` +
     `判準：rules/core/github-flow.md § 紀錄型改動不開 PR。`
+  )
+}
+
+export type PrBodyHygieneViolationKind =
+  | 'body-too-long'
+  | 'empty-heading'
+  | 'missing-fix-link'
+  | 'missing-safety-fact'
+  | 'missing-live-run'
+
+export interface PrBodyHygieneViolation {
+  kind: PrBodyHygieneViolationKind
+  detail: string
+}
+
+export interface PrBodyHygieneOpts {
+  title?: string | null
+  entries?: readonly NumstatEntry[]
+  maxLines?: number
+  requireSafetyFact?: boolean
+  requireLiveRun?: boolean
+}
+
+export interface PrBodyHygieneResult {
+  lineCount: number
+  violations: PrBodyHygieneViolation[]
+  warnings: string[]
+}
+
+export function countBodyLines(body: string): number {
+  const trimmed = body.replace(/\r\n?/gu, '\n').trimEnd()
+  return trimmed ? trimmed.split('\n').length : 0
+}
+
+export function isCustomerVisiblePath(path: string): boolean {
+  return CUSTOMER_VISIBLE_PATH_RE.test(path)
+}
+
+export function isExecutableCodePath(path: string): boolean {
+  return !NON_CODE_DIR_RE.test(path) && EXECUTABLE_CODE_PATH_RE.test(path)
+}
+
+export function stripFencedCodeBlocks(body: string): string {
+  const lines = body.replace(/\r\n?/gu, '\n').split('\n')
+  const out: string[] = []
+  let fence: { ch: string; len: number } | null = null
+  for (const line of lines) {
+    if (!fence) {
+      const open = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/u.exec(line)
+      if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
+        fence = { ch: open[1]![0]!, len: open[1]!.length }
+        out.push('')
+        continue
+      }
+      out.push(line)
+    } else {
+      const close = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line)
+      if (close && close[1]![0] === fence.ch && close[1]!.length >= fence.len) fence = null
+      out.push('')
+    }
+  }
+  return out.join('\n')
+}
+
+function isConcreteFieldValue(raw: string | undefined, minLen = 1): boolean {
+  let val = (raw ?? '').trim()
+  for (let i = 0; i < 6; i++) {
+    const next = val
+      .replace(/^(?:\*{1,2}|_{1,2}|`)+/gu, '')
+      .replace(/(?:\*{1,2}|_{1,2}|`)+$/gu, '')
+      .replace(/[.。;；]+$/u, '')
+      .trim()
+      .replace(/^\((.*)\)$/u, '$1')
+      .replace(/^\[(.*)\]$/u, '$1')
+      .replace(/^["'](.*)["']$/u, '$1')
+      .trim()
+    if (next === val) break
+    val = next
+  }
+  return val.length >= minLen && !BODY_PLACEHOLDER_RE.test(val)
+}
+
+function hasConcreteFieldMatch(text: string, re: RegExp, minLen: number): boolean {
+  const plain = stripFencedCodeBlocks(text)
+  for (const m of plain.matchAll(re)) {
+    if (isConcreteFieldValue(m[1], minLen)) return true
+  }
+  return false
+}
+
+/** `fix`/`revert`/`hotfix` PR 是否帶明確 issue/PR 連結（`Refs #N`/`Fixes #N`/`Reverts #N`/URL/`Fixes-Main`）或具體豁免理由（`No-Issue: <理由>`）。 */
+export function hasFixCausalLink(text: string): boolean {
+  const plain = stripFencedCodeBlocks(text)
+  if (PR_FIX_LINK_RE.test(plain) || PR_FIXES_MAIN_RE.test(plain)) return true
+  return hasConcreteFieldMatch(plain, PR_NO_ISSUE_EXEMPT_RE, 4)
+}
+
+export function hasSafetyFact(body: string): boolean {
+  return hasConcreteFieldMatch(body, PR_SAFETY_FACT_RE, 2)
+}
+
+export function hasLiveRun(body: string): boolean {
+  return hasConcreteFieldMatch(body, PR_LIVE_RUN_RE, 2)
+}
+
+function canonicalHeadingStatus(body: string): { present: Set<string>; empty: string[] } {
+  const lines = body.replace(/\r\n?/gu, '\n').split('\n')
+  const canonical = new Map<string, string>(PR_REQUIRED_HEADINGS.map((h) => [h.toLowerCase(), h]))
+  const present = new Set<string>()
+  const empty: string[] = []
+  let fence: { ch: string; len: number } | null = null
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    if (!fence) {
+      const open = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/u.exec(line)
+      if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
+        fence = { ch: open[1]![0]!, len: open[1]!.length }
+        continue
+      }
+    } else {
+      const close = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/u.exec(line)
+      if (close && close[1]![0] === fence.ch && close[1]!.length >= fence.len) fence = null
+      continue
+    }
+    const m = /^#{2,3}[ \t]+(.+?)[ \t]*$/u.exec(line)
+    if (!m) continue
+    const label = m[1]!
+      .replace(/\s*[（(].*$/u, '')
+      .trim()
+      .toLowerCase()
+    const canon = canonical.get(label)
+    if (!canon) continue
+    present.add(canon)
+    let hasContent = false
+    let innerFence: { ch: string; len: number } | null = null
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j]!
+      if (!innerFence) {
+        if (/^#{1,6}[ \t]+\S/u.test(next)) break
+        const open = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/u.exec(next)
+        if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
+          innerFence = { ch: open[1]![0]!, len: open[1]!.length }
+          hasContent = true
+          break
+        }
+        if (next.trim()) {
+          hasContent = true
+          break
+        }
+      } else {
+        const close = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/u.exec(next)
+        if (close && close[1]![0] === innerFence.ch && close[1]!.length >= innerFence.len)
+          innerFence = null
+      }
+    }
+    if (!hasContent) empty.push(canon)
+  }
+  return { present, empty }
+}
+
+/**
+ * PW5a PR body 衛生檢查（純函式）：
+ * 1. body 行數 ≤ maxLines（預設 40 行）
+ * 2. 若使用 6 個標準標題，標題下不可為空
+ * 3. `fix`/`revert`/`hotfix` 標題必帶 issue/PR 連結（`Refs #N`/`Fixes #N`/`Reverts #N`/URL）或 `No-Issue: <理由>`
+ * 4. 改動觸及客戶可見 UI／API／migration 路徑（或 `requireSafetyFact`）時必帶 `Safety-Fact:`
+ * 5. `feat`/`fix` 觸及可執行程式碼（或含 `## Verification` 標題／`requireLiveRun`）時必帶 `Live-Run:`
+ * 6. `feat`/`fix` 缺 6 標題時輸出非阻擋 advisory warning
+ */
+export function checkPrBodyHygiene(
+  body: string,
+  opts: PrBodyHygieneOpts = {},
+): PrBodyHygieneResult {
+  const maxLines = opts.maxLines ?? PR_BODY_MAX_LINES
+  const lineCount = countBodyLines(body)
+  const violations: PrBodyHygieneViolation[] = []
+  const warnings: string[] = []
+
+  if (lineCount > maxLines) {
+    violations.push({
+      kind: 'body-too-long',
+      detail: `body 共 ${lineCount} 行（上限 ${maxLines} 行）；精簡為 6 標題（${PR_REQUIRED_HEADINGS.join(' / ')}），長 log 或表格放檔案或 PR 留言再連結`,
+    })
+  }
+
+  const headings = canonicalHeadingStatus(body)
+  if (headings.empty.length > 0) {
+    violations.push({
+      kind: 'empty-heading',
+      detail: `標準標題下不可空白：${headings.empty.join('、')}`,
+    })
+  }
+
+  const title = opts.title?.trim() ?? ''
+  if (title && FIX_OR_REVERT_TITLE_RE.test(title) && !hasFixCausalLink(`${title}\n${body}`)) {
+    violations.push({
+      kind: 'missing-fix-link',
+      detail:
+        'fix／revert PR 缺因果連結：body 須帶 `Refs #<N>`／`Reverts #<N>`／`Fix-of: #<N>`／issue 或 PR URL（或刻意自動關單時用 `Fixes #<N>` 搭配 `CLADE_ALLOW_PR_DESC_LINT=1`），確無對應單則寫 `No-Issue: <具體理由>`',
+    })
+  }
+
+  const touchesCustomer = Boolean(
+    opts.requireSafetyFact || opts.entries?.some((e) => isCustomerVisiblePath(e.path)),
+  )
+  if (touchesCustomer && !hasSafetyFact(body)) {
+    violations.push({
+      kind: 'missing-safety-fact',
+      detail:
+        '改動觸及客戶可見 UI／API／migration 路徑，body 須附 `Safety-Fact: <可驗證安全事實與證據級 1-5>`',
+    })
+  }
+
+  const touchesCode = Boolean(opts.entries?.some((e) => isExecutableCodePath(e.path)))
+  const needLiveRun = Boolean(
+    opts.requireLiveRun ||
+    headings.present.has('Verification') ||
+    (title && FEAT_OR_FIX_TITLE_RE.test(title) && touchesCode),
+  )
+  if (needLiveRun && !hasLiveRun(body)) {
+    violations.push({
+      kind: 'missing-live-run',
+      detail:
+        'body 須附 `Live-Run: <實跑指令與關鍵輸出>`（純靜態／型別改動確無可跑指令時寫 `Live-Run: n/a (<具體原因>)`）',
+    })
+  }
+
+  if (title && FEAT_OR_FIX_TITLE_RE.test(title)) {
+    const missing = PR_REQUIRED_HEADINGS.filter((h) => !headings.present.has(h))
+    if (missing.length > 0) {
+      warnings.push(
+        `⚠ PR body 建議依 worker-contract.md §7 補齊結構標題（目前缺：${missing.join('、')}；總長維持 ≤${maxLines} 行）。`,
+      )
+    }
+  }
+
+  return { lineCount, violations, warnings }
+}
+
+export function bodyHygieneMessage(violations: readonly PrBodyHygieneViolation[]): string {
+  return (
+    `⛔ gh pr create：PR body 未通過精簡與實證衛生檢查（共 ${violations.length} 項）：\n` +
+    `${violations.map((v) => `  - [${v.kind}] ${v.detail}`).join('\n')}\n` +
+    `判準：worker-contract.md §7；確有正當例外時以 ${PR_BODY_HYGIENE_ESCAPE_ENV}=1 放行。`
   )
 }
 
@@ -353,7 +645,7 @@ export function ghPrCreateHygiene(
     // 同串 commit 在後：現在量到空（全 allowlist 的上一行已擋），commit 之後才是真正的內容 → 要求拆開，下一次 PreToolUse 才量得到
     if (target.commitsBefore && got?.length === 0) return commitChainMessage()
   }
-  // 以下的去重與大小判定要 body 與確定的 base／head
+  // 以下的去重、body 衛生與大小判定要 body 與確定的 base／head
   if (body === null || target.opaque) return null
   if (
     workId &&
@@ -364,6 +656,14 @@ export function ghPrCreateHygiene(
     const prs = d.openPrs(top, workId, target.repo)
     const dups = prs ? duplicatePrs(prs, workId, head ?? d.branch(top)) : []
     if (dups.length) return duplicateMessage(workId, dups)
+  }
+  if (!target.allowBodyHygiene) {
+    const bodyCheck = checkPrBodyHygiene(body, {
+      title: target.title,
+      entries: measurable ? (diff() ?? undefined) : undefined,
+    })
+    for (const w of bodyCheck.warnings) d.warn(w)
+    if (bodyCheck.violations.length > 0) return bodyHygieneMessage(bodyCheck.violations)
   }
   if (!measurable) return null
   const got = diff()

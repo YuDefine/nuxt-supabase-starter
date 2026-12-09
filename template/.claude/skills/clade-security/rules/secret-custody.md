@@ -45,6 +45,11 @@ when: "有 secret、token、credential 的值到你手上時"
 - ❌「要我做什麼請直接說」（值已經在手上，動作已由本規約定義，沒有要問的）
 - ❌ 只建議 rotate 就結束 —— rotate 是**額外**動作，不取代保管
 
+## 缺憑證先走取值路徑再問人
+
+需要某個憑證、手上沒有值時，**MUST** 先走完取值路徑再開口：① 引用該憑證的規則與 `HANDOFF.md`／`docs/` 已登記的 block id；② 上節 `notion-hub.ts resolve` 給的 Secret 頁連結，UI 才取得的 block 連結用 agent-browser（帶既有 profile）開頁；③ 值取到只進環境變數（`ntn-cookbook.md` § 讀 Secret）。三步都查不到才問 Charles，且一次列齊要哪幾個。`pre-bash-notion-secret-read-gate.sh` 擋下整頁讀取時 stderr 會直接印這條路徑。
+Charles 原話（2026-10-26／2026-11-01，corr c-0de07196，重講 4 次、規則後再犯 3 次）：「Notion 不是有 secret 頁嗎 還是那個 token 權限不夠? 你可以開 agent browser」「先看 notion, 沒有才 agent browser並確保這次要記錄 Notion」；另「為何不斷要我登入我登入三次了」（2026-11-03，c-c995fbfb：登入取得的長期 key 存 Notion，不要每次重登）。
+
 ## 「執行者是 <人名>」「user-only」的前提失效條款
 
 規約裡出現「執行者是 <人名>」「X 為 user-only」時，**MUST** 先判它的**前提**（值只在人手上、agent 取不到）是否還成立。

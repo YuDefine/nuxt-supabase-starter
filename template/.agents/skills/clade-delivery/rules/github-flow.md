@@ -1,0 +1,135 @@
+---
+description: GitHub Flow 事件責任與成本邊界 — checkpoint、review、合併、回收、發版分成不同事件
+paths:
+  - 'vendor/scripts/wt-batch.ts'
+  - 'capabilities/core/skills/commit/**'
+  - 'capabilities/core/skills/wt/**'
+  - 'capabilities/core/skills/handoff/**'
+  - 'capabilities/core/skills/gh-ci-watch/**'
+  - '.github/workflows/**'
+  - 'HANDOFF.md'
+  - 'tasks/**'
+---
+<!-- Clade native rule; source: rules/core/github-flow.md; edit canonical source -->
+<!-- clade-targets: claude,agents -->
+
+# GitHub Flow 事件契約
+
+平行切片作業契約：**一刀一 branch 一 PR**，紅燈回原 owner。預設採 § Integration branch（單切片直接對 `main` 開 PR）。操作見 commit skill `batch.md`、[[wt]]、[[gh-ci-watch]]。
+
+## 事件與成本
+
+| 事件 | 入口 | 必要成本 | 禁止綁上 |
+| --- | --- | --- | --- |
+| 實作 checkpoint | `batch checkpoint` | 保存 scope、基本檢查 | 完整 review、收全 repo WIP、發版 |
+| 切片可見性 draft | `git push` + `gh pr create --draft` | 非空 committed diff、機械檢查 CI（免 Charles 授權，不跑 test-lane） | 當 ready、merge、直推 `main` |
+| 討論 draft | 同上＋`batch draft --kind discussion` | 具名討論者＋具體問題 | 當 ready |
+| PR ready | `batch ready` + 完整品質鏈 | 獨立可接受 diff、適用 gate | 湊四件、重跑未受影響 ceremony |
+| 合併 | coordinator `merge-queue.ts`／`batch confirm-merged`／`gh pr merge --match-head-commit` | 最新 candidate、CI／0-A／人工 gate 當下成立（免 Charles 逐張授權） | 過期綠燈、closed PR；slice worker NEVER merge |
+| 回收 | `batch cleanup` | 已合併、HEAD 未變、無活寫入／保留契約 | 把 checkpoint／draft／open PR 當可刪 |
+| 發版 | `/commit` Step 6 | 獨立授權與證據 | 由 merge 自動觸發 |
+
+`pr-merge-based` auto 門檻 1 件、`trunk-based` 4 件；同時最多 3 張 base=`main` active implementation（`integration/<work-id>` 含其所有切片只算 1 張）。
+
+## Integration branch（預設開發模式：小步快跑）
+
+單切片直接對 `main` 開 PR；≥2 切片一律開 `integration/<work-id>`（整件工作只付一次對 `main` 的 test-lane）：
+
+### 三層，各付各的成本
+
+- **切片 → `integration/<work-id>`**：owner 開 PR（`--base integration/<work-id>`）完成後 ready，來源只跑 canonical check＋CI typecheck（clade：`vp check`＋`tsrs -p tsconfig.clade.json`〔動 `vendor/scripts` 加 `tsconfig.vendor.json`〕，不跑 `test:affected`）；coordinator 跑 `node scripts/integration-merge.ts --integration <wt> --slice <branch> --pr <n>` squash 落地（工具驗機械檢查綠、同步 `origin/main` 與路徑不相交）。
+- **`integration/<work-id>` 每次 push**：非阻塞滾動 `affected`（base＝上次綠燈 push，舊 run 由 `concurrency` 取消）；紅燈由 coordinator `git revert` 嫌疑切片（含疊其上的相交切片）退回 owner。
+- **`integration/<work-id>` → `main`**：首片併入即開 draft PR 並記 `batch draft --kind visibility`；轉 ready 前 coordinator 跑一次 `test:affected`（base=`origin/main`），綠了才 `gh pr ready` 進完整品質鏈。
+
+### MUST
+
+1. coordinator 自最新 `origin/main` 建並 push `integration/<work-id>`；每片併入前先同步最新 `origin/main`。
+2. 每片開工前宣告 claim `expected_paths`，與同時在飛他片不相交（相交則序列化，後片待前片併入後由 `wt-helper add --base integration/<work-id>` 開出）。
+3. 切片 owner 不對 `main` 開 PR、不自己 merge、不記 `batch draft` receipt；落地一律經 `integration-merge.ts --pr <n>`。
+
+### 工具現況
+
+`integration-merge.ts --pr` 只比對先開工且仍在飛的切片 PR 與活 claim（fail closed）；`wt-batch.ts` `MAX_ACTIVE_IMPLEMENTATIONS` 排除 `phase=landed` 殘骸。
+
+## 各事件的 test-lane
+
+SoT 為 `.github/workflows/validate.yml` `lane-plan`（`scripts/test-lanes/pr-lane.ts`、`push-lane.ts`；三層分工見 [[ci-workflow]] § CI 三層分工）：
+- **base=`main` 非 draft、head 未過 0-A（非急件）**：僅跑 vp-check／doctor／validate-manifests；`clade/0-A`=success（含純合併主線無變動的 `rounds carry-over`）後由 `merge-queue` rerun 補跑重 job。
+- **base=`main` 非 draft、head 已過 0-A（或 `Urgent:`/`Fixes-Main`）**：跑 `affected`（1–6 shard；動 `package.json`/lockfile/`tsconfig*`/harness 升 6 shard full；`CLADE_PR_TIER=on` 時重檔與 truth features 延至 main push）。
+- **純文件 PR（非契約 `.md`）**、**base=`integration/**`**、**draft PR**、**純登記簿 push**：不跑 test-lane。
+- **push `main`/`integration/**`**：跑 `affected`（base＝上次綠燈 push，1–6 shard）。
+- **nightly**：6 shard full（自上次綠燈無變動跳過）。
+
+### 分片權重：CI 實測 ledger
+
+六片 bin-packing 吃 CI artifact `test-timings-ledger`（`lane-plan` 釘版驗 sha256，缺則退回 `scripts/test-lanes/timings.json`；full lane 依 `lane-capacity.json` `fullLaneShardWeights` 分配）。`timings.json` 僅由 `ops/timings-reseed.sh` 更新，一般 PR 不可改。
+
+### `main` 紅了
+
+`main` 最新非取消 push run 紅或 nightly issue 開著 → coordinator 當輪派修（`Fixes-Main: true`）或 `git revert`；紅期間 merge-queue 凍結只合 `Fixes-Main`（不放著過夜）。
+
+### Ready 之後的 push 紀律
+
+ready main PR CI 紅 → 先跑 `ci-triage`，來源 `test:affected` 綠了才一次 push（需多輪則 `gh pr ready --undo` 退 draft）；僅 `main` 前移無衝突不為追 main 而 push。
+
+## Draft 不是 ready
+
+**Draft 不是 ready。** 切片 draft 僅付可見性與機械檢查，不提早 `gh pr ready` 蹭 CI。
+
+### 切片可見性 draft（預設；slice owner 自己開）
+
+來源有非空 committed diff 且 `git status` 乾淨後：(1) `gh pr view <branch>` 沿用既有 PR；(2) 無遠端則 `git push -u origin <字面 branch>`（或 `vendor/scripts/push-branch.ts`，禁未解析變數、禁推 `main`）；(3) `gh pr create --draft --base main --head <branch>`，body 必帶 `Work: <work-id>` 與 `Owner:`（hook 驗去重與 >1000 行/>50 檔上限，機械產物寫 `Mechanical: <方式> <路徑/glob>`；另附 `Lineage:` shadow）；(4) 立刻盯 `/gh-ci-watch`，紅燈同 owner 同 PR 修；(5) 跑 `batch draft --kind visibility`（合併後 `batch retire-merged`）。
+
+slice **worker NEVER merge**、**NEVER** `gh pr ready`、**NEVER** 為了看得見而 merge-back。
+
+### 討論 draft（可選、較嚴）
+
+body 另寫具名討論者與具體問題，跑 `batch draft --kind discussion`。
+
+### Draft → ready：同一張 PR
+
+seal 後將受審 formal HEAD 推回既有 PR head（不能快轉時先 `git ls-remote` 核對遠端 SHA 等於 `gh pr view` 與 receipt，再 `git push --force-with-lease=refs/heads/<branch>:<SHA> origin <formal-head>:refs/heads/<branch>`；失敗／對不上即停）。不要開第二張 PR，也不要把關閉 draft 當成 landed。不要在 `wt-helper add` 或第一個 commit 之前開 PR。
+
+### Coordinator 直接合併（不需要逐張授權）
+
+條件全中 coordinator 直接合入（clade 唯一入口：`node .claude/skills/coordinator/scripts/merge-queue.ts <N>:<已審 head SHA> --once`，gh shim `direct-merge-gate.ts` 擋裸 `gh pr merge`；僅 merge-queue 壞掉時 `Fixes-Main` 可帶 `CLADE_DIRECT_MERGE=fixes-main`；旁路合入由 `bypass-merge-audit.ts` 告警不自動 revert）。
+
+**dispatch worker**（`CLADE_DISPATCH_ID` 非空）禁 `gh pr merge` 與 `gh api` 合入端點、無逃生口；merge-queue 回「維持人工合入」時：merge-queue 或 `deploy-trigger-check.ts` 任一判會觸發 production、判不出或 `status` 不是 `confirmed` 就不送合入核准另問發版授權；CI 未綠改 `--complete blocked --wait-until checks:<owner/repo>#<N>`；`merge-approval-held`（含缺 HQ 人工放行）照原因處置後 `--wait-until in:30m` 重跑 merge-queue。以上皆非、0-A 已過、CI 綠時跑 `node ~/offline/yudefine-hq/scripts/vault/passkey-run.ts --merge <owner/repo#N> --head <審過的 40 碼 sha> --reason '<一句>' --wait 0` 送 Passkey 核准請求（`--wait 0` 不前景等）：exit 3＝已送出待核准，`--complete blocked --wait-until in:2m` 停放（先記下輸出裡的原請求編號；請求 15 分鐘逾期，醒來查原請求編號的執行結果（`/api/status/<id>`），只有原請求 `done` 且 PR `headRefOid` 等於送出 `--head` sha 才收尾；`headRefOid` 不同、原請求不是 `done`、或 PR 雖已合入但無法證明由原請求執行，都不算本請求落地，照 exit 1 處置重判；沒合入照 exit 1 處置）；exit 0＝已合入，照常收尾；exit 1（被拒、過期、失敗）不重送，照實 `--complete blocked --decision-for charles` 問下一步。passkey-run 執行合入時不重判合併樹也不重判部署影響：送出後 main 前移就以 2 分鐘醒來重跑 merge-queue 重判部署影響；判定變成會觸發 production、判不出來或 `status` 不是 `confirmed` 時，回報該待核准請求已有失效風險並照實問下一步，NEVER 當作仍可安全核准。寫到合入的回覆與題卡不寫 GitHub、PR 網址、PR 頁面、按、點、手動、親自。**NEVER** 叫 Charles 到 GitHub 手動按——`--complete` 拒收、Stop hook 擋一次（判準 `vendor/scripts/lib/manual-merge-ask.ts`）。
+- **身分**：coordinator（非 worker）。
+- **品質與 CI**：該 head 的 `/commit` gates（0-A／0-C）與 required checks 全綠（draft 先轉 ready 補跑）。
+- **人工 gate 與授權**：無待 Charles human gate／leftover／do-not-merge，且 work 授權未撤回。
+- **部署**：跑 `deploy-trigger-check.ts`，會觸發 production 或 `status != confirmed` 時停問發版授權。
+- **head 與批次**：釘住 `--match-head-commit`；active batch 確認 `origin/main` 未衝突前移（事後對帳才用 `batch confirm-merged --reconcile-merged`），無 batch 完成報告寫齊 § 證據綁定 receipt。合併後本機 `main` 交 timer 對齊，來源走 `cleanup`。
+
+禁以 `--admin`／關 required check 過關，禁把免合入授權讀成免發版授權。
+
+## 發版的部署窗口（production）
+
+會觸發 production 之發版（tag push、`push-main`/`pr-merge`、手動 deploy）：consumer 若在 `.clade/rules/**` 宣告 `部署窗口：<時段>（<理由>）`，請發版授權時寫明 `部署窗口：例行（...）` 或 `部署窗口：緊急例外（<有效 Urgent 標記原文>）`。緊急例外僅免等窗口，發版授權、逐支 migration 0-A 證據（不以 PR 已合入替代）與 `push_hold` 照舊。
+
+## 證據綁定
+
+Review 證據綁 `head`／`base`／candidate tree（任一變即失效）；合併 receipt 必含 repository、PR、reviewed head／base、candidate tree、merge SHA、squash 方法與 tree／patch-id 比對。
+
+## 遠端強制與本機契約
+
+Required checks 綁實際 revision；private repo 不上 GitHub rulesets／branch protection，以本機 landing owner＋squash＋receipt 為強制契約。
+- **登記簿同步**（唯一直推 `main` 例外）：限 allowlist 工具（clade 為 `scripts/register-land.ts` 與 `scripts/main-sync.ts`，共用 `scripts/lib/register-paths.ts`；main 機械擋寫 `scripts/lib/integration-only.ts`）。
+- **紀錄型改動不開 PR（clade home）**：全在 allowlist 內於 worktree commit 後跑 `node scripts/register-land.ts`（含 `CONTENT_CHECKS` 與 L1 `secret-scan.ts`，不經 0-A）；混 allowlist 外檔或 stacked PR 照走 PR。
+
+## 本機 main 與 origin 的對齊
+
+任何 repo 禁在本機 `main` commit（`pre-commit` 攔截；`CLADE_ALLOW_MAIN_COMMIT=1` 限 propagate／工具）。各 dev node 由 `clade-main-align.timer` 每 15 分鐘跑 `scripts/fleet-main-align.ts` 對齊：
+- 落後 → fast-forward（與 origin 逐位元組相同之 dirty／untracked CAS 清理）；純重複 commit 丟棄。
+- 本機多出 commit 且乾淨 → private repo 存 `refs/rescue/<date>-<sha>` 推 origin 後 `reset --keep`（public repo 只留本機不推）。
+- dirty `refused` → receipt 一致且 origin 已有之投影殘留直接丟棄；投影殘留 >6h 或真 WIP 連 `refused` ≥48h（無活程序、mtime >24h、≤256 MiB）存本機 `refs/rescue/dirty-*`（**NEVER push**）後對齊。
+- clade home 帳本 dirty 只用 `main-sync --apply`（禁 `git pull`/還原帳本）。
+- 無法對齊寫 `~/.local/state/clade/main-align/last.json`，SessionStart 印 `🔀`（≥2h 進巡檢、≥24h 開 Charles 題；`self-heal(failed)` 照 `dev-node.ts doctor` 修，不動 clade 帳本；手動 rescue 禁 glob 推 `refs/rescue/*`）。
+
+## 合併後分支回收
+
+每個 `registry/consumers.json` repo 須開 GitHub `delete_branch_on_merge=true`（稽核 `node scripts/audit-repo-merge-settings.ts`）；過期 CI run 必由 `concurrency` 取消（[[ci-workflow]]）。
+
+## 失敗路徑
+
+CI 紅、衝突、審查未完、內容不符或 HEAD 前移皆保留來源；清理中斷只重試 cleanup；未授權發版永不自動發生。

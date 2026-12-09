@@ -19,6 +19,7 @@
 #   - skip-expiry               新增 skip 缺 `clade-skip:` 到期日／理由、或碰到過期 skip 所在檔才擋；無 baseline（尚未採用）不擋；復活驗證只在 CI
 #   - td-priority               staged docs/tech-debt.md 新增或改寫 `**Priority**:` 行才擋（否則 no-op）
 #   - new-python                有新落腳的 staged *.py 才判（否則 no-op）；跑不起來時擋
+#   - proper-noun               staged 檔新出現（HEAD 版沒有同文字）的「已登記英文名（中文）」「中文（已登記英文名）」，中文不是 registry/proper-noun-pairs.json／CRM 表上的名字且沒附出處才擋；未登記名稱不判；表壞掉（找得到卻讀不到）擋、整台沒有 clade checkout 只警告
 #
 # 重型檢查（nuxt typecheck、test tsconfig）放 pre-push runner，不在 pre-commit 跑。
 # 原因：vue-tsc / nuxt typecheck 不支援單檔 typecheck，只能整專案跑，所以放 pre-push 階段。
@@ -82,6 +83,9 @@ run_check nuxt-ui-mixed-slot
 # 8) utable-slots — 偵測 staged .vue 在 UTable 內漏掉 cell slot 的 -cell 後綴
 run_check utable-slots
 
+# 8b) nuxt-ui-menu — 偵測 staged .vue 的 Nuxt UI 選單刪節（展開寬度沒覆寫）、中文介面缺 locale／寫死英文預設字串
+run_check nuxt-ui-menu
+
 # 9) clade-projection-drift — 擋 staged 的 clade 投影檔被本地改過
 run_check clade-projection-drift
 
@@ -102,6 +106,9 @@ run_check td-priority
 
 # 13) new-python — 擋新增 .py（toolchain D1；修改既有、純改名、重新投影放行）
 run_check new-python
+
+# 13b) proper-noun — 擋新出現的、沒出處的已登記專有名詞中英對照（猜譯公司名、人名）
+run_check proper-noun
 
 # 14) review-integrity — 最後檢查，包含 vp-staged 可能改寫的 index
 run_check review-integrity

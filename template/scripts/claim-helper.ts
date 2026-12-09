@@ -15,21 +15,31 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  fchmodSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
 import { hostname } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isFixtureForbiddenClaimsRoot } from './lib/claim-transfer.ts'
 import { isRecord } from './lib/json-unknown.ts'
+import { hcLocalRowsForLiveness, type HcPaneRows } from './lib/hc-rows.ts'
 import {
   errorMessage,
   known,
@@ -123,23 +133,38 @@ function claimsDir(consumerPath) {
  * inside the consumer's git tree (including session worktrees). Returns null
  * if not inside a git repo.
  */
-export function findConsumerRoot(cwd = process.cwd()) {
+function realpathOrSelf(p: string) {
   try {
-    const commonDir = execFileSync(
-      'git',
-      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
-      {
-        cwd,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    ).trim()
-    // commonDir → "<consumerRoot>/.git" (main worktree) or absolute path
-    // ending in ".git". Parent of .git is the main consumer root.
-    return dirname(commonDir)
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
+const REV_TRIPLET =
+  'rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel'.split(' ')
+
+function gitRepoTriplet(cwd = process.cwd()): [string, string, string] | null {
+  try {
+    const raw = execFileSync('git', REV_TRIPLET, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const out = raw.replace(/\r?\n$/u, '').split(/\r?\n/u)
+    return out[0] && out[1] && out[2] ? [out[0], out[1], out[2]] : null
   } catch {
     return null
   }
+}
+
+export function findConsumerRoot(cwd = process.cwd()) {
+  const tri = gitRepoTriplet(cwd)
+  if (!tri) return null
+  const [gitDir, commonDir, topLevel] = tri
+  if (realpathOrSelf(gitDir) === realpathOrSelf(commonDir)) return topLevel
+  if (basename(commonDir) === '.git') return dirname(commonDir)
+  return null
 }
 
 /**
@@ -160,24 +185,213 @@ export function gitToplevel(cwd = process.cwd()): string | null {
   }
 }
 
-function ensureClaimsDir(consumerPath) {
+const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0
+const O_NONBLOCK = fsConstants.O_NONBLOCK ?? 0
+const O_EXCL_WR = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW
+
+const errnoCode = (e: unknown): string | undefined =>
+  e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' ? e.code : undefined
+
+function safeClose(fd: number | undefined) {
+  if (fd === undefined) return
+  try {
+    closeSync(fd)
+  } catch {}
+}
+
+function writeAllSync(fd: number, text: string) {
+  const buf = Buffer.from(text, 'utf8')
+  for (let off = 0; off < buf.length;) {
+    const n = writeSync(fd, buf, off, buf.length - off)
+    if (n <= 0) throw new Error('short write')
+    off += n
+  }
+}
+
+function readRegularNoFollow(filePath: string) {
+  let fd: number | undefined
+  try {
+    fd = openSync(filePath, fsConstants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    const stat = fstatSync(fd)
+    return stat.isFile() ? { raw: readFileSync(fd, 'utf8'), mode: stat.mode & 0o777, stat } : null
+  } finally {
+    safeClose(fd)
+  }
+}
+
+function openDirNoFollow(targetPath: string, logicalPath: string, create: boolean) {
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_DIRECTORY ?? 0) | O_NOFOLLOW
+  const refErr = (m: string) => ({ status: 'error' as const, error: m })
+  let fd: number
+  try {
+    fd = openSync(targetPath, flags)
+  } catch (error) {
+    const code = errnoCode(error)
+    if (code !== 'ENOENT')
+      return refErr(
+        code === 'ELOOP' || code === 'ENOTDIR'
+          ? `refusing symlink or non-directory: ${logicalPath}`
+          : `open ${logicalPath} failed: ${errorMessage(error)}`,
+      )
+    if (!create) return { status: 'missing' as const }
+    try {
+      mkdirSync(targetPath)
+    } catch (e) {
+      if (errnoCode(e) !== 'EEXIST') throw e
+    }
+    fd = openSync(targetPath, flags)
+  }
+  if (!fstatSync(fd).isDirectory()) {
+    safeClose(fd)
+    return refErr(`refusing symlink or non-directory: ${logicalPath}`)
+  }
+  return { status: 'ok' as const, fd }
+}
+
+function ensureClaimsGitignore(dirRef: string, logicalDir: string) {
+  const giPath = join(dirRef, '.gitignore')
+  try {
+    writeFileSync(giPath, '*\n!.gitignore\n', { flag: 'wx', mode: 0o644 })
+  } catch (error) {
+    if (errnoCode(error) !== 'EEXIST') throw error
+    if (!lstatSync(giPath).isFile()) {
+      const msg = `refusing symlink or non-file .gitignore: ${join(logicalDir, '.gitignore')}`
+      throw new Error(msg, { cause: error })
+    }
+  }
+}
+
+const IS_LINUX = process.platform === 'linux'
+
+function makePinnedHandle(root: string, fd: number, dev: number, ino: number, close = () => {}) {
+  const cladeDir = join(root, '.clade')
+  const dir = claimsDir(root)
+  const dirRef = IS_LINUX ? `/proc/self/fd/${fd}` : dir
+  const assertPinned = () => {
+    if (IS_LINUX) return
+    const ds = lstatSync(cladeDir).isDirectory() ? lstatSync(dir) : null
+    if (!ds || !ds.isDirectory() || ds.dev !== dev || ds.ino !== ino)
+      throw new Error(`claims dir changed or replaced by symlink: ${dir}`)
+  }
+  return { fd, logicalDir: dir, dirRef, dev, ino, assertPinned, close }
+}
+
+/** Linux 以 `/proc/self/fd/<dirFd>` 固定 inode；非 Linux 以 `O_NOFOLLOW`＋`(dev, ino)` 覆核拒絕 symlink。 */
+function openPinnedClaimsDir(consumerPath: string, create = false) {
+  const cladeDir = join(consumerPath, '.clade')
   const dir = claimsDir(consumerPath)
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true })
+  let cladeFd: number | undefined
+  let claimsFd: number | undefined
+  try {
+    if (create && !existsSync(consumerPath)) mkdirSync(consumerPath, { recursive: true })
+    const clade = openDirNoFollow(cladeDir, cladeDir, create)
+    if (clade.status !== 'ok') return clade
+    cladeFd = clade.fd
+    const claims = openDirNoFollow(IS_LINUX ? `/proc/self/fd/${cladeFd}/claims` : dir, dir, create)
+    if (claims.status !== 'ok') return claims
+    claimsFd = claims.fd
+    const { dev, ino } = fstatSync(claimsFd)
+    const ownedFd = claimsFd
+    const handle = makePinnedHandle(consumerPath, ownedFd, dev, ino, () => safeClose(ownedFd))
+    if (create) {
+      handle.assertPinned()
+      ensureClaimsGitignore(handle.dirRef, dir)
+    }
+    claimsFd = undefined
+    return { status: 'ok' as const, handle }
+  } catch (error) {
+    return { status: 'error' as const, error: errorMessage(error) }
+  } finally {
+    safeClose(claimsFd)
+    safeClose(cladeFd)
   }
-  const gi = join(dir, '.gitignore')
-  if (!existsSync(gi)) {
-    writeFileSync(gi, '*\n!.gitignore\n', 'utf8')
+}
+
+type PinnedHandle = ReturnType<typeof makePinnedHandle>
+
+const openOrReuse = (p: string, pinned?: PinnedHandle, create = false) =>
+  pinned ? { status: 'ok' as const, handle: pinned } : openPinnedClaimsDir(p, create)
+
+function writeTextFileAtomic(dirRef: string, targetName: string, content: string, mode: number) {
+  const rnd = Math.random().toString(36).slice(2, 8)
+  const tmp = join(dirRef, `.${targetName}.${process.pid}.${rnd}.tmp`)
+  const tmpFd = openSync(tmp, O_EXCL_WR, 0o600)
+  try {
+    try {
+      writeAllSync(tmpFd, content)
+      fchmodSync(tmpFd, mode & 0o777)
+    } finally {
+      safeClose(tmpFd)
+    }
+    renameSync(tmp, join(dirRef, targetName))
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
   }
+}
+
+const PY_DIR_FLOCK = `import errno,fcntl,subprocess,sys,time
+dl=time.monotonic()+(0.0 if sys.argv[1]=="1" else 5.0)
+while True:
+ try: fcntl.flock(3,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+ except OSError as e:
+  if e.errno not in (errno.EAGAIN,errno.EACCES) or time.monotonic()>=dl: sys.exit(75)
+  time.sleep(0.02)
+sys.exit(subprocess.call(sys.argv[2:],pass_fds=(3,)))`
+
+/** 以 OS 核心勸告鎖直接鎖定已開啟的 `.clade/claims` 目錄 fd（繼承 fd 3，不依路徑重開）；持鎖後子行程直接沿用 fd 3。 */
+function withCliClaimsFlock(
+  root: string,
+  nonblock: boolean,
+  onHeld: (h: PinnedHandle) => void,
+  onMissing: () => void,
+) {
+  const key = process.env.CLADE_CLAIMS_FLOCKED
+  if (key) {
+    try {
+      const st = fstatSync(3)
+      if (st.isDirectory() && `${st.dev}:${st.ino}` === key)
+        return onHeld(makePinnedHandle(root, 3, st.dev, st.ino))
+    } catch {}
+    if (process.env.CLADE_CLAIMS_FLOCK_DEPTH === '1')
+      throw new Error(`claims lock fd mismatch: ${claimsDir(root)}`)
+  }
+  const opened = openPinnedClaimsDir(root)
+  if (opened.status === 'missing') return onMissing()
+  if (opened.status === 'error') throw new Error(opened.error)
+  const { fd, dev, ino } = opened.handle
+  const lockKey = `${dev}:${ino}`
+  const env = { ...process.env, CLADE_CLAIMS_FLOCKED: lockKey, CLADE_CLAIMS_FLOCK_DEPTH: '1' }
+  const argv = [process.execPath, ...process.execArgv, ...process.argv.slice(1)]
+  const sp = { env, stdio: ['inherit', 'inherit', 'inherit', fd] as ('inherit' | number)[] }
+  const py = () => spawnSync('python3', ['-c', PY_DIR_FLOCK, nonblock ? '1' : '0', ...argv], sp)
+  let r: ReturnType<typeof spawnSync>
+  try {
+    const fl = ['-x', '-E', '75', ...(nonblock ? ['-n'] : ['-w', '5']), '/proc/self/fd/3', ...argv]
+    r = IS_LINUX ? spawnSync('flock', fl, sp) : py()
+    if (IS_LINUX && r.error && errnoCode(r.error) === 'ENOENT') r = py()
+  } finally {
+    opened.handle.close()
+  }
+  if (r.error) throw new Error(`claims flock unavailable: ${r.error.message}`, { cause: r.error })
+  process.exit(r.status ?? (r.signal ? 128 : 1))
+}
+
+function ensureClaimsDir(consumerPath) {
+  const opened = openPinnedClaimsDir(consumerPath, true)
+  if (opened.status === 'error') throw new Error(opened.error)
+  if (opened.status === 'ok') opened.handle.close()
 }
 
 export function genSessionId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${hostname().slice(0, 8)}`
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000
+
 export function isExpired(claim: Partial<Claim> | null | undefined, atIso = nowIso()) {
-  if (!claim?.expires_at) return true
-  return new Date(claim.expires_at).getTime() < new Date(atIso).getTime()
+  const expMs = typeof claim?.expires_at === 'string' ? Date.parse(claim.expires_at) : NaN
+  return !Number.isFinite(expMs) || expMs < Date.parse(atIso)
 }
 
 export function writeClaim(consumerPath, partial: ClaimInput) {
@@ -205,17 +419,27 @@ export function writeClaim(consumerPath, partial: ClaimInput) {
   return claim
 }
 
-export function refreshClaim(consumerPath, sessionId) {
-  const file = join(claimsDir(consumerPath), `${sessionId}.json`)
-  if (!existsSync(file)) return null
+export function refreshClaim(consumerPath, sessionId, pinned?: PinnedHandle) {
+  if (typeof sessionId !== 'string' || !sessionId || /^(\.|\.\.)$|[/\\]/u.test(sessionId))
+    return null
+  const opened = openOrReuse(consumerPath, pinned)
+  if (opened.status !== 'ok') return null
+  const handle = opened.handle
   try {
-    const claim = JSON.parse(readFileSync(file, 'utf8'))
+    const fileName = `${sessionId}.json`
+    const info = readRegularNoFollow(join(handle.dirRef, fileName))
+    if (!info) return null
+    const claim = JSON.parse(info.raw)
+    if (isExpired(claim)) return null
     claim.last_heartbeat = nowIso()
     claim.expires_at = expiresFromNow()
-    writeFileSync(file, `${JSON.stringify(claim, null, 2)}\n`, 'utf8')
+    handle.assertPinned()
+    writeTextFileAtomic(handle.dirRef, fileName, `${JSON.stringify(claim, null, 2)}\n`, info.mode)
     return claim
   } catch {
     return null
+  } finally {
+    if (!pinned) handle.close()
   }
 }
 
@@ -268,7 +492,9 @@ function claimsDirState(consumerPath): Observed<string | null> {
 function parseClaimFile(file: string, name: string): Observed<Claim> {
   let raw: string
   try {
-    raw = readFileSync(file, 'utf8')
+    const info = readRegularNoFollow(file)
+    if (!info) return toUnknown(`claim file not a regular file: ${name}`)
+    raw = info.raw
   } catch (error) {
     return toUnknown(`claim file unreadable: ${name}: ${errorMessage(error)}`)
   }
@@ -346,25 +572,168 @@ export function readActiveClaimsObserved(
   return known(claims)
 }
 
-export function pruneExpired(consumerPath, { dryRun = false } = {}) {
-  const dir = claimsDir(consumerPath)
+export function pruneExpired(
+  consumerPath: string,
+  opts: {
+    dryRun?: boolean
+    pruneMalformed?: boolean
+    minExpiredAgeMs?: number
+    nowMs?: number
+    pinned?: PinnedHandle
+  } = {},
+) {
+  const { dryRun = false, pruneMalformed = true, pinned } = opts
+  const minAge = opts.minExpiredAgeMs === undefined ? 0 : opts.minExpiredAgeMs
+  const nowMs = opts.nowMs === undefined ? Date.now() : opts.nowMs
+  const empty = (errors: string[] = []) => ({ count: 0, files: [] as string[], errors })
+  if (!Number.isFinite(nowMs) || Math.abs(nowMs) > MAX_DATE_MS)
+    return empty([`invalid clock: nowMs=${nowMs} minAge=${minAge}`])
+  if (!Number.isFinite(minAge) || minAge < 0 || Math.abs(nowMs - minAge) > MAX_DATE_MS)
+    return empty([`invalid clock: nowMs=${nowMs} minAge=${minAge}`])
+  if (!dryRun && isFixtureForbiddenClaimsRoot(consumerPath)) return empty()
+  const opened = openOrReuse(consumerPath, pinned)
+  if (opened.status !== 'ok') return empty(opened.status === 'error' ? [opened.error] : [])
+  const handle = opened.handle
+  const cutoffMs = nowMs - minAge
+  const cutoffIso = new Date(cutoffMs).toISOString()
+  const errors: string[] = []
   const files: string[] = []
-  if (existsSync(dir)) {
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith('.json') || name.startsWith('.')) continue
-      const path = join(dir, name)
-      let expired = true
-      try {
-        expired = isExpired(JSON.parse(readFileSync(path, 'utf8')))
-      } catch {
-        // 讀不出的登記檔視同可清（與刪除分支同一判準）
-      }
-      if (!expired) continue
-      files.push(path)
-      if (!dryRun) rmSync(path, { force: true })
+  try {
+    let entries: string[]
+    try {
+      handle.assertPinned()
+      entries = readdirSync(handle.dirRef)
+    } catch (error) {
+      return empty(
+        errnoCode(error) === 'ENOENT'
+          ? []
+          : [`readdir ${handle.logicalDir} failed: ${errorMessage(error)}`],
+      )
     }
+    for (const name of entries) {
+      if (!name.endsWith('.json') || name.startsWith('.')) continue
+      const entryRef = join(handle.dirRef, name)
+      const logicalPath = join(handle.logicalDir, name)
+      let info: ReturnType<typeof readRegularNoFollow>
+      try {
+        handle.assertPinned()
+        info = readRegularNoFollow(entryRef)
+      } catch (error) {
+        const code = errnoCode(error)
+        if (code !== 'ENOENT' && code !== 'ELOOP')
+          errors.push(`read ${logicalPath} failed: ${errorMessage(error)}`)
+        continue
+      }
+      if (!info || (minAge > 0 && nowMs - info.stat.mtimeMs < minAge)) continue
+      let expired = pruneMalformed
+      try {
+        const parsed: unknown = JSON.parse(info.raw)
+        expired = pruneMalformed
+          ? isExpired(isRecord(parsed) ? (parsed as Partial<Claim>) : null, cutoffIso)
+          : isClaim(parsed) && Date.parse(parsed.expires_at) < cutoffMs
+      } catch {}
+      if (!expired) continue
+      if (!dryRun) {
+        try {
+          if (minAge > 0) {
+            handle.assertPinned()
+            const cur = lstatSync(entryRef)
+            const s = info.stat
+            if (
+              !cur.isFile() ||
+              cur.dev !== s.dev ||
+              cur.ino !== s.ino ||
+              cur.mtimeMs !== s.mtimeMs
+            )
+              continue
+          }
+          handle.assertPinned()
+          unlinkSync(entryRef)
+        } catch (error) {
+          if (errnoCode(error) !== 'ENOENT')
+            errors.push(`unlink ${logicalPath} failed: ${errorMessage(error)}`)
+          continue
+        }
+      }
+      files.push(logicalPath)
+    }
+    return { count: files.length, files, errors }
+  } finally {
+    if (!pinned) handle.close()
   }
-  return { count: files.length, files }
+}
+
+const PRUNE_LOG_FILE = '.prune-log.jsonl'
+const PRUNE_LOG_MAX_BYTES = 256 * 1024
+const PRUNE_LOG_KEEP_LINES = 500
+const O_APPEND_LOG =
+  fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | O_NOFOLLOW | O_NONBLOCK
+
+export function pruneLogPath(consumerPath) {
+  return join(claimsDir(consumerPath), PRUNE_LOG_FILE)
+}
+
+/** 每次 prune（含 --dry-run）追加一行到 `.clade/claims/.prune-log.jsonl`；拒絕 symlink 並以原子替換輪替。fail-open。 */
+export function appendPruneRecord(
+  consumerPath,
+  opts: { dryRun: boolean; count: number; files: string[]; pinned?: PinnedHandle },
+) {
+  if (isFixtureForbiddenClaimsRoot(consumerPath)) return false
+  const { dryRun, count, files, pinned } = opts
+  const names = files.slice(0, 50).map((f) => basename(f))
+  const mode = dryRun ? 'dry-run' : 'apply'
+  const record = { at: nowIso(), mode, count, files: names, host: hostname() }
+  let handle: PinnedHandle | undefined
+  try {
+    const opened = openOrReuse(consumerPath, pinned, true)
+    if (opened.status !== 'ok')
+      throw new Error(
+        opened.status === 'error' ? opened.error : `missing ${claimsDir(consumerPath)}`,
+      )
+    handle = opened.handle
+    if (pinned) {
+      handle.assertPinned()
+      ensureClaimsGitignore(handle.dirRef, handle.logicalDir)
+    }
+    const logRef = join(handle.dirRef, PRUNE_LOG_FILE)
+    handle.assertPinned()
+    const fd = openSync(logRef, O_APPEND_LOG, 0o600)
+    let after: ReturnType<typeof fstatSync>
+    try {
+      if (!fstatSync(fd).isFile())
+        throw new Error(`prune log is not a regular file: ${pruneLogPath(consumerPath)}`)
+      writeAllSync(fd, `${JSON.stringify(record)}\n`)
+      after = fstatSync(fd)
+    } finally {
+      safeClose(fd)
+    }
+    if (after.size > PRUNE_LOG_MAX_BYTES) {
+      handle.assertPinned()
+      const info = readRegularNoFollow(logRef)
+      if (info) {
+        const kept = `${info.raw.split('\n').filter(Boolean).slice(-PRUNE_LOG_KEEP_LINES).join('\n')}\n`
+        handle.assertPinned()
+        writeTextFileAtomic(handle.dirRef, PRUNE_LOG_FILE, kept, after.mode & 0o777 || 0o600)
+      }
+    }
+    return true
+  } catch (e) {
+    console.error(`warn: prune 紀錄寫入失敗（不影響 prune）：${e instanceof Error ? e.message : e}`)
+    return false
+  } finally {
+    if (!pinned && handle) handle.close()
+  }
+}
+
+/** 最近一次 prune 紀錄；沒有或讀不出回 null。 */
+export function readLastPruneRecord(consumerPath): Record<string, unknown> | null {
+  try {
+    const lines = readFileSync(pruneLogPath(consumerPath), 'utf8').split('\n').filter(Boolean)
+    const last: unknown = JSON.parse(lines[lines.length - 1] ?? 'null')
+    return isRecord(last) ? last : null
+  } catch {
+    return null
+  }
 }
 
 export function findClaimByWorktree(
@@ -712,21 +1081,21 @@ export function releaseTreeClaim(
   return { status: 'dropped', session_id: claim.session_id, why: holder.why }
 }
 
-/** 本機 herdr 每個 agent pane 的 cwd／foreground_cwd（canonical）；查詢失敗回 null。 */
-export function livePaneCwds(herdrBin = 'herdr'): string[] | null {
+/** 本機 hc 每個 pane 的 cwd／foreground_cwd（canonical）；查詢失敗回 null。 */
+export function livePaneCwds(
+  _herdrBin?: string,
+  hcRows: () => HcPaneRows | null = hcLocalRowsForLiveness,
+): string[] | null {
   try {
-    const res = spawnSync(herdrBin, ['agent', 'list'], {
-      encoding: 'utf8',
-      timeout: 15_000,
-      maxBuffer: 4 * 1024 * 1024,
-    })
-    if ((res.status ?? 1) !== 0) return null
-    const agents = JSON.parse(res.stdout ?? '')?.result?.agents
-    if (!Array.isArray(agents)) return null
+    // herdr 已退役：hc 是唯一的 pane 來源，閒置 hc pane 站在樹內也是活 holder；hc 讀不完整＝判不出（null→keep）。
+    const hc = hcRows()
+    if (hc === null) return null
     const out: string[] = []
-    for (const a of agents)
-      for (const c of [a?.cwd, a?.foreground_cwd])
+    for (const a of hc.panes) {
+      if (!isRecord(a)) continue
+      for (const c of [a.cwd, a.foreground_cwd])
         if (typeof c === 'string' && c) out.push(canonicalPath(c))
+    }
     return out
   } catch {
     return null
@@ -755,9 +1124,16 @@ export function reapClaims(
   {
     apply = false,
     now = Date.now(),
-    herdrBin = 'herdr',
-    paneCwds = livePaneCwds(herdrBin),
-  }: { apply?: boolean; now?: number; herdrBin?: string; paneCwds?: string[] | null } = {},
+    herdrBin,
+    hcRows,
+    paneCwds = livePaneCwds(herdrBin, hcRows),
+  }: {
+    apply?: boolean
+    now?: number
+    herdrBin?: string
+    hcRows?: () => HcPaneRows | null
+    paneCwds?: string[] | null
+  } = {},
 ): ReapRow[] {
   const journal = readJournal(consumerPath)
   const sessions = liveSessionIds()
@@ -1349,7 +1725,11 @@ if (invokedAsCli()) {
         console.error('usage: claim-helper refresh <session-id>')
         process.exit(1)
       }
-      const claim = refreshClaim(consumerPath, sessionId)
+      let claim: Claim | null = null
+      const doRefresh = (h: PinnedHandle) => {
+        claim = refreshClaim(consumerPath, sessionId, h)
+      }
+      withCliClaimsFlock(consumerPath, false, doRefresh, () => {})
       if (!claim) {
         console.error(`claim not found: ${sessionId}`)
         process.exit(1)
@@ -1412,28 +1792,73 @@ if (invokedAsCli()) {
         )
       }
     } else if (cmd === 'prune') {
-      // 預設真刪（人是明示跑 prune 的）；`--dry-run` 只列不動，排程端用它跑 report-only。
-      const flags = parseFlags(rest)
-      const { count, files } = pruneExpired(consumerPath, {
-        dryRun: flags['dry-run'] !== undefined,
-      })
-      if (flags['dry-run'] !== undefined) {
-        for (const f of files) console.log(`would prune\t${f}`)
-        console.log(`would prune ${count} expired claim(s)`)
-      } else {
-        console.log(`pruned ${count} expired claim(s)`)
+      const fail = (m: string, code = 2): never => {
+        console.error(m)
+        process.exit(code)
       }
-    } else if (cmd === 'refresh-by-cwd') {
-      // Used by SessionStart hook: walks up to find consumer root, then
-      // matches claim by worktree_path === current cwd (the actual session
-      // worktree path, not the resolved consumer root).
-      const claim = findClaimByWorktree(consumerPath, process.cwd())
-      if (!claim) {
-        console.log(`no claim for cwd ${process.cwd()}`)
+      if (rest.includes('--help') || rest.includes('-h')) {
+        console.log(
+          'usage: claim-helper prune [--dry-run] [--background [--nonblock] [--min-age-ms <ms>] [--now-ms <ms>]]',
+        )
         process.exit(0)
       }
-      const refreshed = refreshClaim(consumerPath, claim.session_id)
-      console.log(`refreshed: ${refreshed.session_id} (expires ${refreshed.expires_at})`)
+      const f = { dryRun: false, bg: false, nb: false }
+      let minAge: number | undefined
+      let nowMs: number | undefined
+      const extra: string[] = []
+      for (let i = 0; i < rest.length; i++) {
+        const a = rest[i]!
+        if (a === '--dry-run') f.dryRun = true
+        else if (a === '--background') f.bg = true
+        else if (a === '--nonblock') f.nb = true
+        else if (a === '--min-age-ms' || a === '--now-ms') {
+          const val = rest[++i]
+          const n = val && /^\d+$/u.test(val) ? Number(val) : Number.NaN
+          if (!Number.isSafeInteger(n) || n > MAX_DATE_MS || (a === '--now-ms' ? n <= 0 : n < 0))
+            fail(`invalid value for ${a}: ${val ?? '(missing)'}`)
+          if (a === '--min-age-ms') minAge = n
+          else nowMs = n
+        } else extra.push(a)
+      }
+      const { dryRun, bg, nb } = f
+      const bad = dryRun ? extra.filter((a) => a.startsWith('-')) : extra
+      if (bad.length > 0)
+        fail(`unknown option for prune: ${bad.join(' ')}\nusage: claim-helper prune [--dry-run]`)
+      const ageMs = minAge ?? (bg ? 5 * 60_000 : 0)
+      if (nowMs !== undefined && Math.abs(nowMs - ageMs) > MAX_DATE_MS)
+        fail(`invalid clock range: nowMs=${nowMs} minAgeMs=${ageMs}`)
+      const printZero = () => console.log(`${dryRun ? 'would prune' : 'pruned'} 0 expired claim(s)`)
+      const tri = bg ? gitRepoTriplet(process.cwd()) : null
+      if (tri && realpathOrSelf(tri[0]) !== realpathOrSelf(tri[1])) printZero()
+      else {
+        const runHeld = (handle: PinnedHandle) => {
+          const p = { dryRun, pruneMalformed: !bg, minExpiredAgeMs: ageMs, pinned: handle }
+          const pr = pruneExpired(consumerPath, nowMs === undefined ? p : { ...p, nowMs })
+          if (bg ? pr.count > 0 : pr.count > 0 || pr.errors.length === 0)
+            appendPruneRecord(consumerPath, { dryRun, ...pr, pinned: handle })
+          if (dryRun) for (const file of pr.files) console.log(`would prune\t${file}`)
+          console.log(`${dryRun ? 'would prune' : 'pruned'} ${pr.count} expired claim(s)`)
+          if (pr.errors.length > 0) fail(pr.errors.map((e) => `error: ${e}`).join('\n'), 1)
+        }
+        withCliClaimsFlock(consumerPath, nb, runHeld, printZero)
+      }
+    } else if (cmd === 'refresh-by-cwd') {
+      const noClaim = () => console.log(`no claim for cwd ${process.cwd()}`)
+      const isMatch = (p: Observed<Claim>) =>
+        p.status === 'known' && !isExpired(p.value) && p.value.worktree_path === process.cwd()
+      const refreshHeld = (h: PinnedHandle) => {
+        h.assertPinned()
+        const names = readdirSync(h.dirRef).filter((n) => n.endsWith('.json') && !n.startsWith('.'))
+        const hit = names.map((n) => parseClaimFile(join(h.dirRef, n), n)).find(isMatch)
+        if (!hit || hit.status !== 'known') return noClaim()
+        const refreshed = refreshClaim(consumerPath, hit.value.session_id, h)
+        if (!refreshed) {
+          console.error(`failed to refresh claim: ${hit.value.session_id}`)
+          process.exit(1)
+        }
+        console.log(`refreshed: ${refreshed.session_id} (expires ${refreshed.expires_at})`)
+      }
+      withCliClaimsFlock(consumerPath, false, refreshHeld, noClaim)
     } else {
       console.error(
         'usage: claim-helper [list|add|refresh|refresh-by-cwd|drop|prune|reap [--apply] [--json] [--herdr-bin <path>]|conflicts] ...',

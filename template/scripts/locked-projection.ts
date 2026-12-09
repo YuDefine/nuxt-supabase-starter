@@ -24,10 +24,7 @@
  *   - Vendored scripts at `scripts/` (wt-helper, claim-helper, stash-reconcile,
  *     review-gui, audit-test-scripts, handoff-drift-scan, wip-dirty,
  *     git-merge-clade-regenerate, dev-singleton)
- *   - Recursive vendored script trees: `scripts/pre-commit/`, `scripts/pre-push/`,
- *     plus the retired `scripts/spectra-advanced/` — that one is kept ON PURPOSE:
- *     it no longer projects (TD-976 Wave 1) but consumers still carry chmod-444
- *     leftovers, and unlocking them requires still recognising the path (TD-1000).
+ *   - Recursive vendored script trees: `scripts/pre-commit/`, `scripts/pre-push/`
  *   - Snippets / shared presets: `vendor/snippets/`, `vendor/oxc-shared/`
  *   - GitHub Composite Actions vendored at `.github/actions/`
  *   - Top-level projection paths: `AGENTS.md`, `CLAUDE.md` (both hold only the
@@ -60,7 +57,7 @@ const shippedBlob = await import(
 ).catch(() => null)
 // 與 lib/clade-shipped-blob.ts 的 BANNER_SCOPED 同一條（本檔載不到它時仍要認得 banner 目錄）；test/locked-projection-at-commit.test.ts 對拍。
 export const BANNER_SCOPED =
-  /^(?:\.claude\/(?:hooks|rules|commands|agents|skills\/[^/]+\/scripts)\/|\.github\/actions\/|scripts\/(?:checks|pre-commit|pre-push|spectra-advanced)\/)/
+  /^(?:\.claude\/(?:hooks|rules|commands|agents|skills\/[^/]+\/scripts)\/|\.github\/actions\/|scripts\/(?:checks|pre-commit|pre-push)\/)/
 
 const LOCKED_BANNER_SIGNATURE = '🔒 LOCKED — managed by clade'
 // 手抄自 adapters/agents/rules.ts 的 LEGACY_CLAUDE_MD_SHELL／INSTRUCTION_FILE_POINTER／AGENTS_ONLY_INSTRUCTION_FILE_POINTER
@@ -99,6 +96,14 @@ const CURSOR_PROJECTOR_JSON_RE = /^\.cursor\/(hooks|cli|mcp)\.json$/
 /** sync-to-cursor 會寫入的目錄（與 CURSOR_MANAGED_ENTRIES 對齊）。 */
 const CURSOR_PROJECTOR_DEST_RE = /^\.cursor\/(rules|commands|agents|skills|hooks|scripts)\//
 
+/**
+ * consumer 自寫的 verify-<repo> skill：clade 沒有出貨任何 verify-* skill，整棵樹是 consumer 的源檔，不是投影。
+ * fleet 的實際佈局是實體在 `.agents/skills/verify-<id>/`、`.claude/skills/verify-<id>` 是指過去的 symlink（git 追蹤的是 symlink 條目本身，沒有尾斜線），也有直接放 `.claude/skills/verify-<id>/` 的 consumer；兩種都要排除。
+ * LOCKED_PROJECTION_RE 本體不動（projection-universe 看的是聯集）；三個判定入口（isLockedProjectionPath／For／At）先排除它。
+ * 要連字號後至少一字：`verification`、`verifyfoo` 這類 clade 出貨或不相干的名字仍歸 LOCKED。clade 日後若出貨 verify-* skill，這裡要改成明列例外。
+ */
+const CONSUMER_AUTHORED_SKILL_RE = /^\.(?:claude|agents)\/skills\/verify-[^/]+(?:\/|$)/
+
 export const LOCKED_PROJECTION_RE = new RegExp(
   '^(' +
     [
@@ -116,11 +121,11 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       // Improvement-loop infra (.clade/)
       // `scripts` / `registry` 於 2026-08-24 補上（TD-639）：兩者都是 improvement-loop
       // 投影的整目錄（`.clade/scripts/` 五支 + `.clade/registry/consumers.json`），
-      // 抽查 <consumer-a> / <consumer-b> / ai-quota / <consumer-k> 四台，目錄內**沒有**任何 consumer
+      // 抽查 <consumer-a> / <consumer-b> / ai-quota / <consumer-j> 四台，目錄內**沒有**任何 consumer
       // 自家檔——與 `scripts/lib/` 那種混住的目錄不同，可以整目錄匹配。
       String.raw`\.clade/(bin|signals|vendor|scripts|registry)/`,
       // Vendored script entry points (scripts/)
-      String.raw`scripts/(wt-helper|wt-batch|wt-unattended-merge|preservation-policy|preservation-profiles|preservation-inventory|preservation-resource-adapters|retired-ledger|pulls-review|claim-helper|stash-reconcile|review-gui|audit-test-scripts|audit-ux-drift|audit-lint-exceptions|legacy-tests|audit-risk-path-coverage|audit-clade-leak|audit-public-tree-hygiene|deploy-trigger-check|handoff-drift-scan|wip-dirty|git-merge-clade-regenerate|locked-projection|_git-lock-detect|dev-singleton|dev-router|dev-session|dev-failure-digest|herdr-visible-identity|db-lease|db-reset-peer-coordination|prod-sql|ownership-journal|shell-safety-check|run-evidence|cbm-health|evidence-hook|install-tool-evidence|control-plane-projection-validate|specformula-ddl-check|mutation-probe)\.(mjs|mts|ts)$`,
+      String.raw`scripts/(wt-helper|wt-batch|wt-unattended-merge|preservation-policy|preservation-profiles|preservation-inventory|preservation-resource-adapters|retired-ledger|pulls-review|claim-helper|stash-reconcile|review-gui|audit-test-scripts|audit-ux-drift|audit-lint-exceptions|legacy-tests|audit-risk-path-coverage|audit-clade-leak|audit-public-tree-hygiene|audit-e2e-fixed-wait|deploy-trigger-check|handoff-drift-scan|wip-dirty|git-merge-clade-regenerate|locked-projection|_git-lock-detect|dev-singleton|dev-router|dev-session|dev-preview|mac-preview|dev-failure-digest|herdr-visible-identity|db-lease|db-reset-peer-coordination|prod-sql|ownership-journal|shell-safety-check|run-evidence|cbm-health|evidence-hook|install-tool-evidence|control-plane-projection-validate|specformula-ddl-check|mutation-probe)\.(mjs|mts|ts)$`,
       // pulls-review.ts 鎖相依用的 manifest 與 lockfile（非 .mjs/.ts 家族，故單列一條）
       String.raw`scripts/pulls-review\.(package\.json|pnpm-lock)$`,
       // PUBLIC consumer 的 salted hash 清單（propagate 的 consumer-sanitize 階段生成，非 vendor 源檔）
@@ -132,9 +137,8 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       // codebase-memory 退場（#3558）：cbm-index／cbm-project 已列 RETIRED_VENDOR_DESTS，但 consumer 在
       // tombstone 生效前仍握有 LOCKED 殘檔，須維持辨識以便解鎖；全 fleet 清完後可拿掉（TD-1000 同形）。
       String.raw`scripts/cbm-(index|project)\.sh$`,
-      // Recursive vendored script trees. `spectra-advanced` retired in TD-976 Wave 1 but
-      // MUST stay listed — consumers still hold locked leftovers to unlock (TD-1000).
-      String.raw`scripts/(spectra-advanced|pre-commit|pre-push|checks)/`,
+      // Recursive vendored script trees.
+      String.raw`scripts/(pre-commit|pre-push|checks)/`,
       // Dependencies installed beside the follow-up collector.
       String.raw`scripts/(tech-debt-status|flow/tech-debt-status|flow/nodes/lib/td-parse|flow/nodes/lib/contract)\.ts$`,
       String.raw`scripts/flow/worktree-backlog\.ts$`,
@@ -144,7 +148,14 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       // NEVER widen to `scripts/lib/`: consumers author their own files there
       // (<consumer-a> `common.sh` / `read-infra-manifest.mjs`, <consumer-d> `vue-component-resolution.ts`),
       // and matching the whole dir would mark those clade-managed → auto-reset clobbers them.
-      String.raw`scripts/lib/(argv-unsplit|dev-runtime|evidence-store|detect-runtime|wt-env-bootstrap-runner|dev-workspace|workspace-choice|workspace-repo-profile|json-unknown|safety-observation|claim-transfer|worktree-dev-port|worktree-backlog|wt-patch-landing|review-bridge-worktree|publish-in-flight|projection-ledger-reconcile|herdr-machine|machine-cpu|host-config-refs|pane-cache-ttl|disk-low-water|claude-account-registry|register-paths|git-status-z|dev-slots|atomic-file|test-trust-baseline|herdr-socket)\.(mjs|mts|ts)$`,
+      String.raw`scripts/lib/(argv-unsplit|dev-runtime|dev-preview-core|dev-preview-ports|evidence-store|detect-runtime|wt-env-bootstrap-runner|dev-workspace|workspace-choice|workspace-repo-profile|json-unknown|safety-observation|claim-transfer|worktree-dev-port|worktree-backlog|wt-patch-landing|review-bridge-worktree|publish-in-flight|projection-ledger-reconcile|herdr-machine|machine-cpu|herdr-retired|host-config-refs|pane-cache-ttl|disk-low-water|claude-account-registry|register-paths|git-status-z|dev-slots|atomic-file|test-trust-baseline|proc-tree|herdr-socket|hc-herdr-shim|hc-backend|claude-session-liveness|send-guard)\.(mjs|mts|ts)$`,
+      // 新投影只認 .ts：從未有 .mjs／.mts 版，同名 .mjs／.mts 是 consumer 自寫檔，NEVER 標成受管（#6841 F-82e7488374）。
+      String.raw`scripts/lib/pane-identity-env\.ts$`,
+      String.raw`scripts/lib/dispatch-identity-env-keys\.ts$`,
+      // claim-helper.ts 的 hc pane 存活判定閉包（#6951）。
+      String.raw`scripts/lib/(hc-rows|hc-address)\.ts$`,
+      // wip-dirty.ts 的 control-plane runtime .gitignore 新建判定 helper（從未有 .mjs/.mts 版）。
+      String.raw`scripts/lib/runtime-gitignore-drift\.ts$`,
       // claude-account-registry.ts 在 module 載入時讀同目錄的帳號清單 JSON（非 .mjs/.mts/.ts 家族，故單列；
       // vendor-targets 的投影 dest，缺這條 _validate-manifests 會判 TD-018 drift）。flow 鏡像在 `.clade/vendor/`，已被上面涵蓋。
       String.raw`scripts/lib/claude-accounts\.json$`,
@@ -157,6 +168,7 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       // `../scripts/lib/json-unknown.ts` 解析到 vendor/scripts/lib/。
       // NEVER 放寬成 `vendor/scripts/lib/`——那個目錄在 clade home 是源。
       String.raw`vendor/scripts/lib/json-unknown\.ts$`,
+      String.raw`vendor/scripts/lib/review-rules-managed-baseline\.ts$`,
       // locked-projection.ts 第二條 dest：vendor/review-rules/scan.ts 以
       // `../scripts/locked-projection.ts` 解析到 vendor/scripts/。同樣 NEVER 放寬成 `vendor/scripts/`。
       String.raw`vendor/scripts/locked-projection\.ts$`,
@@ -196,8 +208,29 @@ export const LOCKED_PROJECTION_RE = new RegExp(
     ')',
 )
 
+/**
+ * 從未以 .mjs／.mts 投影過、只以 .ts 投影的檔名主幹（不含目錄與副檔名）。
+ * 同名 .mjs／.mts 不可能是歷史投影，只會是 consumer 自寫檔（含未追蹤）：sync 不得推導刪除（`impliedSupersedes`），
+ * LOCKED 也不得判成受管。兩邊共用這一份，NEVER 逐 target 加旗標（會漏掉同一 source 的其他落點，例如 `.clade/vendor/` 鏡像；#6841 F-82e7488374）。
+ */
+export const TS_ONLY_PROJECTION_STEMS = [
+  'pane-identity-env',
+  'hc-rows',
+  'hc-address',
+  'runtime-gitignore-drift',
+]
+
+const TS_ONLY_LEGACY_ALIAS_RE = new RegExp(
+  String.raw`(?:^|/)(?:${TS_ONLY_PROJECTION_STEMS.join('|')})\.(?:mjs|mts)$`,
+)
+
+/** p 是不是 TS-only 投影在歷史副檔名下的同名檔（不是投影，consumer 自寫）。 */
+export const isTsOnlyLegacyAlias = (p) => TS_ONLY_LEGACY_ALIAS_RE.test(p)
+
 export const isLockedProjectionPath = (p) => {
   if (CURSOR_OWNED_USER_RE.test(p)) return false
+  if (CONSUMER_AUTHORED_SKILL_RE.test(p)) return false
+  if (isTsOnlyLegacyAlias(p)) return false
   return LOCKED_PROJECTION_RE.test(p)
 }
 
@@ -256,6 +289,7 @@ const CLADE_OWN_SOURCE_RE = new RegExp(
       // json-unknown.ts 源檔在 vendor/scripts/lib/；LOCKED_PROJECTION_RE 為
       // consumer dest 加了同路徑之後，沒有這一列 clade home 會把自己的源當投影。
       String.raw`vendor/scripts/lib/json-unknown\.ts$`,
+      String.raw`vendor/scripts/lib/review-rules-managed-baseline\.ts$`,
       // 同上：locked-projection.ts 源檔在 vendor/scripts/，consumer dest 同路徑。
       String.raw`vendor/scripts/locked-projection\.ts$`,
       // 同上：clade home 的 vendor/scripts/worktree-db/ 是源檔。只加 LOCKED 那列而漏掉
@@ -428,6 +462,8 @@ function isClaudeMdBannerOnly(repoRoot) {
  */
 export function isLockedProjectionPathFor(repoRoot, p) {
   if (CURSOR_OWNED_USER_RE.test(p)) return false
+  if (CONSUMER_AUTHORED_SKILL_RE.test(p)) return false
+  if (isTsOnlyLegacyAlias(p)) return false
   // sync-rules only owns top-level .claude/rules/*.md; local/ is consumer-owned
   // in every repo. Keep it in the bare regex for projection-universe checks.
   if (p.startsWith('.claude/rules/local/')) return false
@@ -548,6 +584,8 @@ const entryAtRevCache = new Map()
 
 function isLockedProjectionPathAtUncached(repoRoot, base, head, p) {
   if (CURSOR_OWNED_USER_RE.test(p)) return false
+  if (CONSUMER_AUTHORED_SKILL_RE.test(p)) return false
+  if (isTsOnlyLegacyAlias(p)) return false
   if (p.startsWith('.claude/rules/local/')) return false
   if (CLADE_OWN_SOURCE_RE.test(p)) {
     const at = [isCladeSourceCommit(repoRoot, base), isCladeSourceCommit(repoRoot, head)]

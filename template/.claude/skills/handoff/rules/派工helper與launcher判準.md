@@ -2,7 +2,7 @@
 
 ## 3. 只走 canonical helper
 
-唯一 transport 入口是 `vendor/scripts/herdr-session-handoff.ts`。**NEVER** 在 skill 內自行執行 `herdr workspace create`、`herdr tab create`、`herdr agent start` 或 `herdr agent prompt`——那會繞過 durable ownership、session correlation 與 pane 回收契約。
+唯一 transport 入口是 `vendor/scripts/herdr-session-handoff.ts`。**NEVER** 在 skill 內自行執行 `herdr workspace create`、`herdr tab create`、`herdr agent start` 或 `herdr agent prompt`——那會繞過 durable ownership、session correlation 與 pane 回收契約。worker 為測試自己開 AI CLI pane（agy、devin、codex、Claude）前，MUST 先跑 `node vendor/scripts/cli-workspace-trust.ts seed --agent <agy|devin|codex|claude> --cwd <dir>`（Claude pane 用的不是預設 `cc` profile 時加 `--launcher <ccN>`，對到該 pane 實際的 `.claude-N` 設定目錄，否則 seed 回 `seeded` 寫的是 `cc` 的信任、該 pane 仍會停在畫面；exit 3＝該目錄不在 `~/.config/clade/claude-workspace-trust.json` 授權內、CLI 會停在資料夾信任畫面：改把測試目錄開在授權 repo／worktree 內，例如 `mktemp -d -p <worktree>/.clade`；scratchpad 與 /tmp 不在授權內，NEVER 為此信任家目錄或自行放寬政策）。
 
 **每一次** dispatch **MUST** 帶任務描述性 `--label`：**三種 topology（split／tab／workspace）都命名 pane**，建 Tab／workspace 時額外命名該 Tab／workspace。**NEVER** 只給 repo 名或倚賴預設值——同一 repo 派出去的多個 session 在 UI 與 patrol 輸出裡會完全無法分辨，而 `fanout` 一次就派 N 個，這件事在 fanout 下不是不便而是致命。helper 缺 label 直接回 `usage_error`，不建立任何東西。
 

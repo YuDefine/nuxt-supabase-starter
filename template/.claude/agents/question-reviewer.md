@@ -1,6 +1,6 @@
 ---
 name: question-reviewer
-description: '唯讀對外提問審查席的 fallback（Claude Opus 5.5・xhigh；預設席是 `question-reviewer-fable`，Fable admission 不過或執行中出錯時才派本席）——reply-article 待確認頁發佈前、notion-hub 決策題建票前由它們指名派。NOT for code review（commit-0a-reviewer）、方案裁決（opus-advisor）、對話 Qn 題。'
+description: '唯讀對外提問審查 fallback（Opus 5.5・xhigh）：question-reviewer-fable admission 不過或出錯才派。NOT for code review、方案裁決、對話 Qn 題。'
 tools: Read, Grep, Glob
 model: opus
 effort: xhigh

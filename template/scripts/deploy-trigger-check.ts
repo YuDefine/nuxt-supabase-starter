@@ -59,6 +59,9 @@ interface Node {
 
 /** Filename / workflow-name shapes that mark a workflow as deploying. */
 const DEPLOY_RE = /deploy|release|publish/i
+/** Whole-word deploy/release/publish scan for workflow text (avoids false positives like `PUBLISHABLE_KEY`). */
+const DEPLOY_WORD_RE =
+  /(?:^|[^A-Za-z])(?:deploy(?:s|ed|ing|ment|ments)?|release(?:s|d)?|releasing|publish(?:es|ed|ing)?)(?=$|[^A-Za-z])/i
 /**
  * ...and shapes that mark it as deploying somewhere other than production.
  * Production is the only environment `deployTrigger` describes, so a repo with
@@ -180,7 +183,9 @@ export function refineByProductionJobs(
   classes: DeployTriggerClass[],
 ): DeployTriggerClass[] {
   const automatic = classes.filter((k) => k !== 'manual')
-  if (automatic.length < 2) return classes
+  const on = findOnNode(raw)
+  const hasDispatch = on !== null && eventNames(on).has('workflow_dispatch')
+  if (automatic.length < 2 && !(automatic.length === 1 && hasDispatch)) return classes
 
   const jobs = parseJobs(raw)
   const isNonProd = (j: JobInfo) =>
@@ -194,24 +199,31 @@ export function refineByProductionJobs(
   const admitted = new Set<DeployTriggerClass>()
   for (const job of production) {
     const gate = refsAdmittedBy(job.ifExpr)
-    if (gate === null) return classes
-    for (const k of gate) admitted.add(k)
+    if (gate !== null) {
+      for (const k of gate) admitted.add(k)
+    } else if (hasDispatch && isDispatchOnlyIfExpr(job.ifExpr)) {
+      admitted.add('manual')
+    } else {
+      return classes
+    }
   }
   const refined = classes.filter((k) => k === 'manual' || admitted.has(k))
-  // The job gate and `on:` share no automatic trigger: one of the two reads is
+  if (refined.some((k) => k !== 'manual')) return refined
+  // Production jobs only admit manual dispatch (e.g. `push: main` runs staging, while `production`
+  // job requires `github.event_name == 'workflow_dispatch'`).
+  if (hasDispatch && admitted.has('manual')) return ['manual']
+  // The job gate and `on:` share no trigger: one of the two reads is
   // wrong, and dropping to `manual` / `none` would hide that.
-  if (!refined.some((k) => k !== 'manual')) return classes
-  return refined
+  return classes
 }
 
 /**
  * The automatic triggers an `if:` admits, or null when it cannot be read as an
- * allow-list. The expression must be `||` branches of `&&` conjuncts, and every
- * conjunct must be one of the atoms `readAtom` knows — anything else (a negation
- * in any spelling: `!`, `!=`, `== false`, `== 0`; another function over the ref;
- * a nested `||`) makes the whole gate unread. Each branch must test a positive
- * ref or be explicitly gated on `workflow_dispatch`: a branch without either
- * could admit any event.
+ * allow-list (or admits only manual dispatch). The expression must be `||` branches of `&&`
+ * conjuncts, and every conjunct must be one of the atoms `readAtom` knows — anything else (a
+ * negation in any spelling: `!`, `!=`, `== false`, `== 0`; another function over the ref; a nested
+ * `||`) makes the whole gate unread. Each branch must test a positive ref or be explicitly gated on
+ * `workflow_dispatch`: a branch without either could admit any event.
  */
 export function refsAdmittedBy(expr: string | null): DeployTriggerClass[] | null {
   if (!expr) return null
@@ -224,17 +236,43 @@ export function refsAdmittedBy(expr: string | null): DeployTriggerClass[] | null
     const conjuncts = splitTopLevel(branch, '&&')
     if (conjuncts === null) return null
     let gated = false
+    let branchDispatch = false
+    const branchRefs = new Set<DeployTriggerClass>()
     for (const conjunct of conjuncts) {
       const atom = readAtom(conjunct)
       if (atom === null) return null
       if (atom.kind === 'ref') {
-        out.add(atom.trigger)
+        branchRefs.add(atom.trigger)
         gated = true
-      } else if (atom.kind === 'dispatch') gated = true
+      } else if (atom.kind === 'dispatch') {
+        branchDispatch = true
+        gated = true
+      }
     }
     if (!gated) return null
+    if (!branchDispatch) for (const r of branchRefs) out.add(r)
   }
   return out.size > 0 ? [...out] : null
+}
+
+/** True when every `||` branch consists solely of known atoms and requires `workflow_dispatch`. */
+function isDispatchOnlyIfExpr(expr: string | null): boolean {
+  if (!expr) return false
+  const body = expr.replace(/^\s*\$\{\{/, '').replace(/\}\}\s*$/, '')
+  const branches = splitTopLevel(body, '||')
+  if (!branches || branches.length === 0) return false
+  for (const branch of branches) {
+    const conjuncts = splitTopLevel(branch, '&&')
+    if (!conjuncts || conjuncts.length === 0) return false
+    let hasDispatch = false
+    for (const conjunct of conjuncts) {
+      const atom = readAtom(conjunct)
+      if (atom === null) return false
+      if (atom.kind === 'dispatch') hasDispatch = true
+    }
+    if (!hasDispatch) return false
+  }
+  return true
 }
 
 type Atom =
@@ -249,7 +287,10 @@ const REF_NAME_EQ = eq(String.raw`github\.ref_name`)
 const EVENT_EQ = eq(String.raw`github\.event_name`)
 // Conjuncts that only narrow and never mention the ref.
 const NEUTRAL_EQ = eq(String.raw`(?:github\.event\.inputs|inputs)\.[A-Za-z_][\w-]*`)
+const NEUTRAL_BOOL = /^(?:github\.event\.inputs|inputs)\.[A-Za-z_][\w-]*$/
 const TAG_PREFIX = new RegExp(String.raw`^startsWith\(\s*github\.ref\s*,\s*${LIT}\s*\)$`)
+const REF_TYPE_EQ = eq(String.raw`github\.ref_type`)
+const NON_PUSH_EVENTS = new Set(['workflow_dispatch', 'workflow_call', 'schedule', 'release'])
 
 /** One `&&` conjunct, or null when it is not an exact known form. */
 function readAtom(raw: string): Atom | null {
@@ -272,8 +313,118 @@ function readAtom(raw: string): Atom | null {
   if (m) return m[1].startsWith('refs/tags/') ? { kind: 'ref', trigger: 'tag-v' } : null
   m = EVENT_EQ.exec(text)
   if (m) return (m[1] ?? m[2]) === 'workflow_dispatch' ? { kind: 'dispatch' } : { kind: 'neutral' }
-  if (NEUTRAL_EQ.test(text)) return { kind: 'neutral' }
+  if (NEUTRAL_EQ.test(text) || NEUTRAL_BOOL.test(text)) return { kind: 'neutral' }
   return null
+}
+
+/**
+ * True only when a job `if:` expression provably evaluates to false on a branch `push` event:
+ * every top-level `||` branch contains an explicit positive conjunct requiring a non-push event
+ * (`workflow_dispatch`, `workflow_call`, `schedule`, `release`) or a tag ref. Fail-closed: any
+ * unreadable or unguarded branch returns false (the job stays included).
+ */
+export function isNonPushOnlyIfExpr(expr: string | null): boolean {
+  if (!expr) return false
+  const body = expr.replace(/^\s*\$\{\{/, '').replace(/\}\}\s*$/, '')
+  const branches = splitTopLevel(body, '||')
+  if (!branches || branches.length === 0) return false
+  for (const branch of branches) {
+    const conjuncts = splitTopLevel(branch, '&&')
+    if (!conjuncts || conjuncts.length === 0) return false
+    const excludesPush = conjuncts.some((c) => {
+      const t = c.trim()
+      const ev = EVENT_EQ.exec(t)
+      if (ev && NON_PUSH_EVENTS.has(ev[1] ?? ev[2])) return true
+      const tag = TAG_PREFIX.exec(t)
+      if (tag && tag[1].startsWith('refs/tags/')) return true
+      const rt = REF_TYPE_EQ.exec(t)
+      if (rt && (rt[1] ?? rt[2]) === 'tag') return true
+      return false
+    })
+    if (!excludesPush) return false
+  }
+  return true
+}
+
+/**
+ * For a workflow reached solely via branch push (not `pull_request: [closed]` or `check_suite` etc.),
+ * blank out job blocks whose job-level `if:` provably never runs on a branch push (e.g. a manual
+ * `workflow_dispatch`-only production job sitting beside a push-main staging job).
+ */
+function stripUnreachablePushJobs(raw: string): string {
+  const on = findOnNode(raw)
+  if (!on) return raw
+  const events = eventNames(on)
+  if (ALWAYS_REACHABLE_EVENTS.some((e) => events.has(e))) return raw
+  for (const key of ['pull_request', 'pull_request_target']) {
+    const pr = childNamed(on, key)
+    if (pr && listValues(pr, 'types')?.includes('closed')) return raw
+  }
+
+  const lines = normalizeEol(raw).split('\n')
+  const start = lines.findIndex((l) => /^jobs:\s*$/.test(l))
+  if (start === -1) return raw
+  const indentOf = (l: string) => l.length - l.trimStart().length
+  const meaningful = (l: string) => l.trim() !== '' && !/^\s*#/.test(l)
+
+  const spans: { from: number; to: number; info: JobInfo }[] = []
+  let jobIndent = -1
+  let cur: { from: number; info: JobInfo; bodyLines: string[] } | null = null
+  const flush = (endIdx: number) => {
+    if (cur) spans.push({ from: cur.from, to: endIdx, info: fillJob(cur.info, cur.bodyLines) })
+  }
+  let jobsEnd = lines.length
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i]
+    if (!meaningful(line)) {
+      if (cur) cur.bodyLines.push(line)
+      continue
+    }
+    const indent = indentOf(line)
+    if (indent === 0) {
+      jobsEnd = i
+      break
+    }
+    if (jobIndent === -1) jobIndent = indent
+    if (indent === jobIndent) {
+      flush(i)
+      const id = splitKey(line.trim())?.key ?? line.trim()
+      cur = {
+        from: i,
+        info: { id, name: null, environment: null, ifExpr: null, hasPermissions: false },
+        bodyLines: [],
+      }
+    } else if (cur) {
+      cur.bodyLines.push(line)
+    }
+  }
+  flush(jobsEnd)
+
+  const toBlank = spans.filter((s) => isNonPushOnlyIfExpr(s.info.ifExpr))
+  if (toBlank.length === 0) return raw
+  const out = lines.slice()
+  for (const s of toBlank) {
+    for (let i = s.from; i < s.to; i++) out[i] = ''
+  }
+  // When manual/dispatch-only jobs were stripped for push-only analysis, also blank out the
+  // `on.workflow_dispatch:` input schema block so a dispatch input named `production:` does not
+  // trip the push-reachable staging text scan.
+  const onIdx = lines.findIndex((l) => /^(?:on|'on'|"on"):/.test(l))
+  if (onIdx !== -1) {
+    for (let i = onIdx + 1; i < lines.length; i++) {
+      if (lines[i].trim() !== '' && !/^\s/.test(lines[i])) break
+      if (/^[ \t]+workflow_dispatch[ \t]*:/.test(lines[i])) {
+        const wdIndent = indentOf(lines[i])
+        out[i] = ''
+        for (let j = i + 1; j < lines.length; j++) {
+          if (lines[j].trim() !== '' && indentOf(lines[j]) <= wdIndent) break
+          out[j] = ''
+        }
+        break
+      }
+    }
+  }
+  return out.join('\n')
 }
 
 /**
@@ -703,6 +854,10 @@ export interface ScopeFile {
   /** Repo-relative path (`.github/actions/x/action.yml`) or workflow basename. */
   path: string
   raw: string
+  /** The file exists but its content is not what the runner executes (a symlink): the action reads as unreadable. */
+  opaque?: boolean
+  /** A non-manifest file under a non-root local action scan dir (a script the composite runs): read as text, never parsed as YAML. */
+  script?: boolean
 }
 
 /** The `deploy` block of `.claude/consumer-meta.json`, as far as the scope check reads it. */
@@ -714,7 +869,7 @@ export interface DeclaredDeploy {
 }
 
 export interface MainPushScopeOptions {
-  /** `.github/actions/**` action files. Absent ⇒ any local `uses: ./.github/actions/…` is unreadable ⇒ production. */
+  /** Local action files: root/package `.github/actions/**` plus any other local `uses: ./<dir>` target collected from the workflows. A called action not listed here is unreadable ⇒ production. */
   actions?: ScopeFile[]
   /** Base-tip `deploy` block: its declared values are a floor, never a ceiling. */
   deploy?: DeclaredDeploy | null
@@ -722,6 +877,8 @@ export interface MainPushScopeOptions {
   applyFloor?: boolean
   /** Branch the PR merges into; unknown ⇒ both `main` and `master` are tried. */
   branch?: string
+  /** Optional list of repo-relative paths changed by the PR; when non-empty, `on.push.paths`/`paths-ignore` filters are evaluated against it. */
+  changedFiles?: string[]
 }
 
 /** A declaration can only raise the scope: the PR (or the consumer) cannot talk its way down. */
@@ -759,7 +916,7 @@ function stripLineComment(line: string): string {
 
 /** For text scans only (keyword/command hits); capability scans read the raw text, comments included. */
 function stripComments(raw: string): string {
-  return raw.split('\n').map(stripLineComment).join('\n')
+  return normalizeEol(raw).split('\n').map(stripLineComment).join('\n')
 }
 
 function workflowNameOf(file: string, raw: string): string {
@@ -775,8 +932,13 @@ function globToRegExp(pattern: string): RegExp | null {
     const ch = pattern[i]
     if (ch === '*') {
       if (pattern[i + 1] === '*') {
-        out += '.*'
-        i++
+        if (pattern[i + 2] === '/') {
+          out += '(?:.*/)?'
+          i += 2
+        } else {
+          out += '.*'
+          i++
+        }
       } else out += '[^/]*'
     } else if (ch === '?' || ch === '+') out += ch
     else if (ch === '[') {
@@ -834,7 +996,21 @@ const ALWAYS_REACHABLE_EVENTS = [
   'repository_dispatch',
 ]
 
-function workflowReach(raw: string, candidates: string[]): WorkflowReach {
+/** Does a `paths`/`paths-ignore` pair admit any of `changedFiles`? Unknown/empty/unreadable ⇒ true (fail-closed). */
+function pathsAdmit(node: Node, changedFiles: string[] | undefined): boolean {
+  if (!changedFiles || changedFiles.length === 0) return true
+  const paths = listValuesQuoted(node, 'paths')
+  const ignore = listValuesQuoted(node, 'paths-ignore')
+  if ((paths !== null && paths.length === 0) || (ignore !== null && ignore.length === 0))
+    return true
+  if (paths === null && ignore === null) return true
+  return changedFiles.some((f) => {
+    if (paths !== null) return filterAdmits(paths, f) !== false
+    return filterAdmits(ignore ?? [], f) !== true
+  })
+}
+
+function workflowReach(raw: string, candidates: string[], changedFiles?: string[]): WorkflowReach {
   const on = findOnNode(raw)
   // A trigger block this parser cannot read must not read as "never fires".
   const flowMap = (v: string) => /\{\s*[^}\s]/.test(v) // `{}` (no filters) is fine; `{ branches: … }` is not parsed
@@ -848,7 +1024,12 @@ function workflowReach(raw: string, candidates: string[]): WorkflowReach {
     const filtered = !!push && (hasChild(push, 'branches') || hasChild(push, 'branches-ignore'))
     const tagsOnly =
       !!push && !filtered && (hasChild(push, 'tags') || hasChild(push, 'tags-ignore'))
-    if (!tagsOnly && (!push || !filtered || branchesAdmit(push, candidates))) direct = true
+    if (
+      !tagsOnly &&
+      (!push || !filtered || branchesAdmit(push, candidates)) &&
+      (!push || pathsAdmit(push, changedFiles))
+    )
+      direct = true
   }
 
   // A merged PR fires `pull_request: closed` workflows just as a push does.
@@ -869,8 +1050,12 @@ function workflowReach(raw: string, candidates: string[]): WorkflowReach {
 }
 
 /** Least fixed point: a chained `workflow_run` is reachable only when its upstream is. */
-function reachableWorkflows(files: { file: string; raw: string }[], candidates: string[]) {
-  const reach = files.map((f) => workflowReach(f.raw, candidates))
+function reachableWorkflows(
+  files: { file: string; raw: string }[],
+  candidates: string[],
+  changedFiles?: string[],
+) {
+  const reach = files.map((f) => workflowReach(f.raw, candidates, changedFiles))
   const names = files.map((f) => workflowNameOf(f.file, f.raw))
   const reachable = reach.map((r) => r.direct)
   for (let changed = true; changed;) {
@@ -892,38 +1077,203 @@ function reachableWorkflows(files: { file: string; raw: string }[], candidates: 
 
 // ── closure: the workflow plus everything it calls from this tree ────────
 
-const LOCAL_USES_RE = /^\s*(?:-\s+)?uses:\s*['"]?(\.[^\s'"#]*)/gm
+/** CRLF／CR → LF: every reader (manifest check, comment stripping, scans) must see the same line breaks. */
+const normalizeEol = (raw: string) => raw.replace(/\r\n?/g, '\n')
+
+/** Block scalar header (`key: |`／`- >-`): the body lines that follow are text, not YAML structure. */
+const BLOCK_SCALAR_HEAD_RE =
+  /(?::|^[ \t]*(?:[-?][ \t]+)+)[ \t]+(?:[!&][^\s]*[ \t]+)*[|>][-+0-9]*[ \t]*$/
+/** The indicator alone on the line after its key (`run:` ⏎ `  |`). */
+const LONE_BLOCK_INDICATOR_RE = /^[ \t]+(?:[!&][^\s]*[ \t]+)*[|>][-+0-9]*[ \t]*$/
+
+/** Replace every block-scalar body (a `run: |` script, a heredoc) with blank lines. */
+function blankBlockScalars(lines: string[]): string[] {
+  const out = lines.slice()
+  for (let i = 0; i < lines.length; i++) {
+    const line = stripLineComment(lines[i])
+    const lone = LONE_BLOCK_INDICATOR_RE.test(line)
+    if (!lone && !BLOCK_SCALAR_HEAD_RE.test(line)) continue
+    // the owning key sits after any `- `／`? ` sequence markers; body lines must be indented past it
+    const keyCol = /^[ \t]*(?:[-?][ \t]+)*/.exec(line)?.[0].length ?? 0
+    const headIndent = /^[ \t]*/.exec(line)?.[0].length ?? 0
+    let limit = /^[ \t]*[-?][ \t]+/.test(line) && !/:/.test(line) ? headIndent : keyCol
+    if (lone) {
+      // the key is on the previous non-blank line; the body only has to be indented past that key
+      let k = i - 1
+      while (k >= 0 && stripLineComment(lines[k]).trim() === '') k--
+      limit = k >= 0 ? (/^[ \t]*(?:[-?][ \t]+)*/.exec(lines[k])?.[0].length ?? 0) : 0
+    }
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j].trim() !== '' && (/^[ \t]*/.exec(lines[j])?.[0].length ?? 0) <= limit) break
+      out[j] = ''
+      i = j
+    }
+  }
+  return out
+}
+
+/**
+ * Whitelist: a call is only read when its line is exactly `[- ]uses: <path>` with a plain or simple-quoted
+ * scalar on the same line. Any other line that mentions `uses` (flow map, explicit／alias／tag key, next-line
+ * value, block scalar, adjacent colon) or spells a key with an escape makes the file opaque ⇒ production.
+ */
+const STANDARD_USES_RE =
+  /^[ \t]*(?:-[ \t]+)*uses[ \t]*:[ \t]+(?:"([^"\\\n]*)"|'([^'\n]*)'|([^\s#|>&*!'"{[\]%@\x60?-][^\n]*?))[ \t]*$/u
+/** Lines that can spell a `uses` key without writing the word: quoted key with an escape, alias key, explicit key. */
+const DISGUISED_KEY_RE =
+  /"(?:[^"\\\n]|\\.)*\\(?:[^"\\\n]|\\.)*"[ \t]*:|(?:^|[\s[{,])\*[^\s,\]}]+[ \t]*:|^[ \t]*(?:-[ \t]+)*\?(?:[ \t]|$)/u
+/**
+ * Single-line non-`uses` mapping property whose value is a complete quoted scalar (no double-quoted
+ * escapes, no flow collection): prose such as `description: '... uses the merge-base ...'` cannot
+ * introduce a YAML `uses:` key.
+ */
+const SAFE_QUOTED_SCALAR_PROP_RE =
+  /^[ \t]*(?:-[ \t]+)*(?!uses\b)[A-Za-z_][\w-]*[ \t]*:[ \t]+(?:"[^"\\\n]*"|'(?:[^'\n]|'')*')[ \t]*$/iu
+
+interface UsesScan {
+  /** Values that start with `.` (local calls), as written. */
+  targets: string[]
+  /** Some `uses` whose value cannot be read off the text (any line outside the whitelist form). */
+  opaque: boolean
+  /** The text with every `uses` value removed (comments stripped): what the steps run besides calling actions. */
+  rest: string
+}
+
+/** Every `uses` of a workflow／action file: the value, or that it cannot be read. Block-scalar bodies are text, not calls. */
+function scanUses(raw: string): UsesScan {
+  const targets: string[] = []
+  let opaque = false
+  const original = normalizeEol(raw).split('\n')
+  const lines = blankBlockScalars(original)
+  const rest = original.map((orig, idx) => {
+    const line = stripLineComment(lines[idx])
+    if (line === '') return stripLineComment(orig)
+    const m = STANDARD_USES_RE.exec(line)
+    if (m) {
+      const value = (m[1] ?? m[2] ?? m[3]).trim()
+      if (value.startsWith('.')) {
+        // a local path with flow punctuation is not one the closure walk can follow
+        if (/[,}\]]/u.test(value)) opaque = true
+        else targets.push(value)
+      }
+      return line.slice(0, line.indexOf(':', line.indexOf('uses')) + 1)
+    }
+    if (SAFE_QUOTED_SCALAR_PROP_RE.test(line)) return line
+    if (/\buses\b/iu.test(line) || DISGUISED_KEY_RE.test(line)) opaque = true
+    return line
+  })
+  return { targets, opaque, rest: rest.join('\n') }
+}
+
+const localTarget = (spec: string) => spec.replace(/^\.\//, '').replace(/\/+$/, '')
+/** `.github/actions/…` at the repo root or under a package dir; `.`／`..` segments never match. */
+const ACTION_ROOT_RE = /^((?:(?!\.{1,2}\/)[^/]+\/)*?\.github\/actions)\//
+
+/** Whether a local uses target can safely be read as a repo-relative path (`..`／`.`／empty segments stay unreadable). */
+function safeLocalTarget(target: string): boolean {
+  return (
+    target !== '' &&
+    !target.startsWith('/') &&
+    target.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..')
+  )
+}
+
+/**
+ * Directory to scan for one local action target. A `<dir>/.github/actions` target shares its package-level
+ * actions root (scripts there may be invoked across sibling actions); any other valid local action uses its
+ * own directory, so monorepo actions outside `.github/actions` are expanded instead of misread as production.
+ */
+function actionScanRoot(target: string): string | undefined {
+  if (target.startsWith('.github/workflows/') || !safeLocalTarget(target)) return undefined
+  return ACTION_ROOT_RE.exec(target)?.[1] ?? target
+}
+
+/**
+ * Non-root local action directories that any of `raws` calls with a local `uses:`. The root `.github/actions`
+ * is always read, so it is not listed; reusable workflows are not action directories either.
+ */
+export function localActionRoots(raws: string[]): string[] {
+  const roots = new Set<string>()
+  for (const raw of raws)
+    for (const spec of scanUses(raw).targets) {
+      const root = actionScanRoot(localTarget(spec))
+      if (root && root !== '.github/actions') roots.add(root)
+    }
+  return [...roots].toSorted()
+}
+
+/**
+ * An action's manifest the way the runner picks it: `action.yml` before `action.yaml`, whichever
+ * Git lists first. Undefined when neither is there.
+ */
+function manifestOf(actions: ScopeFile[], dir: string): ScopeFile | undefined {
+  return (
+    actions.find((a) => a.path === `${dir}/action.yml`) ??
+    actions.find((a) => a.path === `${dir}/action.yaml`)
+  )
+}
+
+/**
+ * Whether the manifest alone says what an action runs. Only `using: composite` does: node／docker actions
+ * run code the manifest merely points at. Scripts belonging to non-root local action scan dirs are read
+ * separately by the closure; root `.github/actions` scripts remain covered by the subtree fingerprint only.
+ */
+function manifestIsComplete(raw: string): boolean {
+  const plain = stripComments(raw)
+  const runs = /^['"]?runs['"]?[ \t]*:[ \t]*\n((?:[ \t]+\S.*\n?|[ \t]*\n)*)/m.exec(plain)
+  const using = runs ? /^[ \t]+['"]?using['"]?[ \t]*:[ \t]*['"]?([^\s'"]+)/m.exec(runs[1]) : null
+  return using?.[1] === 'composite'
+}
 
 function closureOf(
   wf: { file: string; raw: string },
   files: { file: string; raw: string }[],
   actions: ScopeFile[],
-): { text: string; unreadable: boolean } {
+): { text: string; scripts: string; unreadable: boolean } {
   const seen = new Set<string>([`.github/workflows/${wf.file}`])
-  const parts = [wf.raw]
-  let unreadable = false
+  const parts = [normalizeEol(wf.raw)]
+  const scripts: string[] = []
+  let unreadable = scanUses(wf.raw).opaque
   const queue = [wf.raw]
   while (queue.length > 0) {
     const raw = queue.pop() ?? ''
-    for (const m of raw.matchAll(LOCAL_USES_RE)) {
-      const target = m[1].replace(/^\.\//, '').replace(/\/+$/, '')
+    for (const spec of scanUses(raw).targets) {
+      const target = localTarget(spec)
       if (seen.has(target)) continue
       seen.add(target)
       let found: string | undefined
       if (target.startsWith('.github/workflows/'))
         found = files.find((f) => `.github/workflows/${f.file}` === target)?.raw
-      else if (target.startsWith('.github/actions/'))
-        found = actions.find(
-          (a) => a.path === `${target}/action.yml` || a.path === `${target}/action.yaml`,
-        )?.raw
-      if (found === undefined) unreadable = true
       else {
-        parts.push(found)
+        // Every other local uses is an action directory: not just root/package `.github/actions`, but also
+        // monorepo paths such as `./template/.github/actions/x` or `./tools/build`.
+        const manifest = manifestOf(actions, target)
+        if (manifest && !manifest.opaque && manifestIsComplete(manifest.raw)) found = manifest.raw
+        // A non-root action's scripts are read too (what the manifest runs may live anywhere under its scan
+        // root); the root actions' scripts are covered by the subtree fingerprint only. Scripts stay separate
+        // from YAML text so the broad deploy/release/publish word rule does not misread shell output text.
+        const scanRoot = actionScanRoot(target)
+        if (
+          found !== undefined &&
+          scanRoot &&
+          scanRoot !== '.github/actions' &&
+          !seen.has(`${scanRoot}/`)
+        ) {
+          seen.add(`${scanRoot}/`)
+          for (const sc of actions.filter((a) => a.script && a.path.startsWith(`${scanRoot}/`))) {
+            if (sc.opaque) unreadable = true
+            else scripts.push(normalizeEol(sc.raw))
+          }
+        }
+      }
+      if (found === undefined || scanUses(found).opaque) unreadable = true
+      if (found !== undefined) {
+        parts.push(normalizeEol(found))
         queue.push(found)
       }
     }
   }
-  return { text: parts.join('\n'), unreadable }
+  return { text: parts.join('\n'), scripts: scripts.join('\n'), unreadable }
 }
 
 // ── capability facts, read off raw text (comments included: errors go strict) ─
@@ -1126,7 +1476,9 @@ function workflowScope(
   actions: ScopeFile[],
   trustNonProdCreds: boolean,
 ): Omit<WorkflowScopeVerdict, 'file'> {
-  const { text, unreadable } = closureOf(wf, files, actions)
+  const effectiveRaw = stripUnreachablePushJobs(wf.raw)
+  const effectiveWf = effectiveRaw === wf.raw ? wf : { file: wf.file, raw: effectiveRaw }
+  const { text, scripts, unreadable } = closureOf(effectiveWf, files, actions)
   const runner = runnerClass(text)
   const verdict = (scope: MainPushScope, basis: string) => ({
     scope,
@@ -1137,10 +1489,12 @@ function workflowScope(
   // An expression `runs-on:` can pick any runner, the production host included: no verdict below holds.
   if (runner === 'dynamic') return verdict('production', 'dynamic or empty runs-on')
   const plain = stripComments(text)
-  const cmd = DEPLOY_CMD_RE.test(plain)
-  const word = DEPLOY_RE.test(plain)
+  // Scripts of non-root local actions are scanned for deployment/host commands without stripping comments
+  // (fail-closed); the broad deploy/release/publish word rule stays limited to YAML text.
+  const cmd = DEPLOY_CMD_RE.test(plain) || DEPLOY_CMD_RE.test(scripts)
+  const word = DEPLOY_WORD_RE.test(plain)
   // On a shared host, service/database commands act on what that host runs — possibly production.
-  const hostCmd = runner === 'shared' && HOST_CMD_RE.test(plain)
+  const hostCmd = runner === 'shared' && (HOST_CMD_RE.test(plain) || HOST_CMD_RE.test(scripts))
   // Staging name and non-prod secrets do not downgrade a deploy on the real host: service control
   // anywhere on a shared runner, and any host command (docker exec, psql, docker run --network host)
   // on a runner that may be a persistent host (labels that do not rule it out). Whether a container
@@ -1149,14 +1503,16 @@ function workflowScope(
   // persistent host (`<client-a>-selfhosted`), where `runnerSharedWithProduction` carries the risk.
   const hostBlocksStaging =
     runner === 'shared' &&
-    (SERVICE_CTL_CMD_RE.test(plain) || (onPersistentHost(text) && HOST_CMD_RE.test(plain)))
+    (SERVICE_CTL_CMD_RE.test(plain) ||
+      SERVICE_CTL_CMD_RE.test(scripts) ||
+      (onPersistentHost(text) && (HOST_CMD_RE.test(plain) || HOST_CMD_RE.test(scripts))))
   const { names, dynamic } = secretNames(text)
   const envs = environmentsOf(text)
   const envProd = envs.some((e) => e === null || !NONPROD_NAME_RE.test(e))
 
-  const jobs = parseJobs(wf.raw)
+  const jobs = parseJobs(effectiveRaw)
   const declared =
-    /^permissions:/m.test(wf.raw) || (jobs.length > 0 && jobs.every((j) => j.hasPermissions))
+    /^permissions:/m.test(effectiveRaw) || (jobs.length > 0 && jobs.every((j) => j.hasPermissions))
   const tokenSafe = !dynamic && !permissionsEscalate(text)
   const benignOnly = [...names].every((n) => BENIGN_SECRET_RE.test(n))
   const nonProdOnly = [...names].every(
@@ -1179,7 +1535,7 @@ function workflowScope(
     // The file's own text only: composite actions shared with the production workflow
     // legitimately say "production" (descriptions, case labels); their credentials are
     // already bounded by the closure-wide secret/environment checks above.
-    !/\b(?:prod|production|live)\b/i.test(stripComments(wf.raw)) &&
+    !/\b(?:prod|production|live)\b/i.test(stripComments(effectiveRaw)) &&
     !/\b(?:deployments|pages):\s*write\b/.test(text)
   if (staging) return verdict('staging-only', 'staging name, non-prod secrets/environment only')
   if (envProd) return verdict('production', 'environment: production (or dynamic environment)')
@@ -1227,7 +1583,7 @@ export function reachableScopes(
   const candidates = opts.branch ? [opts.branch] : [...MAIN_BRANCHES]
   const actions = opts.actions ?? []
   const trust = nonProdCredsTrusted(opts.deploy)
-  return reachableWorkflows(files, candidates).map((wf) => ({
+  return reachableWorkflows(files, candidates, opts.changedFiles).map((wf) => ({
     file: wf.file,
     ...workflowScope(wf, files, actions, trust),
   }))
@@ -1260,23 +1616,57 @@ function workflowsAtRef(
   return files
 }
 
-/** `git ls-tree -r --name-only <ref> -- .github/actions`＋`git show`：只收 action.yml／action.yaml；讀不到 → null。 */
-function actionsAtRef(repoDir: string, ref: string, git: DeployScopeGit): ScopeFile[] | null {
-  const list = git(repoDir, ['ls-tree', '-r', '--name-only', '-z', ref, '--', '.github/actions'])
-  if (list.status !== 0) return null
-  const out: ScopeFile[] = []
-  for (const path of list.stdout.split('\0').filter((x) => /(?:^|\/)action\.ya?ml$/u.test(x))) {
-    const raw = git(repoDir, ['show', `${ref}:${path}`])
-    if (raw.status !== 0) return null
-    out.push({ path, raw: raw.stdout })
+/**
+ * `.github/actions`（含 workflow／action 實際呼叫到的巢狀 package 版本）與其他本地 action 目錄底下的
+ * action.yml／action.yaml；`git ls-tree -r`＋`git show`，讀不到 → null。`roots` 回傳讀過的非根目錄，供子樹指紋一起比對。
+ */
+function actionsAtRef(
+  repoDir: string,
+  ref: string,
+  files: { raw: string }[],
+  git: DeployScopeGit,
+): { actions: ScopeFile[]; roots: string[] } | null {
+  const actions: ScopeFile[] = []
+  const roots: string[] = []
+  const queue = ['.github/actions', ...localActionRoots(files.map((f) => f.raw))]
+  for (let i = 0; i < queue.length; i++) {
+    const root = queue[i]
+    // 長格式 `<mode> <type> <oid>\t<path>`：要看 mode 才分得出 symlink（`git show` 對它只回連結目標）
+    const list = git(repoDir, ['ls-tree', '-r', '-z', ref, '--', root])
+    if (list.status !== 0) return null
+    const found: ScopeFile[] = []
+    for (const entry of list.stdout.split('\0')) {
+      const m = /^(\d+) \S+ \S+\t([^]*)$/u.exec(entry)
+      if (!m) continue
+      const manifest = /(?:^|\/)action\.ya?ml$/u.test(m[2])
+      // package-level dirs: every file is a script the composite may run
+      if (!manifest && root === '.github/actions') continue
+      if (m[1] === '120000') {
+        found.push({ path: m[2], raw: '', opaque: true, script: !manifest })
+        continue
+      }
+      const raw = git(repoDir, ['show', `${ref}:${m[2]}`])
+      if (raw.status !== 0) return null
+      found.push({ path: m[2], raw: raw.stdout, script: !manifest })
+    }
+    actions.push(...found)
+    if (root !== '.github/actions') roots.push(root)
+    for (const next of localActionRoots(found.filter((a) => !a.script).map((a) => a.raw)))
+      if (!queue.includes(next)) queue.push(next)
   }
-  return out
+  const deduped = [...new Map(actions.map((a) => [a.path, a])).values()]
+  return { actions: deduped, roots: [...new Set(roots)] }
 }
 
-/** `.github/workflows`＋`.github/actions` 兩棵子樹的 tree entry（內容變動 ⇒ oid 變動）；讀不到 → null。 */
-function githubSubtrees(repoDir: string, ref: string, git: DeployScopeGit): string | null {
-  // git-path-z-exempt: 只比對兩個固定 ASCII 子樹 entry（含 tree oid）的整份輸出是否相等，從不拆路徑
-  const r = git(repoDir, ['ls-tree', ref, '--', '.github/workflows', '.github/actions'])
+/** `.github/workflows`＋`.github/actions`（＋其他被本地 uses 指到的 action 目錄）的 tree entry（內容變動 ⇒ oid 變動）；讀不到 → null。 */
+function githubSubtrees(
+  repoDir: string,
+  ref: string,
+  roots: string[],
+  git: DeployScopeGit,
+): string | null {
+  // git-path-z-exempt: 只比對同一組子樹 entry（含 tree oid）的整份輸出是否相等，從不拆路徑
+  const r = git(repoDir, ['ls-tree', ref, '--', '.github/workflows', '.github/actions', ...roots])
   return r.status === 0 ? r.stdout.trim() : null
 }
 
@@ -1333,14 +1723,16 @@ export interface MergedTreeWorkflows {
   files: { file: string; raw: string }[] | null
   /** files 為 null 時的原因；讀到時為 null。 */
   failure: MergedTreeFailure | null
-  /** 合併樹 `.github/actions/**` 的 action 檔（composite action 的內部是 deploy 能力判定的一部分）。 */
+  /** 合併樹 `.github/actions/**`（含呼叫到的巢狀 package）與其他本地 action 目錄的 action 檔（composite action 的內部是 deploy 能力判定的一部分）。 */
   actions: ScopeFile[]
-  /** 合併樹的 `.github/workflows`／`.github/actions` 子樹跟 base tip 不同（PR 改了 CI 本身）。 */
+  /** 合併樹的 `.github/workflows`／`.github/actions`（含呼叫到的巢狀版本）或其他本地 action 目錄子樹跟 base tip 不同（PR 改了 CI 本身）。 */
   githubChanged: boolean
   /** base tip 的 consumer-meta `deploy`（宣告值只能當下限）；沒有檔 → null、壞檔 → 'unreadable'。 */
   baseDeploy: DeclaredDeploy | null | 'unreadable'
   /** PR 的 base branch（可達性判定用）。 */
   baseRef: string | undefined
+  /** 合併樹相對於 base tip 實際變更的檔名清單（非空時供 `push.paths`/`paths-ignore` 過濾）。 */
+  changedFiles?: string[]
 }
 
 /**
@@ -1396,18 +1788,31 @@ export function mergedTreeWorkflows(
   })
   const read = (ref: string, baseTip: string): MergedTreeWorkflows => {
     const files = workflowsAtRef(repoDir, ref, git)
-    const actions = actionsAtRef(repoDir, ref, git)
-    const merged = githubSubtrees(repoDir, ref, git)
-    const base = githubSubtrees(repoDir, baseTip, git)
-    if (files === null || actions === null || merged === null || base === null)
-      return fail('unreadable')
+    if (files === null) return fail('unreadable')
+    const called = actionsAtRef(repoDir, ref, files, git)
+    if (called === null) return fail('unreadable')
+    const merged = githubSubtrees(repoDir, ref, called.roots, git)
+    const base = githubSubtrees(repoDir, baseTip, called.roots, git)
+    if (merged === null || base === null) return fail('unreadable')
+    const diff = git(repoDir, [
+      'diff-tree',
+      '-r',
+      '--no-commit-id',
+      '--name-only',
+      '-z',
+      baseTip,
+      ref,
+    ])
+    const changedFiles =
+      diff.status === 0 ? diff.stdout.split('\0').filter((x) => x.length > 0) : undefined
     return {
       files,
       failure: null,
-      actions,
+      actions: called.actions,
       githubChanged: merged !== base,
       baseDeploy: baseDeployAt(repoDir, baseTip, git),
       baseRef,
+      ...(changedFiles && changedFiles.length > 0 ? { changedFiles } : {}),
     }
   }
   if (!baseRef) return fail('unreadable')
@@ -1437,11 +1842,22 @@ export type MergedTreeScope = MainPushScope | 'unknown' | 'workflow-changed'
 export function scopeOfMergedTree(merged: MergedTreeWorkflows): MergedTreeScope {
   if (!merged.files?.length) return 'unknown'
   if (merged.githubChanged) return 'workflow-changed'
+  return scopeIgnoringCiChange(merged)
+}
+
+/**
+ * 同一份合併樹的能力判定，**不**因 PR 改了 CI 本身就提早回 'workflow-changed'：HQ 人工放行列（主管看過 workflow diff）是 CI 改動的人工確認，
+ * 但 PR 改的 workflow 仍可能讓 main push 部署正式機——那條仍要維持人工（production／unknown），所以放行前另判這個值，只有 none／staging-only 才放。
+ * 判定吃合併樹（含 PR 自己改的 workflow），不是 base；讀不到 workflows 回 'unknown'。
+ */
+export function scopeIgnoringCiChange(merged: MergedTreeWorkflows): MainPushScope | 'unknown' {
+  if (!merged.files?.length) return 'unknown'
   if (merged.baseDeploy === 'unreadable') return 'unknown'
   return deriveMainPushScope(merged.files, {
     actions: merged.actions,
     deploy: merged.baseDeploy,
     branch: merged.baseRef,
+    changedFiles: merged.changedFiles,
   })
 }
 
@@ -1452,13 +1868,18 @@ export function scopeOfMergedTree(merged: MergedTreeWorkflows): MergedTreeScope 
 export function mergedTreeScopeDetail(merged: MergedTreeWorkflows): {
   production: { file: string; basis: string }[]
   runnerShared: string[]
+  /** 合併樹判 workflow-changed 時，忽略 CI 改動本身的能力判定（HQ 人工放行列放行前要它是 none／staging-only）；其他情形缺。 */
+  underlying?: MainPushScope | 'unknown'
 } {
-  if (!merged.files?.length || merged.githubChanged || merged.baseDeploy === 'unreadable')
+  if (merged.files?.length && merged.githubChanged)
+    return { production: [], runnerShared: [], underlying: scopeIgnoringCiChange(merged) }
+  if (!merged.files?.length || merged.baseDeploy === 'unreadable')
     return { production: [], runnerShared: [] }
   const verdicts = reachableScopes(merged.files, {
     actions: merged.actions,
     deploy: merged.baseDeploy,
     branch: merged.baseRef,
+    changedFiles: merged.changedFiles,
   })
   return {
     production: verdicts
@@ -1565,25 +1986,47 @@ async function main(argv: string[]) {
   }
 
   const actions: ScopeFile[] = []
-  const walk = (rel: string) => {
+  const walked = new Set<string>()
+  const walk = (rel: string, nested = false) => {
     const abs = join(repo, rel)
     if (!existsSync(abs)) return
     for (const entry of readdirSync(abs, { withFileTypes: true })) {
       const child = `${rel}/${entry.name}`
-      if (entry.isDirectory()) walk(child)
-      else if (/^action\.ya?ml$/.test(entry.name)) {
+      const manifest = /^action\.ya?ml$/.test(entry.name)
+      if (entry.isDirectory()) walk(child, nested)
+      else if (!manifest && !nested) continue
+      else if (entry.isSymbolicLink())
+        actions.push({ path: child, raw: '', opaque: true, script: !manifest })
+      else if (entry.isFile()) {
         try {
-          actions.push({ path: child, raw: readFileSync(join(repo, child), 'utf8') })
+          actions.push({
+            path: child,
+            raw: readFileSync(join(repo, child), 'utf8'),
+            script: !manifest,
+          })
         } catch {
-          // unreadable action — a workflow that uses it then reads as production
+          // unreadable action or script — a workflow that uses it then reads as production
+          if (!manifest) actions.push({ path: child, raw: '', opaque: true, script: true })
         }
       }
     }
   }
   walk('.github/actions')
+  // Non-root local action dirs are found by who calls them; actions may call further ones.
+  for (;;) {
+    const next = localActionRoots(
+      [...files, ...actions.filter((a) => !a.script)].map((f) => f.raw),
+    ).filter((root) => !walked.has(root))
+    if (next.length === 0) break
+    for (const root of next) {
+      walked.add(root)
+      walk(root, true)
+    }
+  }
+  const uniqueActions = [...new Map(actions.map((a) => [a.path, a])).values()]
 
   const check = checkDeployTrigger(declared, deriveDeployTrigger(files))
-  const scopeOpts = { actions, deploy: declaredDeploy, applyFloor: false } as const
+  const scopeOpts = { actions: uniqueActions, deploy: declaredDeploy, applyFloor: false } as const
   const mainPushScope = deriveMainPushScope(files, scopeOpts)
   const workflows = reachableScopes(files, scopeOpts)
   const runnerShared = workflows.filter((w) => w.runnerSharedWithProduction).map((w) => w.file)

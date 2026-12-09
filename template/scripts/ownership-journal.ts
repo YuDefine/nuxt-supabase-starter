@@ -24,10 +24,11 @@
  * 沒有第三個。**NEVER** 讓 model 直接 append —— hook 那條的全部價值就在於 model 動不了它。
  */
 
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { isRecord } from './lib/json-unknown.ts'
+import { hcLocalRowsForLiveness, type HcPaneRows } from './lib/hc-rows.ts'
 import { detectRuntime, detectSessionId } from './lib/detect-runtime.ts'
 
 export const JOURNAL_PATH = '.clade/ownership/journal.jsonl'
@@ -269,32 +270,25 @@ export function provenanceCoverage(consumerRoot: string, paths: string[], tree =
  */
 let liveSessionCache: Set<string> | null | undefined
 
-export function liveSessionIds({ herdrBin = 'herdr' } = {}): Set<string> | null {
+export function liveSessionIds({
+  hcRows = hcLocalRowsForLiveness,
+}: { herdrBin?: string; hcRows?: () => HcPaneRows | null } = {}): Set<string> | null {
   // Memoized for the whole process: one publish gate asks about hundreds of paths, and each
   // probe is a subprocess. A session that dies mid-gate reading as alive is the safe direction.
   if (liveSessionCache !== undefined) return liveSessionCache
-  if (process.env.HERDR_ENV !== '1') {
+  if (process.env.HERDR_ENV !== '1' && !process.env.HC_TERMINAL_ID?.trim()) {
     liveSessionCache = null
     return liveSessionCache
   }
   try {
-    const res = spawnSync(herdrBin, ['agent', 'list'], {
-      encoding: 'utf8',
-      timeout: 15_000,
-      maxBuffer: 4 * 1024 * 1024,
-    })
-    if ((res.status ?? 1) !== 0) {
-      liveSessionCache = null
-      return liveSessionCache
-    }
-    const parsed: unknown = JSON.parse((res.stdout ?? '').trim())
-    const agents = isRecord(parsed) && isRecord(parsed.result) ? parsed.result.agents : null
-    if (!Array.isArray(agents)) {
+    // herdr 已退役：hc 是唯一的 agent 來源；hc 讀不完整＝判不出（null），NEVER 當沒有人活著。
+    const hcAgents = hcRows()
+    if (hcAgents === null) {
       liveSessionCache = null
       return liveSessionCache
     }
     const out = new Set<string>()
-    for (const agent of agents) {
+    for (const agent of hcAgents.agents) {
       if (!isRecord(agent)) continue
       const session = agent.agent_session
       if (isRecord(session) && typeof session.value === 'string') out.add(session.value)

@@ -22,6 +22,10 @@ paths: ['scripts/dev-session*', 'vendor/scripts/dev-session*', '.claude/consumer
 
 `tmux` / `zellij` 已被 runtime deny policy 擋；**NEVER** 用 `sh -c`、絕對路徑、alias、`env` 包裝等等價寫法繞過——規約管的是意圖，不是字串。
 
+**Charles 要看某棵 worktree 的畫面**（「我要看 #809 的建立出貨」）→ 在那棵 worktree **用背景任務**跑 `node scripts/mac-preview.ts --path <頁面路徑>`（它常駐，讀它的輸出拿網址）（clade home 是 `vendor/scripts/`；PUBLIC consumer 沒有投影這支），把它印的 `http://localhost:…` 網址原樣回給他，他貼進 Mac 桌面版 app 的內建瀏覽器就是已登入畫面；看完停掉那個背景任務。**NEVER** 叫他跑指令或複製 token，**NEVER** 給 tailnet 網址（內建瀏覽器會擋）。
+
+**Agent 要給每一棵 worktree 各自一個可驗收網址** → 用 `node scripts/dev-preview.ts up --cwd <worktree> -- <dev 命令>`（clade home 是 `vendor/scripts/`）。它從 consumer-meta 的 `dev.perWorktreePortRange` 預約獨立埠，cmd 內 `{port}`／`{host}` 會代換；建立 tailnet-only 的 `https://<本機>.<tailnet>:<app埠+10000>/`，跑 L1–L5 自檢全綠才在 stdout 印網址。收起來用 `node scripts/dev-preview.ts down --cwd <worktree>`，查看用 `list`。這個 tailnet 網址可以給 agent、瀏覽器或同一 tailnet 的裝置驗收；只有上一段 Mac 桌面版 app 內建瀏覽器那條路仍 **NEVER** 給 tailnet 網址。多棵 worktree 並行預覽時優先走這支，**NEVER** 為了並行驗收去改共用 Cloudflare named tunnel。
+
 當 user 想開瀏覽器親自操作 sanity check 時，**agent 自己起 dev server**，禁止叫使用者「請 cd 到 worktree 跑 `pnpm dev`」。完整 recipe（命令、fallback 步驟、回報訊息 template、env bootstrap）：`~/offline/clade/vendor/snippets/dev-session/README.md`。
 
 **持久層（durability）— ALL agent 自起的長駐 dev server MUST 走 [`vendor/scripts/dev-session.ts`](../../vendor/scripts/dev-session.ts)（散播到 consumer `scripts/dev-session.ts`）。** harness 會在 tool-call 結束時回收 Bash 衍生的 process tree，dev-session 把 dev 命令掛到常駐 herdr server 的 Tab 下才能存活。

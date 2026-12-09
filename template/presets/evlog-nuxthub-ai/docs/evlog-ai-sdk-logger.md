@@ -117,6 +117,15 @@ sampling: {
 
 舊版 snippet 的 `AILogFields`／`recordAIGeneration`／`recordToolCall`／`recordModeration`／`recordEmbedding`（snake_case 欄位）已移除。import 過它們的 consumer（`server/utils/ai-logger.ts`）下次 preset 同步會被覆寫而斷：改用 § 1 或 § 2，欄位 `prompt_tokens`→`inputTokens`、`completion_tokens`→`outputTokens`、`cost_usd`→`estimatedCost`、`finish_reason`→`finishReason`、`tool_calls`→`tools`。
 
+## eval 題型配比參考（二手、未驗證）
+
+`ai-agent` 規約標準 3 只要求題型存在（工具選擇題、不該答題、越權題）與每題標來源，**不規定配比**。下列配比是二手建議、沒有 consumer 實測出處，只當起草題組時的參考，NEVER 當成合格判準：
+
+- 直球題約 40%、換說法不講關鍵字約 30%、多跳約 20%、測裝懂（不存在的東西、錯前提、矛盾）約 10%；題組 20～30 題起步。
+- 題目優先取使用者真問過的話當骨幹，再補自寫題；自寫題的分數明顯高於原話題時以原話題為準（CPMS `docs/evals/tool-selection.md` § 已知限制同一判讀）。
+
+出處：yudefine-hq `research/2026-11-22-RAG最佳實踐-Gary.md` B1、B2（影片二手，未經 consumer 驗證）。
+
 ## 何時不該用
 
 - **無 LLM 呼叫**：consumer 不跑 LLM，多餘

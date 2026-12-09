@@ -431,14 +431,11 @@ export async function realDeps(): Promise<ExemptionDeps> {
   const registryText = readFileSync(join(home, 'registry', 'consumers.json'), 'utf8')
   // repo 可見度快取是 gitignored：linked worktree 沒有（或只有部分），沿 git-common-dir 回主
   // checkout 找。每個落點都讀、逐 repo 合併（與 repo-visibility.ts 的 readVisibilityCache 同一個
-  // 優先序：本樹先於主 checkout、新落點 `.clade/` 先於舊落點 `.spectra/`）——只取第一個存在的檔，
+  // 優先序：本樹先於主 checkout）——只取第一個存在的檔，
   // 該檔沒收的 repo 會被判成查無可見度，與受管 runtime 那條路的結果分岔。
   const visibilityCaches = [home, mainCheckoutOf(home)]
     .filter((h): h is string => h !== null)
-    .flatMap((h) => [
-      join(h, '.clade', 'repo-visibility-cache.json'),
-      join(h, '.spectra', 'repo-visibility-cache.json'),
-    ])
+    .map((h) => join(h, '.clade', 'repo-visibility-cache.json'))
     .filter((p) => existsSync(p))
     .map((p) => {
       try {

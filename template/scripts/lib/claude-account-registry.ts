@@ -15,7 +15,6 @@
  *
  * 列欄位：`quotaId`（ai-quota collector 的帳號 id）省略＝`id`；`statusline`（`~/.cache/claude-quota/<name>.json`）
  * 省略＝`launcher`；`aliases` 是舊 record／env 會出現的別名；`enabled: false` 的列不進池（仍解析得到，讀舊 record 用）；
- * `maxConcurrent` 是該帳號的併發鼓槽數（省略＝不設上限，見 `lib/claude-account-expiring-score.ts`）。
  *
  * 方案（Pro／Max 5x／Max 20x）NEVER 寫在這裡：訂閱會升降級，現行方案讀 profile `.claude.json` 的
  * `organizationRateLimitTier`，顯示標籤與月費走價目（`claude-cost/prices.json`）。
@@ -39,8 +38,6 @@ export interface ClaudePoolAccount {
   enabled: boolean
   /** 舊 record／env／CLI 可能出現的別名（`cc`、`ccw`）。 */
   aliases: readonly string[]
-  /** 併發鼓槽數；省略＝不設上限。 */
-  maxConcurrent?: number
 }
 
 /** 預設登記檔路徑（與本檔同目錄）。 */
@@ -80,13 +77,6 @@ export function parseClaudeAccountRegistry(raw: unknown, path = '<inline>'): Cla
       (!Array.isArray(r.aliases) || r.aliases.some((a) => typeof a !== 'string' || a === ''))
     )
       fail(path, `${at}.aliases must be string[]`)
-    if (
-      r.maxConcurrent !== undefined &&
-      (typeof r.maxConcurrent !== 'number' ||
-        !Number.isInteger(r.maxConcurrent) ||
-        r.maxConcurrent < 1)
-    )
-      fail(path, `${at}.maxConcurrent must be a positive integer`)
     const account: ClaudePoolAccount = {
       id: r.id as ClaudePoolAccount['id'],
       command: r.launcher as ClaudePoolAccount['command'],
@@ -95,7 +85,6 @@ export function parseClaudeAccountRegistry(raw: unknown, path = '<inline>'): Cla
       statusline: (r.statusline as string | undefined) ?? r.launcher,
       enabled: r.enabled,
       aliases: (r.aliases as string[] | undefined) ?? [],
-      ...(r.maxConcurrent !== undefined ? { maxConcurrent: r.maxConcurrent as number } : {}),
     }
     // 同一列內重複（`quotaId` 省略＝`id`、`statusline` 省略＝`launcher`）不算撞；跨列才算。
     const keys = new Set<string>([

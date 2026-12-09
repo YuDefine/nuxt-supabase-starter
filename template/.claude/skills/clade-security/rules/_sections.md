@@ -3,22 +3,22 @@
 
 api-handler-semantics.md — Server API handler 的授權（BOLA／BOPLA／rate limit／webhook 驗簽）、mutation 語意完整性、冪等與 retry 規範；cf-workers 與 nitro-self-hosted 兩種 runtime 共用
 5-10 前導 — API Handler 授權、Mutation 與冪等
-12-43 OWASP API Authorization
-45-102 Mutation 語意完整性
-104-118 Idempotency 與 Retry
+12-34 OWASP API Authorization
+36-47 Mutation 語意完整性
+49-54 Idempotency 與 Retry
 
 auth-data-path-consistency.md — 新專案選 auth 模組、Auth 策略與資料存取路徑一致性——防止混合 auth 狀態導致 silent 權限降級
 5-8 前導 — Auth–Data Path 一致性
-10-14 核心命題
-16-22 Trigger
-24-31 MUST
-33-37 NEVER
-39-63 Server 側：RLS policy 的前提條件
-65-73 Auth 策略與資料路徑的合法組合
-75-102 Auth 選型
-104-137 資料存取層選型
-139-172 偵測
-174-178 相關規則
+10-12 核心命題
+14-16 Trigger
+18-22 MUST
+24-28 NEVER
+30-44 Server 側：RLS policy 的前提條件
+46-52 Auth 策略與資料路徑的合法組合
+54-67 Auth 選型
+69-92 資料存取層選型
+94-101 偵測
+103-105 相關規則
 
 auth-roles.md — 寫角色判斷、superuser 放行、首位管理員 bootstrap、per-record 權限表時的判準（平台角色與組織角色分層、bootstrap 防搶、權限表帶 org 與同源動作字彙）
 5-10 前導 — Auth Roles（角色分層、bootstrap、資源層權限）
@@ -42,15 +42,15 @@ dev-login.md — Dev-login routes must stay local-only while giving screenshot r
 51-54 Decision Reference
 56-59 Screenshot Integration
 
-prod-access.md — agent 讀寫 production DB 的標準——讀走 `prod-sql read`（專用唯讀角色 agent_ro，免提示）；寫只有 update，走 `prod-sql plan --expect --source` → 沒有警訊的例行 plan 由 agent 自己 `apply`（DB 只授白名單表 UPDATE，人不逐筆核准；有警訊、新增或刪除改走 migration）；prod 寫入前要有經 PR 合入的異地備份宣告，以及回退三層、接入步驟與已知限制。觸發：要查 prod 資料當證據、要修 prod 資料、要讓 consumer 接入、判斷某個 prod 動作要不要人授權（§ 誰要同意）、要以 supabase_admin 連線或 SET ROLE（先 flow ask 當次授權）、或 prod-sql 回報拒絕
-12-20 前導 — Prod Access（agent 讀寫 production DB）
-22-48 誰要同意：授權分級（每一個 prod 動作開跑前 MUST 查這張表）
-50-68 讀 prod：`prod-sql read`
-70-104 改 prod 資料：例行 plan → agent 自己 apply
-106-120 異地備份宣告（prod 寫入的前提）
-122-133 回退
-135-144 接入（每個 consumer 一次）
-146-173 已知限制
+prod-access.md — agent 讀寫 production DB 的標準——讀走 `prod-sql read`（專用唯讀角色 agent_ro，免提示）；寫只有 update，走 `prod-sql plan --expect --source` → 沒有警訊的例行 plan 由 agent 自己 `apply`（DB 只授白名單表 UPDATE，人不逐筆核准；有警訊、新增或刪除改走 migration）；prod 寫入前要有經 PR 合入的異地備份宣告，以及回退三層、接入步驟與已知限制。觸發：要查 prod 資料當證據、要修 prod 資料、要讓 consumer 接入、判斷某個 prod 動作要不要人授權（§ 誰要同意）、要以 supabase_admin 連線或 SET ROLE（先 flow ask 用途授權）、或 prod-sql 回報拒絕
+12-18 前導 — Prod Access（agent 讀寫 production DB）
+20-41 誰要同意：授權分級（每一個 prod 動作開跑前 MUST 查這張表）
+43-57 讀 prod：`prod-sql read`
+59-70 改 prod 資料：例行 plan → agent 自己 apply
+72-74 異地備份宣告（prod 寫入的前提）
+76-80 回退
+82-88 接入（每個 consumer 一次）
+90-94 已知限制
 
 prod-mcp-safety.enforcement.md — prod Supabase MCP 封鎖的逐端設定表（Claude `permissions.deny`）、只能 deny NEVER allow-or-ask 的逐字禁令、server 端 `read_only=true` 的版本條件與 `tools/list` 驗收、整批交易語義（任一端封鎖未證實則全部零寫入）、違反後果實證與偵測入口。觸發是「正在新增／啟用／同步 prod MCP 連線」，綁得到設定檔故 path-scoped
 10-27 前導 — Prod MCP 封鎖的逐端設定與交易語義
@@ -74,8 +74,9 @@ secret-custody.md — 有 secret、token、credential 的值到你手上時
 16-22 你的動作是（不是「你可以考慮」）
 24-33 保管處 allowlist
 35-46 NEVER 把 secret 管理退回給 user
-48-59 「執行者是 <人名>」「user-only」的前提失效條款
-61-66 保管紀錄本身要能被取回
+48-51 缺憑證先走取值路徑再問人
+53-64 「執行者是 <人名>」「user-only」的前提失效條款
+66-71 保管紀錄本身要能被取回
 
 secrets.md — Cloudflare Workers secret 管理規約 — single source of truth = GitHub Secret，CI 以 void secret sync 注入
 5-12 前導 — Cloudflare Workers Secrets

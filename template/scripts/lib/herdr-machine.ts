@@ -8,6 +8,7 @@
 // helper. See vendor/snippets/herdr-session-handoff/README.md § Cross-machine dispatch.
 
 import { spawn, spawnSync } from 'node:child_process'
+import { spawnHerdrSync } from './herdr-retired.ts'
 import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { availableParallelism, homedir, loadavg } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -24,7 +25,12 @@ import {
   parseCpuPsi,
   parseCpuStatLine,
   parseDfUsedPct,
+  parseWorkloadMemHeadroomGb,
   SATURATED_LOAD_PER_CORE,
+  workloadHeadroomShort,
+  workloadHeadroomText,
+  belowFallbackFill,
+  fallbackOutweighed,
 } from './machine-cpu.ts'
 
 /**
@@ -35,7 +41,19 @@ import {
  * Chosen per call, NEVER through a global switch: one `--complete` reads the child on the peer and
  * wakes the parent at home in the same process.
  */
-export type HerdrTarget = string | { readonly bin: string; readonly machine: string }
+export type HerdrTarget =
+  | string
+  | { readonly bin: string; readonly machine?: string; readonly backend?: HerdrBackend }
+
+/**
+ * Which session engine a pane lives in. `herdr` (0.9.5) is the default; `hc` panes are
+ * addressed `tN` locally and `<machine>/tN` across machines (`lib/hc-backend.ts` `hcAddress`).
+ */
+export type HerdrBackend = 'herdr' | 'hc'
+
+export function herdrBackendOf(target: HerdrTarget): HerdrBackend {
+  return typeof target === 'string' ? 'herdr' : (target.backend ?? 'herdr')
+}
 
 export function herdrBinOf(target: HerdrTarget): string {
   return typeof target === 'string' ? target : target.bin
@@ -48,6 +66,8 @@ export function herdrMachineOf(target: HerdrTarget): string | undefined {
 /** `machine` absent (a local record) keeps the plain binary; a peer label wraps it. */
 export function herdrOn(target: HerdrTarget, machine: string | undefined): HerdrTarget {
   const bin = herdrBinOf(target)
+  const backend = herdrBackendOf(target)
+  if (backend === 'hc') return machine ? { bin, machine, backend } : { bin, backend }
   return machine ? { bin, machine } : bin
 }
 
@@ -120,6 +140,27 @@ export function peerMachineLabels(env: NodeJS.ProcessEnv = process.env): string[
 }
 
 export const MACHINE_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
+
+/**
+ * `--machine a,b`：指名一組候選機器、在其中依負載挑（同 `--machine auto` 的 `chooseLeastLoaded`，只是候選限這幾台）。
+ * 用在「要明寫機器、又不想固定寫一台」：例如排除某台的機制還沒上線前，明寫 `dev-1,dev-2` 讓兩台依負載分。
+ * 不含逗號回 null（照單一 label／auto 處理）；有逗號時每項 MUST 是 machine label（不收 auto）、去重後至少兩台。
+ */
+export function parseMachineCandidates(raw: string): string[] | { error: string } | null {
+  if (!raw.includes(',')) return null
+  const items = raw.split(',').map((item) => item.trim())
+  const bad = items.filter((item) => item === 'auto' || !MACHINE_LABEL_PATTERN.test(item))
+  if (bad.length)
+    return {
+      error: `--machine candidate list must be comma-separated Herdr machine labels (not auto); bad item(s): ${bad.map((item) => JSON.stringify(item)).join(', ')}`,
+    }
+  const unique = [...new Set(items)]
+  if (unique.length < 2)
+    return {
+      error: `--machine candidate list needs at least two distinct machines (got ${JSON.stringify(raw)}); name one machine without a comma`,
+    }
+  return unique
+}
 
 export function sshBin(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLADE_SSH_BIN?.trim() || 'ssh'
@@ -449,6 +490,11 @@ export type MachineLoad = {
   mem_some_avg60?: number
   /** `agent-workloads.slice` memory PSI `some avg10`. Absent = no such slice / unreadable: the swap-in spike exemption then does not apply. */
   workload_mem_some_avg10?: number
+  /**
+   * `agent-workloads.slice` MemoryHigh − (MemoryCurrent − reclaimable page cache `file − shmem`), GiB (negative = already past MemoryHigh). Below one worker's
+   * estimate (`WORKER_MEM_ESTIMATE_GB`) the candidate is refused like memory thrash. Absent = unreadable / MemoryHigh=max: not judged.
+   */
+  workload_mem_headroom_gb?: number
   /** `/proc/meminfo` MemAvailable, GiB. Absent = not ranked on it. */
   mem_available_gb?: number
   /** MemAvailable / MemTotal, %. Absent = probe had no MemTotal; the PSI gates then keep their old (conservative) reading. */
@@ -461,6 +507,12 @@ export type MachineLoad = {
    * The default placement refuses rather than keep a dispatch on a machine at the load cap because of it.
    */
   unreachable?: true
+  /**
+   * The registry declares this node `dispatch_fallback` (it hosts the singletons and the control plane):
+   * `chooseLeastLoaded` ranks it after every candidate in the same pressure tier while a non-fallback candidate
+   * is still under the fill line (`belowFallbackFill`); once the others are filled, load is shared by CPU. Set by `placementLoads` (dispatch-exclusion.ts), never by hand.
+   */
+  fallback?: true
 }
 
 const PROBE_MARK = '@@clade-load@@'
@@ -502,6 +554,8 @@ export function parseLoadProbe(machine: string, local: boolean, stdout: string):
   if (memSome !== null) out.mem_some_avg60 = memSome
   const sliceSome = parseCpuPsi(slicePsi, 'avg10')
   if (sliceSome !== null) out.workload_mem_some_avg10 = sliceSome
+  const headroom = parseWorkloadMemHeadroomGb(slicePsi)
+  if (headroom !== null) out.workload_mem_headroom_gb = headroom
   const available = /^MemAvailable:\s+(\d+)\s+kB/mu.exec(memPsi)
   if (available) out.mem_available_gb = Number(available[1]) / 1024 ** 2
   const total = /^MemTotal:\s+(\d+)\s+kB/mu.exec(memPsi)
@@ -539,6 +593,8 @@ export function pressureReasons(load: MachineLoad): string[] {
     why.push(`memory PSI some avg60 ${load.mem_some_avg60!.toFixed(0)}`)
   if (load.mem_available_gb !== undefined && load.mem_available_gb < MEM_AVAILABLE_FLOOR_GB)
     why.push(`MemAvailable ${load.mem_available_gb.toFixed(1)}G`)
+  if (workloadHeadroomShort(load.workload_mem_headroom_gb))
+    why.push(workloadHeadroomText(load.workload_mem_headroom_gb!))
   return why
 }
 
@@ -606,7 +662,9 @@ export function withoutFullDisk(loads: MachineLoad[]): MachineLoad[] {
  * at memory thrash; within a tier the lowest CPU use (`cpuUsePerCore`, the watch's fill measure), then this
  * machine. An unreachable peer is skipped rather than failing the dispatch.
  * `overloaded` (the caller refuses an explicit `--machine auto`; the default placement keeps it here) is memory
- * thrash (`MEM_PRESSURE_AVG60`, one more pane on a swapping machine can take it down) or load1 per core at
+ * thrash (`MEM_PRESSURE_AVG60`, one more pane on a swapping machine can take it down), `agent-workloads.slice`
+ * headroom below one worker (`workloadHeadroomShort`: the next worker pushes the slice past MemoryHigh into MemoryMax
+ * before its PSI rises; the last gate `host-memory-gate.ts` refuses a kept-local pick on it), or load1 per core at
  * `LOAD_CAP_PER_CORE` (a machine that far over stops taking work while another is under it). Below the
  * cap, load1 per core only ranks.
  */
@@ -624,13 +682,36 @@ export function chooseLeastLoaded(candidates: MachineLoad[]): {
       MEM_PRESSURE_AVG60,
       load.mem_available_pct,
       load.workload_mem_some_avg10,
-    ) || load.per_core >= LOAD_CAP_PER_CORE
+    ) ||
+    load.per_core >= LOAD_CAP_PER_CORE ||
+    workloadHeadroomShort(load.workload_mem_headroom_gb)
   // 0 = under both pressure lines, 1 = over a ranking-only line, 2 = over the memory hard limit or the load cap
   const tier = (load: MachineLoad & { per_core: number }) =>
     refused(load) ? 2 : pressureReasons(load).length > 0 ? 1 : 0
+  // 回落節點只在還有「未填滿的非回落機器、且在最好那層」時排後；非回落機器都填到線（`belowFallbackFill`）就照 CPU 分攤
+  const demote = measured.some((l) => l.fallback !== true && tier(l) === 0 && belowFallbackFill(l))
+  // per_core 是探測時定的每核負載（有的夾具只有它沒有 load1／cores），相對比較讀它
+  const perCoreView = (l: MachineLoad & { per_core: number }) => ({
+    load1: l.per_core,
+    cores: 1,
+    cpu_busy_pct: l.cpu_busy_pct,
+  })
+  // 非回落機器都填到線後仍相對比較：回落機器同層內比任一非回落機器重（`fallbackOutweighed`）就繼續排後，不讓 CPU 封頂的讀值把超載的回落機器排前
+  const back = (l: MachineLoad & { per_core: number }) =>
+    l.fallback === true &&
+    (demote ||
+      fallbackOutweighed(
+        { m: perCoreView(l) },
+        measured
+          .filter((o) => o.fallback !== true && tier(o) === tier(l))
+          .map((o) => ({ m: perCoreView(o) })),
+      ))
+      ? 1
+      : 0
   const chosen = measured.toSorted(
     (a, b) =>
       tier(a) - tier(b) ||
+      back(a) - back(b) ||
       cpuUsePerCore(a)! - cpuUsePerCore(b)! ||
       Number(b.local) - Number(a.local),
   )[0]
@@ -710,7 +791,7 @@ export function readMachinePanesAndAgents(
   timeout = 15_000,
 ): { panes: unknown[]; agents: unknown[] } | { error: 'pane list failed' | 'agent list failed' } {
   const list = (what: 'pane' | 'agent'): unknown[] | null => {
-    const result = spawnSync(herdrBin, [...herdrLeadingArgs(machine), what, 'list'], {
+    const result = spawnHerdrSync(herdrBin, [...herdrLeadingArgs(machine), what, 'list'], {
       encoding: 'utf8',
       timeout,
       maxBuffer: 4 * 1024 * 1024,
