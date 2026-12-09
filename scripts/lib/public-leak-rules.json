@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "comment": [
+    "audit-public-leak.mjs 的規則檔（plans/82 S3 外洩防線）。本 repo 是 PUBLIC：命中即 exit 1。",
+    "【排除理由】本檔與 scripts/audit-public-leak.mjs、scripts/audit-public-leak.test.sh 必須『寫出』禁用字樣才能運作，",
+    "掃自己必然命中，故列入 excludePaths；fixture 一律在測試執行時於 tmp 目錄動態生成，不留在 repo。",
+    "privateOverlayFilenames 只放檔名／目錄名（比對路徑任一段），NEVER 放任何真實私有檔內容或金鑰。",
+    "knownExisting 是『既有債』基線：這些路徑在本機制上線前已被 clade 投影進公開 repo，需由 clade 側 sanitization 清除；",
+    "清除後請從清單刪除。基線以外的新命中一律擋；清單內檔案若已不命中，掃描器印 stale warning（--strict 則 fail）。"
+  ],
+  "contentPatterns": [
+    {
+      "id": "dashboardstack-license-note",
+      "flags": "i",
+      "pattern": "dashboardstack",
+      "description": "DashboardStack 授權註記／引用字樣（含 `dashboardstack: <path>@<sha>` 註記）"
+    },
+    {
+      "id": "private-repo-path",
+      "flags": "i",
+      "pattern": "nuxt-dashboard-layer|nuxt-charts-assets",
+      "description": "私有 repo／鏡像的路徑或套件名"
+    }
+  ],
+  "privateOverlayFilenames": [
+    "presale-kit",
+    "yudefine-kit"
+  ],
+  "excludePaths": [
+    "scripts/lib/public-leak-rules.json",
+    "scripts/audit-public-leak.mjs",
+    "scripts/audit-public-leak.test.sh"
+  ],
+  "knownExisting": [
+    "template/.agents/skills/clade-frontend/SKILL.md",
+    "template/.agents/skills/clade-frontend/rules/_index.md",
+    "template/.agents/skills/clade-frontend/rules/_sections.md",
+    "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+    "template/.agents/skills/clade-frontend/rules/nuxt-charts-paid-first.md",
+    "template/.agents/skills/dashboardstack/SKILL.md",
+    "template/.agents/skills/dashboardstack/rules/參考實作對照表.md",
+    "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+    "template/.agents/skills/nuxt-charts/SKILL.md",
+    "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
+    "template/.agents/skills/nuxt-charts/rules/付費授權與token保管.md",
+    "template/.agents/skills/work-route/rules/上游覆寫-lifecycle落點與doctor.md"
+  ]
+}
