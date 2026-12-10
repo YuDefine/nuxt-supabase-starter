@@ -1,12 +1,14 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "comment": [
     "audit-public-leak.mjs 的規則檔（plans/82 S3 外洩防線）。本 repo 是 PUBLIC：命中即 exit 1。",
-    "【排除理由】本檔與 scripts/audit-public-leak.mjs、scripts/audit-public-leak.test.sh 必須『寫出』禁用字樣才能運作，",
-    "掃自己必然命中，故列入 excludePaths；fixture 一律在測試執行時於 tmp 目錄動態生成，不留在 repo。",
-    "privateOverlayFilenames 只放檔名／目錄名（比對路徑任一段），NEVER 放任何真實私有檔內容或金鑰。",
-    "knownExisting 是『既有債』基線：這些路徑在本機制上線前已被 clade 投影進公開 repo，需由 clade 側 sanitization 清除；",
-    "清除後請從清單刪除。基線以外的新命中一律擋；清單內檔案若已不命中，掃描器印 stale warning（--strict 則 fail）。"
+    "【排除理由】本檔與 scripts/audit-public-leak.mjs、scripts/audit-public-leak.test.sh 必須『寫出』禁用字樣（contentPatterns）才能運作，",
+    "掃自己必然命中，故列入 excludePaths；fixture 一律在測試執行時於 tmp 目錄動態生成（用合成名稱），不留在 repo。",
+    "privateOverlay 只存 salted sha256-16 雜湊（演算法同 scripts/audit-template-hygiene.sh 的 token 清單語義）：公開 repo 不存私有 overlay 的明文名稱。",
+    "掃描時對路徑每一段（小寫、含去副檔名前綴）算雜湊比對；新增名稱用 `node scripts/audit-public-leak.mjs --hash <name>` 取雜湊。清單缺／空＝scanner error（fail closed）。",
+    "knownExistingHits 是『既有債』基線，粒度＝命中層級（檔＋規則＋命中行指紋＋次數 n）：這些命中在本機制上線前已被 clade 投影進公開 repo，需由 clade 側 sanitization 清除；",
+    "清除後請從清單刪除。基線以外的新命中（含基線檔內新增的命中、同文字行多一次）一律擋；基線項已不命中，掃描器印 stale warning（--strict 則 fail）。",
+    "重建基線：`node scripts/audit-public-leak.mjs --emit-baseline`（只該在確認新增命中是 clade 側投影債、而非新外洩時才做）。"
   ],
   "contentPatterns": [
     {
@@ -22,27 +24,307 @@
       "description": "私有 repo／鏡像的路徑或套件名"
     }
   ],
-  "privateOverlayFilenames": [
-    "presale-kit",
-    "yudefine-kit"
-  ],
+  "privateOverlay": {
+    "algo": "sha256-16",
+    "salt": "e62ebb9334ac6881",
+    "hashes": [
+      "b801aad71702b2f6",
+      "114208b60e6859e4"
+    ]
+  },
   "excludePaths": [
     "scripts/lib/public-leak-rules.json",
     "scripts/audit-public-leak.mjs",
     "scripts/audit-public-leak.test.sh"
   ],
-  "knownExisting": [
-    "template/.agents/skills/clade-frontend/SKILL.md",
-    "template/.agents/skills/clade-frontend/rules/_index.md",
-    "template/.agents/skills/clade-frontend/rules/_sections.md",
-    "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
-    "template/.agents/skills/clade-frontend/rules/nuxt-charts-paid-first.md",
-    "template/.agents/skills/dashboardstack/SKILL.md",
-    "template/.agents/skills/dashboardstack/rules/參考實作對照表.md",
-    "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
-    "template/.agents/skills/nuxt-charts/SKILL.md",
-    "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
-    "template/.agents/skills/nuxt-charts/rules/付費授權與token保管.md",
-    "template/.agents/skills/work-route/rules/上游覆寫-lifecycle落點與doctor.md"
+  "knownExistingHits": [
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/_index.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "0f916836c7bd2410",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/_sections.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "2fb3890f9fc9f3b8",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/_sections.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "ebc6c5efeb6039fd",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "08e45cf0128f900d",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "12d954565d0f448b",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "153d77235cbe35f5",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "695950990bd00341",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "ea79e3aff747ccb0",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "ec3230fa4e5a5485",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/dashboardstack-reference-first.md",
+      "rule": "private-repo-path",
+      "fp": "12d954565d0f448b",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/rules/nuxt-charts-paid-first.md",
+      "rule": "private-repo-path",
+      "fp": "550b8b5e2c13e456",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/clade-frontend/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "aedf808284870c5f",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/參考實作對照表.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "5f1ad273cf0386c9",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/參考實作對照表.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "d823957bbee744b8",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/參考實作對照表.md",
+      "rule": "private-repo-path",
+      "fp": "e76ff44585c07f1e",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "1fe2e0d22167f538",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "293a7bb7c455b573",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "5e39d32befd9ce00",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "8e6888e26226f1e5",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "923db994686f1e93",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "bde23b426a53cf16",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "ea7c046581d1773b",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "f6868922b81530f1",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "private-repo-path",
+      "fp": "6facdb8b9b80f4b2",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "private-repo-path",
+      "fp": "dfecd24287a9660b",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/rules/授權邊界與移植差異.md",
+      "rule": "private-repo-path",
+      "fp": "e906bb434f08c2a4",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "0126820c9b8c7f3b",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "1cd32f6574cca6a0",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "2e5e9eaa72f9790d",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "658605e5e840c6ee",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "6a6e91740bb66272",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "9b8b934b8943b472",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "a367a2311a2da76a",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "c3a7bac10b49e879",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/dashboardstack/SKILL.md",
+      "rule": "private-repo-path",
+      "fp": "db1d117ac12e245f",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
+      "rule": "private-repo-path",
+      "fp": "5c14d26aad303adb",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
+      "rule": "private-repo-path",
+      "fp": "6c63b748d9a3d133",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
+      "rule": "private-repo-path",
+      "fp": "8cff2d3c23e353ba",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
+      "rule": "private-repo-path",
+      "fp": "a57aa0fab66feac3",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
+      "rule": "private-repo-path",
+      "fp": "ad6a301bb10d0726",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費內容取得路徑.md",
+      "rule": "private-repo-path",
+      "fp": "b7ee8271c68a85b7",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費授權與token保管.md",
+      "rule": "private-repo-path",
+      "fp": "29498b4ba8c40345",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/rules/付費授權與token保管.md",
+      "rule": "private-repo-path",
+      "fp": "76503a186da57772",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/SKILL.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "43c3541b6808a7a7",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/SKILL.md",
+      "rule": "private-repo-path",
+      "fp": "219243a376d8eddd",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/nuxt-charts/SKILL.md",
+      "rule": "private-repo-path",
+      "fp": "928903a64b81d2c7",
+      "n": 1
+    },
+    {
+      "file": "template/.agents/skills/work-route/rules/上游覆寫-lifecycle落點與doctor.md",
+      "rule": "dashboardstack-license-note",
+      "fp": "881cd7aed4a725c4",
+      "n": 1
+    },
+    {
+      "file": "template/.claude/skills/dashboardstack",
+      "rule": "dashboardstack-license-note",
+      "fp": "6d8b5fffad2aed09",
+      "n": 1
+    }
   ]
 }
