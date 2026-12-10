@@ -65,8 +65,27 @@ function listFiles(root) {
   return acc
 }
 
+// 二進位判定看整個 buffer（不只前 8000 bytes：NUL 藏在後面的檔不能當文字放行）。
 function looksBinary(buf) {
-  return buf.subarray(0, 8000).includes(0)
+  return buf.includes(0)
+}
+
+// 二進位白名單副檔名（影像／字型這類不可能夾帶可讀洩漏的格式）；不在名單內的二進位（zip／gz／pdf 等容器）
+// 內容掃不到 → 列入 unchecked 並 fail closed。名單住規則檔 binaryAllowExtensions，缺／空／含容器格式一律 throw。
+const CONTAINER_EXTS = new Set(['zip', 'gz', 'tgz', 'tar', 'bz2', 'xz', '7z', 'rar', 'jar', 'war', 'pdf', 'docx', 'xlsx', 'pptx', 'sqlite', 'db', 'bin'])
+function loadBinaryAllow(rules) {
+  const a = rules.binaryAllowExtensions
+  if (!Array.isArray(a) || a.length === 0 || !a.every((x) => typeof x === 'string' && /^[a-z0-9]+$/.test(x))) {
+    throw new Error('rules.binaryAllowExtensions must be a non-empty array of lowercase extensions (no dot)')
+  }
+  const bad = a.filter((x) => CONTAINER_EXTS.has(x))
+  if (bad.length) throw new Error('rules.binaryAllowExtensions must not allow container/archive formats: ' + bad.join(','))
+  return new Set(a)
+}
+const extOf = (file) => {
+  const base = file.split('/').pop().toLowerCase()
+  const i = base.lastIndexOf('.')
+  return i > 0 ? base.slice(i + 1) : ''
 }
 
 export function hashToken(salt, token) {
@@ -98,9 +117,12 @@ function segmentCandidates(seg) {
 export function scan(root, rules) {
   const patterns = rules.contentPatterns.map((p) => ({ id: p.id, re: new RegExp(p.pattern, p.flags ?? '') }))
   const overlay = loadOverlay(rules)
+  const binaryAllow = loadBinaryAllow(rules)
   const excluded = new Set(rules.excludePaths ?? [])
   const hits = [] // { file, line, rule, fp }
   const unreadable = [] // { file, error }
+  const unchecked = [] // { file, reason }：內容無法驗證 → fail closed
+  const symlinks = [] // { file }：symlink 不跟隨，只掃 link target 字串並列出
   for (const file of listFiles(root)) {
     if (excluded.has(file)) continue
     for (const seg of file.split('/')) {
@@ -113,12 +135,20 @@ export function scan(root, rules) {
     try {
       const st = lstatSync(abs)
       if (st.isSymbolicLink()) {
-        text = readlinkSync(abs) // symlink：git blob 就是 link target 字串，掃它（不論 target 在不在）
+        text = readlinkSync(abs) // symlink：git blob 就是 link target 字串，掃它（不論 target 在不在）；不跟隨
+        symlinks.push({ file })
       } else if (st.isFile()) {
         const buf = readFileSync(abs)
-        if (looksBinary(buf)) continue
-        text = buf.toString('utf8')
+        if (looksBinary(buf)) {
+          // 二進位：照 bytes（latin1）掃規則；不在白名單副檔名內 → 內容無法驗證，fail closed
+          if (!binaryAllow.has(extOf(file))) unchecked.push({ file, reason: 'binary-not-allowlisted' })
+          text = buf.toString('latin1')
+        } else {
+          text = buf.toString('utf8')
+        }
       } else {
+        // FIFO／device／socket／目錄（含 submodule gitlink）：讀不得也驗不得 → fail closed
+        unreadable.push({ file, error: st.isDirectory() ? 'EISDIR' : 'NOT_REGULAR_FILE' })
         continue
       }
     } catch (e) {
@@ -150,7 +180,7 @@ export function scan(root, rules) {
   for (const e of rules.knownExistingHits ?? []) {
     if ((used.get(key(e)) ?? 0) < (e.n ?? 1)) stale.push(e.file + ' [' + e.rule + ']')
   }
-  return { violations, baselined_count: baselined, stale: [...new Set(stale)], unreadable, hits }
+  return { violations, baselined_count: baselined, stale: [...new Set(stale)], unreadable, unchecked, symlinks, hits }
 }
 
 export function emitBaseline(hits) {
@@ -185,16 +215,18 @@ function main() {
   }
   if (opts.emitBaseline) {
     console.log(JSON.stringify(emitBaseline(r.hits), null, 2))
-    process.exit(r.unreadable.length ? 1 : 0)
+    process.exit(r.unreadable.length || r.unchecked.length ? 1 : 0)
   }
-  const failed = r.violations.length > 0 || r.unreadable.length > 0 || (opts.strict && r.stale.length > 0)
+  const failed = r.violations.length > 0 || r.unreadable.length > 0 || r.unchecked.length > 0 || (opts.strict && r.stale.length > 0)
   if (opts.json) {
-    console.log(JSON.stringify({ violations: r.violations, unreadable: r.unreadable, baselined_count: r.baselined_count, stale: r.stale, ok: !failed }, null, 2))
+    console.log(JSON.stringify({ violations: r.violations, unreadable: r.unreadable, unchecked: r.unchecked, symlinks: r.symlinks, baselined_count: r.baselined_count, stale: r.stale, ok: !failed }, null, 2))
   } else {
     for (const v of r.violations) console.error('::error file=' + v.file + ',line=' + (v.line || 1) + '::public-leak [' + v.rule + '] 不得出現在公開 repo')
     for (const u of r.unreadable) console.error('::error file=' + u.file + '::public-leak 讀不到此檔（' + u.error + '），無法確認乾淨 → fail closed')
+    for (const u of r.unchecked) console.error('::error file=' + u.file + '::public-leak 二進位檔內容無法驗證（' + u.reason + '，副檔名不在 binaryAllowExtensions）→ fail closed')
+    for (const s of r.symlinks) console.error('notice: symlink（不跟隨，僅掃 link target 字串）：' + s.file)
     for (const s of r.stale) console.error('warning: knownExistingHits 已不命中，請從規則檔移除：' + s)
-    console.log('public-leak: ' + r.violations.length + ' violation(s), ' + r.unreadable.length + ' unreadable, ' + r.baselined_count + ' baselined hit(s), ' + r.stale.length + ' stale baseline entr(ies)')
+    console.log('public-leak: ' + r.violations.length + ' violation(s), ' + r.unreadable.length + ' unreadable, ' + r.unchecked.length + ' unchecked, ' + r.baselined_count + ' baselined hit(s), ' + r.stale.length + ' stale baseline entr(ies)')
     if (r.violations.length) console.log('處置：移除命中內容；要放私有 repo。NEVER 以加進 knownExistingHits／excludePaths 繞過（那是既有債基線，需 clade 側先清）。')
   }
   process.exit(failed ? 1 : 0)

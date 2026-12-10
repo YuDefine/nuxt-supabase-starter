@@ -126,4 +126,52 @@ node -e '
 ' "${RULES}" || fail "case11: real rules file must hold only hashed overlay names"
 pass "case11: real rules file stores overlay names as hashes only"
 
-printf '\nall %d cases passed\n' 11
+# case12 (mutation) 二進位不得默默算乾淨：NUL 在 8000 bytes 之後也算二進位；非白名單副檔名（zip）fail closed 並列路徑；
+# 二進位內的洩漏字串照 bytes 掃到
+mk bin_zip; node -e '
+  const b = Buffer.concat([Buffer.from("PK"), Buffer.alloc(9000, 0x61), Buffer.from([0]), Buffer.from("\nYuDefine/nuxt-dashboard-layer\n")]);
+  require("fs").writeFileSync(process.argv[1], b);' "${fixture}/docs/pack.zip"
+run "${fixture}"; [[ $code -eq 1 ]] || fail "case12a: zip with leak string must fail, got $code"
+grep -q 'docs/pack.zip' "${tmp_root}/out.txt" || fail "case12a: zip path not listed"
+grep -q 'private-repo-path\|nuxt-dashboard-layer\|\[' "${tmp_root}/out.txt" || fail "case12a: no report"
+mk bin_zip2; node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from([0x50, 0x4b, 0, 1, 2, 3]))' "${fixture}/docs/clean.zip"
+run "${fixture}"; [[ $code -eq 1 ]] || fail "case12b: non-allowlisted clean-looking zip must still fail closed, got $code"
+grep -q 'clean.zip' "${tmp_root}/out.txt" || fail "case12b: path not listed"
+mk bin_png; node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 1]))' "${fixture}/docs/logo.png"
+run "${fixture}"; [[ $code -eq 0 ]] || fail "case12c: allowlisted clean png should pass, got $code"
+mk bin_png2; node -e 'require("fs").writeFileSync(process.argv[1], Buffer.concat([Buffer.from([0x89, 0, 0]), Buffer.from("YuDefine/nuxt-dashboard-layer")]))' "${fixture}/docs/logo.png"
+run "${fixture}"; [[ $code -eq 1 ]] || fail "case12d: allowlisted png with leak string must fail, got $code"
+pass "case12: binary files are scanned by bytes; non-allowlisted binaries fail closed"
+
+# case13 (mutation) 非一般檔案 fail closed：FIFO、gitlink 目錄；symlink 不跟隨且列出
+mk fifo; mkfifo "${fixture}/docs/pipe"
+run "${fixture}"; [[ $code -eq 1 ]] || fail "case13a: FIFO must fail closed, got $code"
+grep -q 'docs/pipe' "${tmp_root}/out.txt" || fail "case13a: FIFO path not listed"
+mk gitlink; mkdir -p "${fixture}/docs/sub"; git -C "${fixture}" init -q
+git -C "${fixture}" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,docs/sub
+run "${fixture}"; [[ $code -eq 1 ]] || fail "case13b: directory entry (gitlink) must fail closed, got $code"
+grep -q 'docs/sub' "${tmp_root}/out.txt" || fail "case13b: path not listed"
+mk symlist; mkdir -p "${fixture}/outside"; echo 'YuDefine/nuxt-dashboard-layer' > "${fixture}/outside/secret.txt"; ln -s ../outside "${fixture}/docs/lnk"
+git -C "${fixture}" init -q; git -C "${fixture}" add docs/lnk
+run "${fixture}"; [[ $code -eq 0 ]] || fail "case13c: symlink target string clean + not followed should pass, got $code"
+grep -q 'symlink.*docs/lnk' "${tmp_root}/out.txt" || fail "case13c: symlink not listed"
+pass "case13: FIFO/gitlink fail closed; symlink is not followed and is listed"
+
+# case14 白名單本身：真實規則檔不得放行容器／壓縮格式；缺／空 → scanner error
+node -e '
+  const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  const a = r.binaryAllowExtensions;
+  if (!Array.isArray(a) || a.length === 0) process.exit(1);
+  for (const bad of ["zip","gz","tgz","tar","7z","pdf","jar","docx","xlsx","sqlite","bin"]) if (a.includes(bad)) process.exit(1);
+' "${RULES}" || fail "case14a: real rules binaryAllowExtensions must be non-empty and exclude containers"
+mk allow_empty; node -e '
+  const fs = require("fs"); const f = process.argv[1]; const r = JSON.parse(fs.readFileSync(f, "utf8"));
+  r.binaryAllowExtensions = []; fs.writeFileSync(f, JSON.stringify(r));' "${fixture}/scripts/lib/public-leak-rules.json"
+run "${fixture}"; [[ $code -eq 2 ]] || fail "case14b: empty allowlist must be scanner error (2), got $code"
+mk allow_zip; node -e '
+  const fs = require("fs"); const f = process.argv[1]; const r = JSON.parse(fs.readFileSync(f, "utf8"));
+  r.binaryAllowExtensions = ["png", "zip"]; fs.writeFileSync(f, JSON.stringify(r));' "${fixture}/scripts/lib/public-leak-rules.json"
+run "${fixture}"; [[ $code -eq 2 ]] || fail "case14c: allowlist containing zip must be scanner error (2), got $code"
+pass "case14: binary allowlist is validated (non-empty, no container formats)"
+
+printf '\nall %d cases passed\n' 14

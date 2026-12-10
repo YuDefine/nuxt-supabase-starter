@@ -32,6 +32,18 @@
       "114208b60e6859e4"
     ]
   },
+  "binaryAllowExtensions": [
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "ico",
+    "woff",
+    "woff2",
+    "ttf",
+    "otf"
+  ],
   "excludePaths": [
     "scripts/lib/public-leak-rules.json",
     "scripts/audit-public-leak.mjs",
