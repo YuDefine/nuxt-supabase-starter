@@ -111,6 +111,7 @@ review_two_seat_init() {
   REVIEW_ROUND_RECORD_JSON=""
   REVIEW_ROUND_PASSED=0
   REVIEW_GPT_SEAT_ABSENT=""
+  REVIEW_GPT_RECORD_FAILED=""
   REVIEW_GPT_BLOCKING_FILE=""
   REVIEW_OWED_CARRY_FILE=""
   REVIEW_LEDGER_FINAL=""
@@ -344,11 +345,14 @@ review_two_seat_record_gpt() {
     if ! gout="$(review_rounds record --seat gpt --ambiguous carry --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" \
       --verdict "$verdict_file" "${ident[@]}" --writer "$writer" ${model:+--model "$model"} ${effort:+--effort "$effort"})"; then
       echo "[$REVIEW_SAFE_TAG] RESULT: GPT 席 verdict 記不進 ledger（$REVIEW_ROUND_LEDGER；原因見上方 review_rounds 輸出）— 本批不放行" >&2
+      REVIEW_GPT_RECORD_FAILED="GPT 席 verdict 記不進 ledger（$REVIEW_ROUND_LEDGER）"
       return 1
     fi
     REVIEW_ROUND_GPT_WRITER="$writer"
     REVIEW_TWO_SEAT_WRITERS="${REVIEW_TWO_SEAT_WRITERS:-} $writer"
     REVIEW_TWO_SEAT_GPT_RECORDED=1
+    # 早記（review_two_seat_early_record）暫時失敗後收尾重記成功：此批已正確入帳，清掉先前的失敗旗標，否則 review_gpt_seat_absent_exit 會誤判 exit 23。
+    REVIEW_GPT_RECORD_FAILED=""
     REVIEW_TWO_SEAT_FINAL_JSON="$gout"
     grep -E '^[[:space:]]*[-*][[:space:]]*\[(Critical|Major)\]' "$verdict_file" | sed 's/^/[GPT 席] /' >&2 || true
     review_gpt_seat_blocking_lines "$verdict_file" >"$WORK_DIR/gpt-blocking-lines.txt" 2>/dev/null || true

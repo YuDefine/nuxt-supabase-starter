@@ -1475,8 +1475,12 @@ review_rounds() {
         [ "$arg" = "--repo-root" ] && has_root=1
         [ "$arg" = "--pr-number" ] && has_pr=1
       done
-      if [ "$has_root" = 0 ] && [ -n "${REPO_ROOT:-}" ] && git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-        ctx_args+=(--repo-root "$REPO_ROOT")
+      if [ "$has_root" = 0 ]; then
+        # REPO_ROOT 沒設或不是 git 樹時退到 cwd 的 toplevel：NEVER 讓寫入子命令不帶 --repo-root 上路（git 判斷全部失準或被拒，GPT 席因此被記缺席）。
+        local ctx_root=""
+        if [ -n "${REPO_ROOT:-}" ] && git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then ctx_root="$REPO_ROOT"
+        else ctx_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"; fi
+        [ -z "$ctx_root" ] || ctx_args+=(--repo-root "$ctx_root")
       fi
       if [ "$has_pr" = 0 ] && [ -n "${PR_NUMBER:-}" ]; then
         ctx_args+=(--pr-number "$PR_NUMBER")
@@ -1536,7 +1540,7 @@ import { pathToFileURL } from 'node:url'
 
 const [dir, maxArg, verdictModule, cmd, ...rest] = process.argv.slice(2)
 // fid 的產生與 `(F-…)` 標記解析只在 review-verdict.ts（唯一產生處；TS 鏡像與 oa-batches 分流同一份）。
-const { trailingResolvedStatus, FID_TAG, stripFid, fidsIn, leadFid, findingBody, originKey, assignFids, findingFingerprint, heldIsCleared } = await import(pathToFileURL(verdictModule).href)
+const { trailingResolvedStatus, FID_TAG, stripFid, fidsIn, leadFid, findingBody, originKey, assignFids, findingFingerprint, heldIsCleared, heldTombstone } = await import(pathToFileURL(verdictModule).href)
 const MAX_ROUNDS = Number(maxArg)
 // gates.md 大改動回扣：「累計修正超過 50 行或跨 5 檔以上」要重驗；未到門檻即 covered。
 const COVER_MAX_LINES = 50
@@ -1578,8 +1582,21 @@ function need(name) {
   if (!opt[name]) fail(`--${name} is required`)
   return opt[name]
 }
+// 沒帶 --repo-root 時 NEVER 走 need()：need→fail→process.exit(2) 接不住，包在 try/catch 的 fail-soft 呼叫端（roundDiffFiles、commitOk…）
+// 會被它直接結束整筆 record（GPT 席 verdict 因此記不進 ledger，被當缺席）。改丟例外：try 接得住就照各自的 fail-soft／fail-closed，
+// 沒接的由下面的 uncaughtException 照舊印 `review_rounds: --repo-root is required` 並 exit 2。
+class NoRepoRootError extends Error {}
+process.on('uncaughtException', (e) => {
+  if (e instanceof NoRepoRootError) {
+    process.stderr.write(`review_rounds: ${e.message}\n`)
+    process.exit(2)
+  }
+  process.stderr.write(`${e?.stack ?? e}\n`)
+  process.exit(1)
+})
 function git(args) {
-  return execFileSync('git', args, { cwd: need('repo-root'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  if (!opt['repo-root']) throw new NoRepoRootError('--repo-root is required')
+  return execFileSync('git', args, { cwd: opt['repo-root'], encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 }
 function repoId() {
   try {
@@ -4738,7 +4755,7 @@ function verdictAgainstOwed(round, slot, part, text, found, resolved, extraPrior
 const FIX_SLACK = 3
 let touchedNoRootWarned = false
 function touchedLines(from, to) {
-  // 沒帶 --repo-root（wrapper 的 record／seat 呼叫、手動 recount）→ 判不出改動行＝不降級；NEVER 走 git() 的 need('repo-root')：那是 process.exit，try 接不住，整筆 record 會被拒（GPT 席因此被判缺席 exit 18）。
+  // 沒帶 --repo-root（wrapper 的 record／seat 呼叫、手動 recount）→ 判不出改動行＝不降級；NEVER 讓 git() 在沒 --repo-root 時直接 process.exit（現在 git() 丟 NoRepoRootError，try 接得住；舊版走 need('repo-root') 的 process.exit 接不住），整筆 record 會被拒（GPT 席因此被判缺席 exit 18）。
   if (!opt['repo-root']) {
     if (!touchedNoRootWarned) process.stderr.write('review_rounds: 沒帶 --repo-root，判不出本輪修補行：修補行外 Major 降級略過（照擋）。\n')
     touchedNoRootWarned = true
@@ -4811,14 +4828,18 @@ function syncOwedCarry(ledger, round) {
   const complete = verdictParts.filter((p) => partReviewed(round, p)).length >= (round.part_total ?? 1)
   const prev = round.findings_held ?? []
   const base = prev.filter((h) => !h.owed_carry)
-  const was = new Map(prev.filter((h) => h.owed_carry).map((h) => [h.fid, h]))
+  const was = new Map(prev.filter((h) => h.owed_carry && !h.removed).map((h) => [h.fid, h]))
   const carry = complete ? owedOpen(round).map((o) => ({
     severity: o.severity, cite: o.cite ?? null, text: o.text, fid: o.fid, ...(o.aliases?.length ? { aliases: o.aliases } : {}), origin: o.origins[0], ...(o.origins.length > 1 ? { origins: o.origins } : {}),
     owed_carry: true, ...(was.get(o.fid)?.adjudicated ? { adjudicated: was.get(o.fid).adjudicated } : {}) })) : []
   // peer／無主輪的裁決只認本輪所屬 PR 的那一筆（每張 PR 對同一個無主槽各有自己的 persisted 複本與裁決），NEVER 拿別張 PR 的裁決放行本輪的欠交代續帶。
   const owedPr = String(round.pr ?? PR_NO ?? '')
   markHeldAdjudicated([...scoped(ledger)].sort((x, y) => x.n - y.n), round, carry, { derived: true }, allPeerBlocking(ledger, owedPr || null).filter((x) => String(x.pr ?? '') === owedPr))
-  const next = [...base, ...carry]
+  // 本機重建拿掉的續帶列（交代掉了、或沒收齊而暫不續帶）留墓碑（標記，不實刪）：跨機 union 看到墓碑就不把對端舊副本的同一列帶回來；
+  // 欠交代又回來（carry 含同 fid）時以活列取代墓碑。
+  const carryFids = new Set(carry.map((c) => c.fid))
+  const tombs = prev.filter((h) => h.owed_carry && !carryFids.has(h.fid)).map((h) => (h.removed ? h : heldTombstone(h, now)))
+  const next = [...base, ...carry, ...tombs]
   if (next.length) round.findings_held = next
   else delete round.findings_held
 }
@@ -5803,6 +5824,8 @@ function resignAdjudicatedPass(ledger, path, n, { dryRun = false } = {}) {
 // primary_log 是 append-only、以事件 id 聯集（跨機同步：oa-batches mergeLedger）；load 時對「事件有、槽位沒有對應 entry」的重放，所以對端先確認的也會生效。
 const EXIT_PRIMARY_REFUSED = 24
 const EXIT_CONFIRM_MISMATCH = 6
+// record 拒收「不合格席位組合」（GPT 席 effort 不符本輪要求）：這份 verdict 依規則不當 gate 證據，wrapper 才可記缺席；其他非 0 一律是記帳失敗（fail-closed，NEVER 降級成缺席）。
+const EXIT_SEAT_UNQUALIFIED = 21
 function primaryEntry(e) {
   return e.primary === true && seatOf(e) === 'gpt' && currentEntry(e)
 }
@@ -6361,7 +6384,7 @@ if (cmd === 'counts') {
     const round = scoped(ledger).findLast((r) => r.n === n)
     if (!round) fail(`ledger ${path} 沒有 round ${n}`)
     if (SEAT === 'gpt' && !gptEffortQualified(round, opt.effort))
-      fail(`--seat gpt 只收 gpt-6.2-sol／xhigh：round ${n} 開在切換到 xhigh 之後（gpt_effort=${round.gpt_effort}），不收 ${opt.effort}`)
+      failCode(EXIT_SEAT_UNQUALIFIED, `--seat gpt 只收 gpt-6.2-sol／xhigh：round ${n} 開在切換到 xhigh 之後（gpt_effort=${round.gpt_effort}），不收 ${opt.effort}`)
     // 身分核對：這份 verdict 審的 head／篩選／開輪時刻／批內檔案要是該輪現在記的那一份，否則不記。
     const redo = '——這份 verdict 不記進 ledger；對目前的 head 重跑 prepare'
     if (round.head !== head)
@@ -6599,7 +6622,8 @@ if (cmd === 'counts') {
       else delete next[part]
       if (Object.keys(next).length) round.carry_dropped = next
       else delete round.carry_dropped
-      const held = (round.findings_held ?? []).filter((h) => h.carry_part !== part)
+      const prevHeld = round.findings_held ?? []
+      const held = prevHeld.filter((h) => h.carry_part !== part)
       // fid 取列首標記（findings.md 已前綴）：brief 顯示的與 held 記的同一個，只寫 `(F-…) — resolved.` 才清得掉；
       // 沒有標記的列（match_version 2 的輪）對 owed 的正規化整列。
       const v2 = (round.match_version ?? 0) >= MATCH_VERSION
@@ -6611,6 +6635,9 @@ if (cmd === 'counts') {
         return { severity: d.severity, cite: d.cite, text: d.block.join('\n'), carry_part: part, origin: d.origin, ...(fid ? { fid } : {}) }
       })
       held.push(...fresh)
+      // 這批舊的 carry 列沒被本次重跑重建的（沒丟東西、或丟的是別條）留墓碑，不實刪；同 fid 重建了就以活列取代墓碑。
+      const freshFids = new Set(fresh.map((f) => f.fid).filter(Boolean))
+      held.push(...prevHeld.filter((h) => h.carry_part === part && !(h.fid && freshFids.has(h.fid))).map((h) => (h.removed ? h : heldTombstone(h, now))))
       if (held.length) round.findings_held = held
       else delete round.findings_held
     })
@@ -8302,14 +8329,26 @@ review_emit_verdict() {
   ' "$1" "$add"
 }
 
-# review_gpt_seat_exit_code — 這一輪 wrapper 的最終 exit code（寫進 receipt 的 exit_code 用）：GPT 席缺席（未豁免）18，否則 0；與 review_gpt_seat_absent_exit 同一個判準。
+# review_gpt_seat_exit_code — 這一輪 wrapper 的最終 exit code（寫進 receipt 的 exit_code 用）：GPT 席記帳失敗 23、GPT 席缺席（未豁免）18，否則 0；與 review_gpt_seat_absent_exit 同一個判準。
 review_gpt_seat_exit_code() {
-  if [ -n "${REVIEW_GPT_SEAT_ABSENT:-}" ]; then echo 18; else echo 0; fi
+  if [ -n "${REVIEW_GPT_RECORD_FAILED:-}" ]; then echo 23
+  elif [ -n "${REVIEW_GPT_SEAT_ABSENT:-}" ]; then echo 18
+  else echo 0; fi
 }
 
 # review_gpt_seat_absent_exit — GPT 席缺席（未豁免）時印 RESULT／NEXT 並回傳 18，否則回傳 0。呼叫端接在 review_emit_verdict 之後：`review_gpt_seat_absent_exit || exit $?`。
 # Claude 席 verdict 已記帳、照常印在 stdout（它的 finding 一樣要處理），但整輪不是通過：exit 18 讓 oa-batches finalize 判 route=gpt-absent、主持者看得到。
 review_gpt_seat_absent_exit() {
+  if [ -n "${REVIEW_GPT_RECORD_FAILED:-}" ]; then
+    # GPT 席 verdict 實有但記帳失敗：fail-closed（exit 23），印記帳錯誤；NEVER 印「GPT 席缺席」（會讓人跑 waive-seat 蓋掉實有的 finding）。
+    echo "[$REVIEW_SAFE_TAG] RESULT: GPT 席記帳失敗（exit 23）— ${REVIEW_GPT_RECORD_FAILED}；GPT 席有交 verdict 但沒記進 ledger，本輪 fail-closed、不算通過" >&2
+    if [ -n "${REVIEW_GPT_RECORD_UNRECORDED:-}" ]; then
+      echo "[$REVIEW_SAFE_TAG] NEXT: 看上面 review_rounds 的記帳錯誤修好後重跑 prepare 並重派（Claude 席 entry 已撤回、該批退回 prepared，兩席同 head 重審）；stdout 的 Critical／Major 照修；NEVER rounds waive-seat（那只解缺席，GPT 席不是缺席），NEVER 把這次輸出當通過" >&2
+    else
+      echo "[$REVIEW_SAFE_TAG] NEXT: 看上面 review_rounds 的記帳錯誤；ledger 的 Claude 席 entry 沒撤成功，需人工 rounds unrecord 後才能重跑 prepare 並重派；NEVER rounds waive-seat（那只解缺席，GPT 席不是缺席），NEVER 把這次輸出當通過" >&2
+    fi
+    return 23
+  fi
   [ -n "${REVIEW_GPT_SEAT_ABSENT:-}" ] || return 0
   echo "[$REVIEW_SAFE_TAG] RESULT: GPT 席缺席（exit 18）— ${REVIEW_GPT_SEAT_ABSENT}；Claude 席 verdict 已記進 ledger 並照常印在 stdout，但要求的席位未到齊、本輪不算通過（GPT 席沒看過這段 diff）" >&2
   echo "[$REVIEW_SAFE_TAG] NEXT: 由主管／Charles 跑 rounds waive-seat 豁免缺席（只解缺席、不解 GPT 的 Critical／Major；例 claude-review-safe.sh rounds waive-seat --mode pr --branch ${PR_BRANCH:-<分支>} --pr-number ${PR_NUMBER:-<PR號>} --round ${REVIEW_ROUND_N:-<輪號>} --head ${REVIEW_ROUND_HEAD:-<head>} --seat gpt --by manager --evidence '<裁決出處，至少 8 字>'），或 push 新 head（缺席輪照算計數輪；下一輪審完整 diff，GPT 席重審整段 diff，NEVER 只審增量）；NEVER 把 exit 18 當通過，stdout 的 Critical／Major 照修。" >&2
@@ -8371,13 +8410,16 @@ review_gpt_seat_wait() {
 
 # review_gpt_seat_collect — Claude 席記進 ledger 之後呼叫（review_record_round_and_register 內，staging baseline 登記之前；GPT 的 writer token 留在 REVIEW_ROUND_GPT_WRITER 供登記失敗時回滾）：等 GPT 席 status（上限見 review_gpt_seat_wait_sec）
 #→ verdict 記 record --seat gpt、其餘記 seat-absent → 印 ROUND／REPORT（帶 GPT 席狀態）。
-# 記帳失敗不改 exit code（ledger 缺這筆只會讓 0-A fail closed）。
+# GPT 席 verdict 記帳失敗（非 21）：把本次 Claude 席的 writer entry 一併撤回（該批退回 prepared），wrapper 以 exit 23 結束；
+# NEVER 留 Claude 席已記、GPT 席 pending 的半殘批——同 head 重 prepare 會判 route=gpt-absent、NEXT 指向 waive-seat，把只活在 stdout 的 GPT Major 蓋掉。
 review_gpt_seat_collect() {
   review_gpt_seat_required || return 0
   [ -n "${REVIEW_ROUND_LEDGER:-}" ] || return 0
   local status_file="$WORK_DIR/gpt-status.json" verdict_file="$WORK_DIR/gpt-verdict.md" pid_file="$WORK_DIR/gpt-runner.pid"
   review_gpt_seat_wait
-  local gstatus model effort reason quota final="" note="" rc=0 gout
+  local gstatus model effort reason quota final="" note="" rc=0 gout record_failed=""
+  REVIEW_GPT_RECORD_FAILED=""
+  REVIEW_GPT_RECORD_UNRECORDED=""
   # 本批的 GPT 席結果交給 review_emit_verdict（併 Critical／Major 進 stdout）與 review_gpt_seat_absent_exit（缺席未豁免 → exit 18）；每次 collect 重算。
   REVIEW_GPT_SEAT_ABSENT=""
   REVIEW_GPT_BLOCKING_FILE=""
@@ -8391,7 +8433,7 @@ review_gpt_seat_collect() {
   [ "$gstatus" = absent ] && [ "$(review_gpt_seat_field "$status_file" quota)" = true ] && quota=yes
   # 合格組合只有 GPT-6.2 Sol xhigh：env 覆寫成別的 model／effort 的 verdict 不當 gate 證據，記缺席（單家與雙審共用這道檢查）。
   # high 放行到 record，由 record 依輪判（gptEffortQualified）：切換前開的舊輪（無 round.gpt_effort）收 high，在飛 PR 不因切換失效；
-  # 切換後開的輪 record 拒收（exit 2）→ 下方記缺席。
+  # 切換後開的輪 record 拒收（exit 21，EXIT_SEAT_UNQUALIFIED）→ 下方記缺席。
   if [ "$gstatus" = verdict ] && { [ "$model" != gpt-6.2-sol ] || { [ "$effort" != xhigh ] && [ "$effort" != high ]; }; }; then
     reason="GPT 席 model／effort（${model:-?}／${effort:-?}）不是 gpt-6.2-sol／xhigh（切換前開的舊輪另收 high）：不合格組合的 verdict 不當 gate 證據"
     gstatus=absent
@@ -8420,10 +8462,30 @@ review_gpt_seat_collect() {
     else
       rc=$?
       reason="GPT 席 verdict 記不進 ledger（exit $rc；原因見上方 review_rounds 輸出）"
-      gstatus=absent
+      if [ "$rc" = 21 ]; then
+        # record 依輪判這份 verdict 不合格（effort 不符）＝依規則不當 gate 證據：記缺席。
+        gstatus=absent
+      else
+        # 其他非 0＝記帳失敗：verdict 實有、只是沒記進去。NEVER 降級成缺席（waive-seat 只解缺席，會把 GPT 的 Critical／Major 蓋掉）：整輪 fail-closed。
+        record_failed="$reason"
+        REVIEW_GPT_RECORD_FAILED="$reason"
+        REVIEW_GPT_SEAT_ABSENT=""
+        note="GPT 席 verdict 記帳失敗，本輪 fail-closed：${reason}"
+        echo "[$REVIEW_SAFE_TAG] 錯誤：${reason}——不記為缺席（GPT 席實有 verdict，記帳失敗不是缺席）；本輪 fail-closed、不算通過" >&2
+        # 與 staging baseline 登記失敗同一條回滾：只撤本次 Claude 席的 writer token，別位 reviewer 的 verdict 不動；撤成功＝該批退回 prepared，兩席同 head 重跑。
+        if gout="$(review_rounds unrecord --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" --writer "${REVIEW_ROUND_WRITER:-none}")"; then
+          if [ "$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).unrecorded))' "$gout")" = true ]; then
+            REVIEW_GPT_RECORD_UNRECORDED=1
+            REVIEW_ROUND_RECORD_JSON=""
+            echo "[$REVIEW_SAFE_TAG] GPT 席記帳失敗：Claude 席 entry 已撤回 ledger $REVIEW_ROUND_LEDGER（round $REVIEW_ROUND_N 第 ${ROUND_PART:-1/1} 批退回 prepared，只撤本次 writer；別位 reviewer 的 verdict 不動）——stdout 的兩席 Critical／Major 照修，同 head 重跑 prepare 會重派兩席" >&2
+          fi
+        else
+          echo "[$REVIEW_SAFE_TAG] 錯誤：Claude 席 entry 撤回也失敗：$REVIEW_ROUND_LEDGER 的 round $REVIEW_ROUND_N 仍留著 Claude 席紀錄、GPT 席沒有——NEVER rounds waive-seat（會蓋掉 GPT 的 Major），需人工 rounds unrecord --writer ${REVIEW_ROUND_WRITER:-none}" >&2
+        fi
+      fi
     fi
   fi
-  if [ "$gstatus" != verdict ] || [ -z "$final" ]; then
+  if [ -z "$record_failed" ] && { [ "$gstatus" != verdict ] || [ -z "$final" ]; }; then
     [ -n "$reason" ] || reason="GPT 席沒有可用的結果（status=${gstatus:-無}）"
     if gout="$(review_rounds seat-absent --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" \
       "${ident[@]}" --reason "$reason" ${quota:+--quota yes --quota-status "$status_file"} ${model:+--model "$model"} ${effort:+--effort "$effort"})"; then

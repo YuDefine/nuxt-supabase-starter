@@ -10,7 +10,7 @@
  * to decide that from the manifest alone. A manifest is a hand-written claim.
  * A consumer that says `push-main` while its workflow fires on tag push gets
  * the unattended-release branch for free, and nothing in the run says so —
- * <consumer-b> sat in that state until someone grepped workflows by hand (2026-08-22).
+ * <consumer-b> sat in that state until someone grepped workflows by hand.
  *
  * So the gate asks this script, and the script asks the workflows. `push-main`
  * is confirmed only when the workflows agree; every other outcome — undeclared,
@@ -1670,23 +1670,22 @@ function githubSubtrees(
   return r.status === 0 ? r.stdout.trim() : null
 }
 
-/** base tip 的 `.claude/consumer-meta.json` 的 `deploy` 區塊：沒有這個檔 → null；讀得到卻壞掉 → 'unreadable'。 */
+/**
+ * base tip 的 consumer 根 `.claude/consumer-meta.json` 的 `deploy` 區塊：沒有這個檔 → null；讀得到卻壞掉 → 'unreadable'。
+ * `prefix` 是 consumer 根相對 repo 根的路徑（`template/`；根目錄 consumer 為空字串）：宣告檔放在 consumer 根，
+ * probe 與 show 都以 repo 根（cwd＝toplevel）為基準，所以兩者用同一個 `<prefix>.claude/consumer-meta.json`。
+ */
 function baseDeployAt(
   repoDir: string,
   ref: string,
+  prefix: string,
   git: DeployScopeGit,
 ): DeclaredDeploy | null | 'unreadable' {
-  const probe = git(repoDir, [
-    'ls-tree',
-    '--name-only',
-    '-z',
-    ref,
-    '--',
-    '.claude/consumer-meta.json',
-  ])
+  const metaPath = `${prefix}.claude/consumer-meta.json`
+  const probe = git(repoDir, ['ls-tree', '--name-only', '-z', ref, '--', metaPath])
   if (probe.status !== 0) return 'unreadable'
   if (probe.stdout.trim() === '') return null
-  const raw = git(repoDir, ['show', `${ref}:.claude/consumer-meta.json`])
+  const raw = git(repoDir, ['show', `${ref}:${metaPath}`])
   if (raw.status !== 0) return 'unreadable'
   try {
     const meta: unknown = JSON.parse(raw.stdout)
@@ -1761,6 +1760,28 @@ function localMergedTreeOid(
 }
 
 /**
+ * consumer 根（consumers.local 那一列）可以是 repo 的子目錄（nuxt-supabase-starter 的 `template/`）：
+ * `git ls-tree` 的 pathspec 與輸出都以 cwd 為準，`git show <ref>:<path>` 卻以 repo 根為準——
+ * 從子目錄讀，`.github/workflows` 的檔名對不上、整張 PR 讀成「沒有 workflow」→ 'unknown'。
+ * CI 一律在 repo 根的 `.github`，所以 workflows／actions／diff-tree 用 git toplevel；
+ * consumer-meta 宣告檔在 consumer 根，用同一次 `rev-parse` 取得的 prefix 回到子目錄那個位置讀。
+ * toplevel 與 prefix 一起讀；讀不到（非 git、git 失敗、輸出壞掉）→ 'unreadable'（維持人工）：
+ * 讀丟 prefix 會把宣告檔位置猜成 repo 根，讀丟 toplevel 會讓 ls-tree 以子目錄為基準，兩者都會把「讀不到」當成「沒宣告」。
+ */
+function repoLocation(
+  repoDir: string,
+  git: DeployScopeGit,
+): { top: string; prefix: string } | null {
+  const r = git(repoDir, ['rev-parse', '--show-toplevel', '--show-prefix'])
+  if (r.status !== 0) return null
+  const lines = r.stdout.split('\n')
+  const top = lines[0]?.trim() ?? ''
+  // 根目錄 consumer 的 --show-prefix 是空行；子目錄是 `template/`。stdout 是 `<top>\n<prefix>\n`，少一行（只有 toplevel）就是讀壞了。
+  if (!top.startsWith('/') || lines.length < 3) return null
+  return { top, prefix: lines[1]?.trim() ?? '' }
+}
+
+/**
  * 合進 main 之後的 workflows：優先認 GitHub 算好的合併 commit `refs/pull/<n>/merge`
  * （內容＝base＋head 的合併樹），parents 要含本 head、且非 head 的 parent 要等於 base branch
  * 現在的 tip（`git ls-remote origin refs/heads/<base>`）才算新鮮——GitHub 對 test-merge 是懶算的，
@@ -1772,12 +1793,14 @@ function localMergedTreeOid(
  * 本 head 的樹，head 落後 main 時看不到 main 已有的 production deploy；NEVER 讀 checkout 的 working tree。
  */
 export function mergedTreeWorkflows(
-  repoDir: string,
+  repoDirIn: string,
   pr: number,
   headOid: string,
   baseRef: string | undefined,
   git: DeployScopeGit,
 ): MergedTreeWorkflows {
+  let repoDir = repoDirIn
+  let prefix = ''
   const fail = (failure: MergedTreeFailure): MergedTreeWorkflows => ({
     files: null,
     failure,
@@ -1810,12 +1833,16 @@ export function mergedTreeWorkflows(
       failure: null,
       actions: called.actions,
       githubChanged: merged !== base,
-      baseDeploy: baseDeployAt(repoDir, baseTip, git),
+      baseDeploy: baseDeployAt(repoDir, baseTip, prefix, git),
       baseRef,
       ...(changedFiles && changedFiles.length > 0 ? { changedFiles } : {}),
     }
   }
   if (!baseRef) return fail('unreadable')
+  const loc = repoLocation(repoDirIn, git)
+  if (!loc) return fail('unreadable')
+  repoDir = loc.top
+  prefix = loc.prefix
   if (git(repoDir, ['fetch', '-q', 'origin', `refs/pull/${pr}/merge`]).status !== 0)
     return fail('unreadable')
   const parents = git(repoDir, ['rev-list', '--parents', '-n', '1', 'FETCH_HEAD'])

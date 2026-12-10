@@ -222,6 +222,11 @@ PROMPT
     # 的上一輪列算回 Major（2026-10-12 mattpocock #1609 r3）。
     printf 'REVIEW_SUBAGENT_FINDINGS=%q\n' "${FINDINGS:-}"
     printf 'REVIEW_SUBAGENT_SEAT=%q\n' "$REVIEW_SEAT"
+    # PR 模式歸屬：finalize 是另一個行程，收據的 pr_number／branch／head_sha 只能從這裡帶過去
+    # （缺了 cap3-merge 的 hq_vr_core 篩 .pr_number == N 會把這張收據當成不存在）。
+    printf 'REVIEW_SUBAGENT_PR_NUMBER=%q\n' "${PR_NUMBER:-}"
+    printf 'REVIEW_SUBAGENT_PR_BRANCH=%q\n' "${PR_BRANCH:-}"
+    printf 'REVIEW_SUBAGENT_PR_HEAD=%q\n' "${PR_HEAD:-}"
     printf 'REVIEW_SUBAGENT_SEAT_REASON=%q\n' "${REVIEW_SEAT_REASON:-}"
     printf 'REVIEW_ROUND_LEDGER=%q\n' "${REVIEW_ROUND_LEDGER:-}"
     printf 'REVIEW_ROUND_MODE=%q\n' "${REVIEW_ROUND_MODE:-}"
@@ -318,12 +323,23 @@ review_subagent_write_receipt() {
       brief_bytes: Number(process.env.REVIEW_SUBAGENT_BRIEF_BYTES),
       brief_lines: v.brief_lines,
       brief_coverage: v.brief_coverage,
+      // 歸屬欄位：PR 模式 prepare 帶的 --pr-number／--pr-branch／--pr-head；working-tree 模式留 null（不猜）。
+      branch: process.env.REVIEW_SUBAGENT_PR_BRANCH || null,
+      head_sha: process.env.REVIEW_SUBAGENT_PR_HEAD || null,
+      pr_number: /^[1-9][0-9]*$/.test(process.env.REVIEW_SUBAGENT_PR_NUMBER || "") ? Number(process.env.REVIEW_SUBAGENT_PR_NUMBER) : null,
       exit_code: Number(process.argv[2]),
       created_at: new Date().toISOString(),
     }
     fs.writeFileSync(dir + "/" + id + ".json", JSON.stringify(receipt, null, 2) + "\n")
     process.stderr.write("[claude-review-safe] review receipt: " + dir + "/" + id + ".json\n")
-  ' "$state_dir" "$1" "$2" "${3:-}"
+    // 收據 → 0-A 輪的對照：HQ review-gate verify-range 以「收據 id.json」去 review-final/ 找本輪的最終 record（pr／head／round／ledger），
+    // 找不到的收據不貢獻覆蓋。ledger 記帳寫的 review-final 以 WORK_DIR 命名，所以這裡再以收據 id 存一份。
+    const fin = process.argv[5]
+    if (fin && fs.existsSync(fin)) {
+      fs.mkdirSync(process.argv[1] + "/review-final", { recursive: true })
+      fs.copyFileSync(fin, process.argv[1] + "/review-final/" + id + ".json")
+    }
+  ' "$state_dir" "$1" "$2" "${3:-}" "${REVIEW_LEDGER_FINAL:-}"
 }
 
 # 0-A 逐條驗收項影子（plans/40 T4）：verdict 已記進輪數 ledger 之後，把 `## Acceptance Verdict` 表記進影子帳。
@@ -458,7 +474,7 @@ review_subagent_finalize() {
     echo "[claude-review-safe] 錯誤：finalize 必須由跑 prepare 的同一個 Claude Code session 執行（prepare ${REVIEW_SUBAGENT_PARENT_SESSION}，現在 ${CLAUDE_CODE_SESSION_ID:-無}）——reviewer transcript 只在那個 session 底下" >&2
     return 2
   fi
-  export REVIEW_SUBAGENT_PARENT_SESSION REVIEW_SUBAGENT_REPO_ROOT REVIEW_SUBAGENT_BRIEF_BYTES
+  export REVIEW_SUBAGENT_PARENT_SESSION REVIEW_SUBAGENT_REPO_ROOT REVIEW_SUBAGENT_BRIEF_BYTES REVIEW_SUBAGENT_PR_NUMBER REVIEW_SUBAGENT_PR_BRANCH REVIEW_SUBAGENT_PR_HEAD
 
   WORK_DIR="$dir"
   REPO_ROOT="$REVIEW_SUBAGENT_REPO_ROOT"

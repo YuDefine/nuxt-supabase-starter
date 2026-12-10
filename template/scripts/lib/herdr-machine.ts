@@ -277,14 +277,72 @@ export function knownUnreachableMachine(
   return known.line
 }
 
+/** clade 自己不發 ssh 時回的那一行（`skippedSshResult`）帶的標記：外層 ssh client 不會印它，出現＝遠端行程印的。 */
+const SKIPPED_SSH_MARK = '本行程判 Host is down，未發 ssh'
+
+/** OpenSSH 連線失敗行點名的主機（`ssh: connect to host <H> port <N>: <why>`；舊字樣沒有 port 段）；沒點名回 null。 */
+function sshConnectFailureHost(line: string): string | null {
+  return (
+    /connect to host (\S+) port \d+:/u.exec(line)?.[1] ??
+    /connect to host ([^\s:]+):/u.exec(line)?.[1] ??
+    null
+  )
+}
+
+/** `ssh -G <machine>` 解析出的 HostName（只讀本機 ssh 設定、不連線）；解析不了回 null。 */
+function resolvedSshHostname(machine: string, env: NodeJS.ProcessEnv): string | null {
+  const r = spawnSync(sshBin(env), ['-G', machine], {
+    encoding: 'utf8',
+    timeout: 5_000,
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (r.status !== 0) return null
+  return /^hostname (\S+)$/imu.exec(r.stdout ?? '')?.[1]?.toLowerCase() ?? null
+}
+
+/**
+ * 255 的不可達字樣講的是不是「本機 → machine」這一跳。遠端指令自己就是 ssh 時（`dev-node.ts` 的 mesh 檢查
+ * `ssh dev-2 'ssh desk true'`），內層 ssh 連不上第三台也以 255 結束、印同一句，外層照樣轉出 255——只看 exit 碼
+ * 分不出來，要看那一行點名的主機（2026-12-10 06:31Z：desk 離線，dev-2→desk 的逾時把可達的 dev-2 記成不可達，
+ * TTL 內 dev-2 其餘檢查全被短路成紅，readiness 整台拒件、自動加派連 3 輪實派 0）。
+ * - 點名的主機是這台（label、FQDN 首段、或 `ssh -G` 解析出的 HostName）→ 是這一跳。
+ * - 沒點名主機（banner exchange 逾時等）→ 判不出是哪一跳，照舊算這台。
+ * - 每一行都點名別台、或只有 clade 自己的略過行（`SKIPPED_SSH_MARK`，遠端行程印的）→ 不是這一跳：
+ *   寧可下一次探測多撞一次 ConnectTimeout，NEVER 把可達的機器記成不可達。
+ */
+export function sshUnreachableNamesHop(
+  machine: string,
+  stderr: string,
+  env: NodeJS.ProcessEnv = process.env,
+  resolveHost: (machine: string, env: NodeJS.ProcessEnv) => string | null = resolvedSshHostname,
+): boolean {
+  const hop = machine.replace(/^[^@]*@/u, '').toLowerCase()
+  let resolved: string | null | undefined
+  for (const line of stderr.split('\n')) {
+    if (!isSshUnreachableText(line) || line.includes(SKIPPED_SSH_MARK)) continue
+    const host = sshConnectFailureHost(line)?.toLowerCase()
+    if (!host) return true
+    if (host === hop || host.split('.')[0] === hop) return true
+    if (resolved === undefined) resolved = resolveHost(machine, env)
+    if (resolved && resolved === host) return true
+  }
+  return false
+}
+
 /** ssh 結果是實體不可達 → 記下這台（TTL 內 sshRun 不再發 ssh）；回傳是否記下。 */
 export function noteSshOutcome(
   machine: string,
   result: { status: number | null; stdout: string; stderr: string; spawnError?: string },
   now: number = Date.now(),
+  env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  // ssh 自己的錯誤以 255 結束；遠端指令（如 peer 上 git fetch 連不到 GitHub）印同樣字樣但 exit 碼不同，不算
-  const sshDown = result.status === 255 && isSshUnreachableText(result.stderr)
+  // ssh 自己的錯誤以 255 結束；遠端指令（如 peer 上 git fetch 連不到 GitHub）印同樣字樣但 exit 碼不同，不算。
+  // 遠端指令本身是 ssh（巢狀一跳）時 exit 碼也是 255：再看點名的主機是不是這一跳（`sshUnreachableNamesHop`）
+  const sshDown =
+    result.status === 255 &&
+    isSshUnreachableText(result.stderr) &&
+    sshUnreachableNamesHop(machine, result.stderr, env)
   // spawn 逾時而且 ssh 一個字都沒印：ConnectTimeout 沒生效的連線卡住，或慢但可達的遠端指令（兩者看不出差別）
   const silentTimeout =
     (result.status === null || /ETIMEDOUT/u.test(result.spawnError ?? '')) &&
@@ -419,7 +477,7 @@ export function sshRun(
     stderr: result.stderr ?? '',
     ...(result.error ? { spawnError: result.error.message } : {}),
   }
-  noteSshOutcome(machine, out, options.now)
+  noteSshOutcome(machine, out, options.now, env)
   return out
 }
 
@@ -449,7 +507,7 @@ export function sshRunAsync(
         stderr,
         ...(spawnError ? { spawnError } : {}),
       }
-      noteSshOutcome(machine, out, options.now)
+      noteSshOutcome(machine, out, options.now, env)
       resolveResult(out)
     }
     const child = spawn(

@@ -105,7 +105,7 @@ seal 後將受審 formal HEAD 推回既有 PR head（不能快轉時先 `git ls-
 
 ## 發版的部署窗口（production）
 
-會觸發 production 之發版（tag push、`push-main`/`pr-merge`、手動 deploy）：consumer 若在 `.clade/rules/**` 宣告 `部署窗口：<時段>（<理由>）`，請發版授權時寫明 `部署窗口：例行（...）` 或 `部署窗口：緊急例外（<有效 Urgent 標記原文>）`。緊急例外僅免等窗口，發版授權、逐支 migration 0-A 證據（不以 PR 已合入替代）與 `push_hold` 照舊。
+會觸發 production 之發版（tag push、`push-main`/`pr-merge`、手動 deploy）：consumer 若在 `.clade/rules/**` 宣告 `部署窗口：<時段>（<理由>）`，請發版授權時寫明 `部署窗口：例行（...）` 或 `部署窗口：緊急例外（<有效 Urgent 標記原文>）`。PR body 的 `Urgent:` 出處須帶 `期限 YYYY-MM-DD[ HH:MM][ 台北|Z]`，期限已過即非有效標記：發版者引用前自核期限，因為自動降級只作用於 `YuDefine/clade` 的 open PR——urgent-expediter 把過期的改寫成 `Urgent-Expired:`，沒寫期限的先留提醒 comment、送達起算 24 小時寬限後同一路徑降級（提醒送不到不起算）；consumer PR 與已合入的 PR 不會被改寫，所以 `release-cut-plan.ts` 自己再判一次：取行與 urgent-expediter 同一份（`prUrgency`：`- Urgent:`、`**Urgent**:`、全形冒號都認，code fence 內範例不算），且期限（同 urgent-expediter 的 `parseDeadline`，同 body 多行取最晚；`UTC+8`／`UTC+08:00` 照台北時間）已過就不採計；沒寫期限的照舊採計（那段由 expediter 的 24 小時寬限處理）。引用未結案 lane id（`Urgent: UL-…`）或 `Work:` 屬於未結案 lane 的標記只免缺期限寬限，寫了期限照樣到期降級。緊急例外僅免等窗口，發版授權、逐支 migration 0-A 證據（不以 PR 已合入替代）與 `push_hold` 照舊。
 
 ## 證據綁定
 

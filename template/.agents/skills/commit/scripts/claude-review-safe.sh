@@ -138,6 +138,7 @@
 #      wrapper 看 receipt 的 status 分開；Fable 席不退 Opus，被拒即 exit 20）；不是帳號／額度問題，
 #      NEVER 讀成 exit 4；信任清單要 Charles 授權，gate 維持 pending，review 沒跑、不記輪
 #   23 輪數 ledger 記帳失敗（fail-closed）：verdict 沒記帳、不算一輪、不印 verdict；修好 ledger 後重跑 prepare 並重派。
+#      GPT 席 verdict 實有但 record 記帳失敗（非 effort 不合格）也是 exit 23（例外：這條路徑兩席 verdict 照印在 stdout 才 exit 23，Critical／Major 照修）：印「GPT 席記帳失敗」與 review_rounds 的錯誤，NEVER 降級成 exit 18「GPT 席缺席」（waive-seat 只解缺席，會把實有的 Critical／Major 蓋掉）。
 #      狀態列對到多條欠交代不再退件——只那一列不交代（候選照續帶）＋warn，其餘照記、照算一輪；
 #      引用已交代的 fid（不在本輪 brief 也算）＝無動作＋warn。同位置多條（同席或跨席）一律各自一個 fid，要逐條帶 (F-…) 交代
 #

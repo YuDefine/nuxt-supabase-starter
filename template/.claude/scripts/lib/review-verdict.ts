@@ -108,11 +108,41 @@ export function leadFid(text: unknown): string | null {
 
 /** held 條目是否已被某批的 held_cleared 清掉：held_cleared 可記位置（cite）或 fid，兩者任一相符即清。 */
 export function heldIsCleared(
-  h: { cite?: unknown; fid?: unknown },
+  h: { cite?: unknown; fid?: unknown; removed?: unknown },
   cleared: ReadonlySet<unknown>,
 ): boolean {
   return (
+    h.removed === true ||
     (typeof h.cite === 'string' && cleared.has(h.cite)) ||
     (typeof h.fid === 'string' && cleared.has(h.fid))
   )
+}
+
+/**
+ * 本機刻意移除的 held 列（syncOwedCarry 重建、carry filter 重跑、clean-home-stubs）留的墓碑：標記不實刪。
+ * 墓碑不算開著（heldIsCleared 認 removed）、不續帶；跨機 union 看到同鍵墓碑就不復活對端舊副本。只留辨識鍵與來源，不留裁決；
+ * owed_carry／carry_part 標記照留：重建者（syncOwedCarry／carry filter）靠它認出這是自己重建的列，欠交代又回來時才會以活列取代墓碑，而不是被當成手寫 held 擋掉。
+ */
+export function heldTombstone<
+  T extends {
+    severity?: unknown
+    cite?: unknown
+    fid?: unknown
+    text?: unknown
+    origin?: unknown
+    owed_carry?: unknown
+    carry_part?: unknown
+  },
+>(h: T, at: string): Record<string, unknown> {
+  return {
+    severity: h.severity,
+    cite: h.cite ?? null,
+    ...(typeof h.fid === 'string' ? { fid: h.fid } : {}),
+    text: h.text,
+    ...(h.origin ? { origin: h.origin } : {}),
+    ...(h.owed_carry === true ? { owed_carry: true } : {}),
+    ...(typeof h.carry_part === 'string' ? { carry_part: h.carry_part } : {}),
+    removed: true,
+    removed_at: at,
+  }
 }
