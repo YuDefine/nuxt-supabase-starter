@@ -212,6 +212,16 @@ describe('外部 overlay（假 overlay）', () => {
     expect(existsSync(join(targetDir, 'shared/fake-overlay.ts'))).toBe(false)
   })
 
+  it('symlink 藏在 .git 目錄裡也照擋（copy_dir 可指向任何子目錄）', () => {
+    const overlay = join(TEST_DIR, 'git-dir-overlay')
+    cpSync(FAKE_OVERLAY, overlay, { recursive: true })
+    mkdirSync(join(overlay, 'files', '.git'), { recursive: true })
+    symlinkSync(join(TEST_DIR, 'outside-secret.txt'), join(overlay, 'files', '.git', 'leak'))
+    expect(() => scaffold('git-dir-target', 'cloudflare-supabase', [overlay])).toThrow(
+      /symlink escapes overlay directory: files\/\.git\/leak/,
+    )
+  })
+
   it('git 來源判定與 clone（file:// 本機 repo，可帶 #ref）', () => {
     expect(isGitOverlaySource('./overlays/x')).toBe(false)
     expect(isGitOverlaySource('git+https://example.com/o.git#v1')).toBe(true)

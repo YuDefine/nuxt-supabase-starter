@@ -209,7 +209,6 @@ export function assertSymlinksConfined(overlayDir: string): void {
   const root = realpathSync(overlayDir)
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === '.git') continue
       const full = join(dir, entry.name)
       if (entry.isSymbolicLink()) {
         let target: string
