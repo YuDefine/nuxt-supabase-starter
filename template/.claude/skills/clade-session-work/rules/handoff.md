@@ -51,10 +51,6 @@ session 結束仍有進行中 work、被 `/clear`/中斷打斷、有未 commit W
 
 推薦新開工作、接手 in-progress wt 或從 audit／decision 撈 candidate 時（既有 carrier 或機械 merge-back 免），必 inline 四項（禁只寫 bare slug 或「詳見某檔」）：(1) 來源檔與行號；(2) pattern 與完整檔案清單；(3) target API／結構簽章；(4) scope boundary（動與不動範圍）。
 
-## Drift detection
-
-SessionStart 跑 handoff drift scan（informational，不擋），偵測 `unmentioned-progress`、`mention-stale`、`merged-but-not-cleaned`。
-
 ## 禁止事項
 
 - **NEVER** 把需要交接的資訊只留在對話裡。

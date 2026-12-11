@@ -35,11 +35,6 @@ paths: ['server/api/**/*.ts', 'server/routes/**/*.ts', 'server/utils/**/*.ts', '
 - 權限表的**每一列** **MUST** 帶 `organization_id NOT NULL`，查詢同樣以 active org 夾住。沒有 org 欄的 grant 在使用者被移出組織後仍然有效，也能指向別的組織的資源
 - 動作欄位的字彙 **MUST** 與角色權限定義同源：從同一份動作表匯出型別，DB 端以 CHECK constraint 或 enum 對齊。**NEVER** 在 API 驗證另寫一份字串清單——API 收 `edit`、權限表定義 `update`，授權判斷不是永遠 false 就是被另一條路繞過
 
-```ts
-// Good：動作字彙只有一份來源
-export const projectActions = ['read', 'update', 'delete'] as const
-const grantBody = z.object({ action: z.enum(projectActions), userId: z.string() })
-// Bad：z.enum(['view', 'edit', 'remove'])——與角色表的 read/update/delete 是兩套字
-```
+（例：`projectActions = ['read','update','delete'] as const`，API 以 `z.enum(projectActions)` 驗證，不另寫 `['view','edit','remove']`）
 
 handler 是否真的掛上 guard 的偵測見 [[auth-data-path-consistency]] § 偵測；角色變更的保護與稽核見 [[user-lifecycle]]。

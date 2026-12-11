@@ -35,7 +35,7 @@ Pi ledger 與 prompt 寫 homedir 不改 working tree：
 
 ## 配額邊界（決策層）
 
-Pi GPT tier 已退場（GPT 改走 [[agent-routing.routing-table]] § 非 Claude 受控載體 `codex`）；舊 `~/.codex/sessions/**/rate_limits` 不代表 Pi 現況。Pi runtime quota 回 exit 4（`resets_at_human` 缺則不捏造，直走 fallback；`--no-quota-check` 不繞過 runtime quota）。最小 dispatch 門檻見 [[agent-routing.pi-watch-protocol]] § 配額與 residency 的下推。
+Pi GPT tier 已退場（GPT 改走 [[agent-routing.routing-table]] § 非 Claude 受控載體 `codex`）；舊 `~/.codex/sessions/**/rate_limits` 不代表 Pi 現況。Pi runtime quota 回 exit 4（`resets_at_human` 缺則不捏造，直走 fallback；`--no-quota-check` 不繞過 runtime quota）。最小 dispatch 門檻見 [[agent-routing.pi-watch-protocol]] § 最小 dispatch 門檻。
 
 ### 配額耗盡時的 fallback 紀律
 
@@ -44,7 +44,7 @@ Pi GPT tier 已退場（GPT 改走 [[agent-routing.routing-table]] § 非 Claude
 - **Sonnet／decision／planning 鏈尾為主線**（Opus 5.5（effort: medium））；品質失敗不前進鏈（`delegate-sub` Pi exit 2 升 `sonnet-implementer`，仍敗回主線）。
 - **NEVER** 降 `--effort low` 應對配額（配額按 model 記）。
 - **輸出本身是 gate（`GATE_OUTPUT_ROWS`：`code-review-opus`）鏈尾 NEVER 是主線自審**；額度耗盡則 gate 維持未達成。
-完整鏈與 grok 補償控制見 [[agent-routing.pi-watch-protocol]] § 配額耗盡時的 fallback 紀律。
+完整鏈見 [[agent-routing.pi-watch-protocol]] § 配額耗盡時的 fallback 紀律。
 
 ## NEVER 降檔的形狀
 

@@ -14,7 +14,7 @@ paths:
 
 ## Catalogs 採用（evlog 2.17+）
 
-`defineErrorCatalog` / `defineAuditCatalog` / `defineError` / `defineAuditAction` 把散落的 ad-hoc error code + audit action 集中宣告，配 `declare module 'evlog'` augment `ErrorCode` / `AuditAction` 聯合型別。詳見 `docs/evlog-master-plan.md` § 15 + `vendor/snippets/evlog-catalogs/` cookbook 範本 + 官方文件 <https://www.evlog.dev/learn/catalogs>。
+`defineErrorCatalog` / `defineAuditCatalog` / `defineError` / `defineAuditAction` 把散落的 ad-hoc error code + audit action 集中宣告，配 `declare module 'evlog'` augment `ErrorCode` / `AuditAction` 聯合型別。詳見 `docs/evlog-master-plan.md` § 15 + `vendor/snippets/evlog-catalogs/` cookbook 範本 + 官方文件 <https://www.evlog.dev/learn/catalogs>；audit signal（`catalog.*`）見 `scripts/evlog-adoption-audit.ts`。
 
 ### 命名規約（block-level）
 
@@ -46,7 +46,6 @@ paths:
 ### MUST NOT
 
 - **MUST NOT** 在 catalog prefix 加 consumer namespace（**禁止** `<consumer>.auth.X` / `<consumer>.billing.X`）— 破壞 cross-consumer 聚合語意
-- **MUST NOT** 在測試檔 hard-code error code 字串（用 `errors.X.code` 或 `catalog.X.code`，否則 catalog 改名測試漏網）
 - **MUST NOT** 在 `declare module 'evlog'` 寫進 `*.test.ts` / `*.spec.ts`（測試檔的 augmentation 不會散播到 production type space，反而誤導 IDE）
 - **MUST NOT** 在 enricher 內 `throw billingErrors.X()`（enricher 失敗會破整個 wide event；catalog error 限 endpoint handler 層）
 - **MUST NOT** 跨 npm 套件用同 prefix（兩份 catalog augment 互蓋 → TypeScript 拿後 import 的版本）
@@ -65,7 +64,3 @@ paths:
 ### Sharding 路徑（規模演化 4 階段）
 
 1 single file（< 30 點，`src/errors.ts`）→ 2 folder per domain（30–250 點，`src/errors/{billing,auth}.ts` + `index.ts` 統一 `declare module`）→ 3 sub-prefixes（單一 context 50+ KEY，`billing` + `billing.payment`）→ 4 npm package per context（monorepo，各自 `declare module 'evlog'`，經 published `.d.ts` 帶出 augment）。
-
-### Review 檢查
-
-audit signal 在 `scripts/evlog-adoption-audit.ts`：`catalog.errorCatalogs` / `catalog.auditCatalogs` / `catalog.declareModuleBlocks` / `catalog.adhocServerErrors`（warn）/ `catalog.testHardcodedCode`（block）/ `catalog.consumerNamespacedPrefix`（block）/ `catalog.missingDeclareModule`（warn）/ `catalog.keyNotUpperSnake`（block）/ `catalog.prefixNotLowerDot`（block）/ `catalog.codeOverrideAtCallSite`（block）。

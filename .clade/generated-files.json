@@ -9,7 +9,7 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "10c0b0f843a572a338c4f40e993d5811d40aa1d0ee5309eecae5aa6f077d2696"
       }
     },
@@ -21,7 +21,7 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/lib/review-common.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "8cb985f2023c13764538719ab821119e85311a23a7d33dc7921a6aa0a000069b"
       }
     },
@@ -33,7 +33,7 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "10c0b0f843a572a338c4f40e993d5811d40aa1d0ee5309eecae5aa6f077d2696"
       }
     },
@@ -45,7 +45,7 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/lib/review-common.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "8cb985f2023c13764538719ab821119e85311a23a7d33dc7921a6aa0a000069b"
       }
     }

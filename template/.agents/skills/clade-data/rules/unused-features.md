@@ -42,7 +42,3 @@ Template 預設**不啟用**以下 Supabase feature。引入任一項前 **MUST*
 ## Auth Hooks（Custom Access Token 等）
 
 現況：未使用。要在 JWT 注入 claims 時 hook function **MUST** 是 `SECURITY DEFINER` 且 `SET search_path = ''`；**NEVER** 在 hook 內做昂貴 query（每次 token refresh 都跑）；**NEVER** 覆寫 required claims（`iss`, `aud`, `exp`, `iat`, `sub`, `role`, `aal`, `session_id`, `email`, `phone`, `is_anonymous`）。
-
-## Custom Database Schema
-
-現況：只用 `public`；private schema 規約見 `migration.md`。

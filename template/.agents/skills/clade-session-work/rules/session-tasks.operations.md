@@ -1,5 +1,5 @@
 ---
-description: Session tasks 的操作細節——何時用 / 不用、模板、升級路徑、與其他真相層的分工、lessons.md 邊界；另含**收工正文**（收工三步 / 收工訊息契約 / Herdr session transport / 派幾個 pane / successor 收割），由 [[session-tasks]] 的具名時機指針與 session-context-budget-warn hook 叫醒
+description: Session tasks 的操作細節——何時用 / 不用、模板、升級路徑、lessons.md 邊界；另含**收工正文**（收工三步 / 收工訊息契約 / Herdr session transport / 派幾個 pane / successor 收割），由 [[session-tasks]] 的具名時機指針與 session-context-budget-warn hook 叫醒
 paths: ['tasks/**', 'HANDOFF.md']
 ---
 <!-- Clade native rule; source: rules/core/session-tasks.operations.md; edit canonical source -->
@@ -34,10 +34,7 @@ paths: ['tasks/**', 'HANDOFF.md']
 ### 建檔的同一步順路鑄 work id（MUST）
 
 每一個新建 tasks 檔都鑄名（fail-open，失敗不擋開工）：
-```bash
-node ~/offline/clade/vendor/scripts/flow/flow.ts work open <slug> \
-  --actor '<runtime actor，如 claude-code；證據不足填 unknown>' --origin 'tasks:tasks/<檔名>' --title '<一句話>'
-```
+`node ~/offline/clade/vendor/scripts/flow/flow.ts work open <slug> --actor '<runtime actor，如 claude-code；證據不足填 unknown>' --origin 'tasks:tasks/<檔名>' --title '<一句話>'`
 機械兜底：`post-edit-task-file-work-open.sh`（PostToolUse，warn-only）在缺 `work_id:`、缺 spine `origin_ref` 且無 ambient `CLADE_WORK_ID` 時印出鑄名指令；hook 靜默不等於已有 title。權威對應由 spine `origin_ref: tasks:<路徑>` 承載；檔頭 `work_id:` 維持選填，**NEVER** 改為強制。
 
 ## 寫入規約補充
@@ -56,13 +53,7 @@ node ~/offline/clade/vendor/scripts/flow/flow.ts work open <slug> \
 
 ## 模板
 
-```markdown
-# <一句話描述任務>
-> Session: <YYYY-MM-DD HH:MM> | 狀態: in-progress | blocked | done | work_id: <選填>
-## Plan
-目標 / 授權範圍 / 完成條件 + `- [ ]` 步驟
-## Notes / ## Review（視複雜度補；已執行的驗證命令與結果、未執行寫「未執行」）
-```
+檔頭 `# <一句話描述任務>` ＋ `> Session: <YYYY-MM-DD HH:MM> | 狀態: in-progress | blocked | done | work_id: <選填>`；段落 `## Plan`（目標／授權範圍／完成條件＋`- [ ]` 步驟）、`## Notes`／`## Review`（視複雜度補；已執行的驗證命令與結果、未執行寫「未執行」）。
 驗證命令取自當前專案 scripts／CI／領域文件，已通過檢查僅在受後續修改或未解疑慮影響時重跑；工具退出成功、正文送達與任務行為正確分別取證。
 
 ## 升級路徑（session 結束時必跑）
@@ -70,25 +61,6 @@ node ~/offline/clade/vendor/scripts/flow/flow.ts work open <slug> \
 - **lifecycle repo**：未完項依 [[follow-up-register]] § 直接登記 落進所屬 plan `## Open work` 或開獨立 plan；下一 session 立刻接手者在 `HANDOFF.md` 留 W- 指標（[[handoff]] § Lifecycle repo）；純放棄就刪檔。**NEVER** 新增 `docs/tech-debt.md`、`ROADMAP.md` 或 `HANDOFF.md` `- [ ]`。
 - **未遷移 consumer**：立刻接手 → `HANDOFF.md` `## In Progress`；等外部條件 → plan 帶 `**Blocked-by**: <訊號>`（或 `docs/tech-debt.md` TD-NNN）；未來可排優先序 → `ROADMAP.md` `## Next Moves`；規模膨脹 → `flow plan open`；純放棄 → 刪檔。
 - 升級完成後刪自己的 tasks 檔（未遷移 consumer 可搬 `archive/`）。稽核：`node scripts/audit-stale-tasks.ts`。
-
-## 與其他真相層的分工
-
-| 真相層 | 時間尺度 / 寫入者 / 併發 |
-| --- | --- |
-| `.clade/claims/*.json` | 即時 ownership · `claim-helper.ts` · per-session |
-| `tasks/<id>.md` | 本 session 工作記憶 · 當前 session · per-session |
-| `specs/plans/<work-id>/work.md` | 跨 session 接續（lifecycle repo）· work owner · per-work |
-| `HANDOFF.md` | 跨 session 交接（lifecycle repo 僅 W- 指標）· 串行 |
-| `specs/plans/NNN-<slug>/tasks.md` | plan package 追蹤 · plan owner · per-plan |
-| `ROADMAP.md` / `docs/tech-debt.md` | 未遷移 consumer backlog / 技術債（lifecycle repo 停寫 TD） |
-| 長期知識（[[knowledge-and-decisions]]） | lifecycle repo `specs/truth/**`；未遷移 consumer 寫進 plan／spec（既有 `docs/solutions/`、`docs/decisions/` 只原地更新） |
-
-## 與其他規則的關係
-
-- **`handoff.md`**：未遷移 consumer 升級至 `HANDOFF.md`；lifecycle repo 進 plan、`HANDOFF.md` 只留 W- 指標。
-- **`session-claims.md`**：tasks 檔不替代 claim，接手工作仍 **MUST** `claim-helper.ts add`（[[session-claims]] § 3.5）。
-- **`follow-up-register.md`**：等待中／後續項依 § 直接登記 落 plan（未遷移 consumer 建 TD-NNN）。
-- **`scope-discipline.md`**：範圍外問題照三原則登記對應位置，不往自己 tasks 檔塞。
 
 ## 必禁事項
 
@@ -98,29 +70,7 @@ node ~/offline/clade/vendor/scripts/flow/flow.ts work open <slug> \
 
 ## 與 `tasks/lessons.md` 的關係
 
-**clade home 不寫 `tasks/lessons.md`**（已退役；被糾正只走 `/oops`、`/skill-engineering`、where-to-put 決策表，全域 `~/.claude/CLAUDE.md` 淨空 NEVER 寫）。consumer `tasks/lessons.md` 屬 opt-in 短期 working memory（NOT MUST；決策紀錄見 `docs/discussions/2026-05-18-lessons-md-path.md`）。
-
-### 跟其他 SoT 的邊界
-
-| 性質 | 落點 |
-| --- | --- |
-| 跨 consumer 踩坑與流程修正（root cause + detection + fix + prevention 四項齊備） | `/oops`（clade truth 或 rule／cookbook；`docs/pitfalls/` 已停寫） |
-| 可重複工作方法 / 跨 project 個人偏好 | `/skill-engineering`；承接不了照 where-to-put 放 hook／settings／output style |
-| 只對當前 consumer 有效（未熟） | `tasks/lessons.md`（clade home 不適用） |
-| consumer 自家穩定業務規約 | runtime local `rules/<topic>.md`（override core 須 [[local-rule-override]]） |
-| 跨 consumer 正向規約（未滿四項，≥2 consumer 或屬通用 agent 行為模式） | 照 `bp` record 流程判 clade 落點（`bp` 為 explicit skill，**NEVER** 未確認直接改 clade 源檔） |
-
-### 升級路徑（lessons.md → 其他 SoT）
-
-達上表條件即升級至對應 SoT（`/oops`、`rules/local/`、`/skill-engineering`、`bp` record＋propagate），完成後自 `lessons.md` 移除；過時直接刪行。
-
-### 撞檔與 handoff
-
-單檔低頻寫；`/handoff` **NOT** 強制 sweep `lessons.md`；clade 不對其設 audit signal。
-
-## 違反時的回報方式
-
-統一格式：`[Session Tasks] <檢查名稱> 不通過` → `問題` → `證據` → `修正方式`。
+**clade home 不寫 `tasks/lessons.md`**（已退役；被糾正只走 `/oops`、`/skill-engineering`、where-to-put 決策表，全域 `~/.claude/CLAUDE.md` 淨空 NEVER 寫）。consumer `tasks/lessons.md` 屬 opt-in 短期 working memory（NOT MUST）。落點：跨 consumer 踩坑（root cause + detection + fix + prevention 四項齊備）走 `/oops`；可重複工作方法／個人偏好走 `/skill-engineering`；consumer 自家穩定業務規約走 runtime local `rules/<topic>.md`（override core 須 [[local-rule-override]]）；跨 consumer 正向規約照 `bp` record 流程判 clade 落點（**NEVER** 未確認直接改 clade 源檔）。達條件即升級並自 `lessons.md` 移除，過時直接刪行；`/handoff` 不強制 sweep `lessons.md`。
 
 ## 收工（session close-out）
 
@@ -243,8 +193,8 @@ Parent 消失成 orphan 時，由活著的 attended 主線跑 `--coordinate-clai
 ### 收割的機械兜底：Stop gate（不是提醒，是擋）
 
 `stop-herdr-stalled-warn.sh` → `vendor/scripts/herdr-stop-gate.ts` 於收工時機械攔截：
-- 本 pane 持有未 reclaim 的已回報 dispatch，或本 pane 裸派的 `uncoordinated-idle` child → **exit 2 擋下**（提示 `--coordinate-resume`／`--adjudicate`）。
 - 本 session 是 child（`CLADE_DISPATCH_ID` 非空）尚未送 `--complete` → **exit 2 擋下**：告一段落送 `--complete success|failed`；等外部事件預設 `--complete blocked --wait-until <條件>`（先 commit＋push，續接筆記寫 untracked `.clade/resume/<work_id>.md`，NEVER 推進 PR 分支；僅預期 ≤15 分鐘才留 pane 掛 Monitor）；需交棒送 `--complete relay-request --plan <路徑>`；要拍板送 `--complete blocked --summary --decision --decision-for`。回覆 blocked child 必走 `--continue`（清回報戳記）。
+- 本 pane 持有未收割的已回報 dispatch，或裸派的 `uncoordinated-idle` child → **exit 2 擋下**（提示 `--coordinate-resume`／`--adjudicate`）。
 - `--main-line` idle、他者 dispatch、非 Herdr pane、或二次 stop（`stop_hook_active: true`）→ exit 0 warn（**NEVER** 把二次放行當免收，仍須 relay／fanout 或明寫理由）。
 
 - **可見身分與命名**：每次 transport 必帶任務描述性 `--label`，三種 topology 都命名 pane（建 Tab／workspace 亦命名，格式 `[pane-id] 任務名稱`，入口固定 `default`，由 `vendor/scripts/herdr-visible-identity.ts` 雙層驗證）。receipt `pane_label_applied` 不存在或為 `false` 時當場補 `herdr-visible-identity.ts --pane <id> --label "<任務名>"` 並回讀（斷言必寫存在且為 `true`）。
@@ -258,7 +208,6 @@ Parent 消失成 orphan 時，由活著的 attended 主線跑 `--coordinate-clai
 | `status: relay_refused` | 保留 durable task 與所有 pane，回 blocker 與 dispatch_id，NEVER 繞 raw `herdr` 或收工 |
 | `status: nested_dispatch_refused` | 一般 child 改 `relay`；bounded leaf 改 `--complete blocked` |
 | `status: relay_stood_down`（exit 17） | 位置已移交，新工作交持位者；收割與唯讀照常，NEVER 再簽 `--relay` |
-| `status: successor_refused` | 改走 `relay` |
 | preflight / transport 失敗 | 保留 durable task，本 session 合法完成或回具體 blocker |
 
 #### Helper 與 Herdr CLI 的能力邊界

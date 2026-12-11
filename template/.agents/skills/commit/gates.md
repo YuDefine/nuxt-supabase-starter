@@ -118,7 +118,7 @@ Exit code 與結果處置（first-match；以上皆非 → A*）：
 | A10 / A11 | exit 6（tree 漂移／verify confirm 不符）／ exit 2（用法或依賴錯） | A10 見 `runner-safety.md` § exit 6；A11 照 RESULT 修正重跑 |
 | A12 | exit 13「不需再審」 | 沿用指名輪次 |
 | A12b / A13 / A13b / A21 | exit 13 席位未到齊／已審有 Critical/Major／未解阻擋紀錄，或 exit 18（GPT 席缺席；`finalize`/`harvest` 收卷等待上限按 `review_gpt_seat_wait_sec` 計，預設單批 90 分，實際秒數印在 prepare NOTE） | 0-A 未通過：修完 push 新 head 重審，或主管席 `rounds waive-seat`/`rounds adjudicate` |
-| A14 | exit 24（連續 5 擋關輪上限；exit 14 已退場） | 交主管席 `rounds adjudicate` 逐條裁決；> 1000 行的 PR 另可拆小 PR（`Split-From: #<母>`），≤ 1000 行只走裁決（cap-stop 訊息不列拆張），不關單重開或刪 ledger |
+| A14 | exit 24（連續 5 擋關輪上限；exit 14 已退場） | 交主管席 `rounds adjudicate` 逐條裁決；> 1000 行的 PR 另可拆小 PR（`Split-From: #<母>`），≤ 1000 行只走裁決（cap-stop 訊息不列拆張），不關單重開或刪 ledger；沒被裁決的 Critical／Major 仍照擋。自動裁決由 clade-review-cap3 timer 對連續擋 ≥3 輪的本 PR 輪（合併 dev-1／dev-2 同 key 帳；他機讀不到不動作）寫失敗測試、修到轉綠後排入合入，寫不出轉 PR body「## 後續待辦」；fork PR、findings 取不全、撰寫者連續失敗、排入後又推新 head 而沒有任何重現測試可複驗，升級主管席（硬擋只限 PR 模式；高風險 PR 通過後必要第二輪不受擋；計數輪 ≥3、本 head 未過且整張 PR > 1000 行才印 `SPLIT-ADVICE`） |
 | A15 / A16 | Scope 缺檔／截斷／缺 Semantic Verdict／workspace 綁定失敗／不明漂移 | 查證修復重跑，不記 PASS |
 | A17 / A18 | 無 issue 或僅 Minor／Info | 通過，0-A.2 不觸發；Minor／Info 只留 PR 留言。高風險四類 PR（`vendor/scripts/lib/second-pass-pr.ts`）照開第二輪；其餘 PR body 須帶 `Live-Run:` 實跑區塊（自動 PR 帶 `Owner: bot:<unit>` 或 `Live-Run: exempt（理由）`） |
 | A19 | 含 Critical／Major | 逐項修復後進 0-A.2 |

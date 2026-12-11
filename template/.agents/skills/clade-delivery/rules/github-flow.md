@@ -47,10 +47,6 @@ paths:
 2. 每片開工前宣告 claim `expected_paths`，與同時在飛他片不相交（相交則序列化，後片待前片併入後由 `wt-helper add --base integration/<work-id>` 開出）。
 3. 切片 owner 不對 `main` 開 PR、不自己 merge、不記 `batch draft` receipt；落地一律經 `integration-merge.ts --pr <n>`。
 
-### 工具現況
-
-`integration-merge.ts --pr` 只比對先開工且仍在飛的切片 PR 與活 claim（fail closed）；`wt-batch.ts` `MAX_ACTIVE_IMPLEMENTATIONS` 排除 `phase=landed` 殘骸。
-
 ## 各事件的 test-lane
 
 SoT 為 `.github/workflows/validate.yml` `lane-plan`（`scripts/test-lanes/pr-lane.ts`、`push-lane.ts`；三層分工見 [[ci-workflow]] § CI 三層分工）：
@@ -59,10 +55,6 @@ SoT 為 `.github/workflows/validate.yml` `lane-plan`（`scripts/test-lanes/pr-la
 - **純文件 PR（非契約 `.md`）**、**base=`integration/**`**、**draft PR**、**純登記簿 push**：不跑 test-lane。
 - **push `main`/`integration/**`**：跑 `affected`（base＝上次綠燈 push，1–6 shard）。
 - **nightly**：6 shard full（自上次綠燈無變動跳過）。
-
-### 分片權重：CI 實測 ledger
-
-六片 bin-packing 吃 CI artifact `test-timings-ledger`（`lane-plan` 釘版驗 sha256，缺則退回 `scripts/test-lanes/timings.json`；full lane 依 `lane-capacity.json` `fullLaneShardWeights` 分配）。`timings.json` 僅由 `ops/timings-reseed.sh` 更新，一般 PR 不可改。
 
 ### `main` 紅了
 
@@ -81,10 +73,6 @@ ready main PR CI 紅 → 先跑 `ci-triage`，來源 `test:affected` 綠了才�
 來源有非空 committed diff 且 `git status` 乾淨後：(1) `gh pr view <branch>` 沿用既有 PR；(2) 無遠端則 `git push -u origin <字面 branch>`（或 `vendor/scripts/push-branch.ts`，禁未解析變數、禁推 `main`）；(3) `gh pr create --draft --base main --head <branch>`，body 必帶 `Work: <work-id>` 與 `Owner:`（hook 驗去重與 >1000 行/>50 檔上限，機械產物寫 `Mechanical: <方式> <路徑/glob>`；另附 `Lineage:` shadow）；(4) 立刻盯 `/gh-ci-watch`，紅燈同 owner 同 PR 修；(5) 跑 `batch draft --kind visibility`（合併後 `batch retire-merged`）。
 
 slice **worker NEVER merge**、**NEVER** `gh pr ready`、**NEVER** 為了看得見而 merge-back。
-
-### 討論 draft（可選、較嚴）
-
-body 另寫具名討論者與具體問題，跑 `batch draft --kind discussion`。
 
 ### Draft → ready：同一張 PR
 
@@ -120,8 +108,7 @@ Required checks 綁實際 revision；private repo 不上 GitHub rulesets／branc
 ## 本機 main 與 origin 的對齊
 
 任何 repo 禁在本機 `main` commit（`pre-commit` 攔截；`CLADE_ALLOW_MAIN_COMMIT=1` 限 propagate／工具）。各 dev node 由 `clade-main-align.timer` 每 15 分鐘跑 `scripts/fleet-main-align.ts` 對齊：
-- 落後 → fast-forward（與 origin 逐位元組相同之 dirty／untracked CAS 清理）；純重複 commit 丟棄。
-- 本機多出 commit 且乾淨 → private repo 存 `refs/rescue/<date>-<sha>` 推 origin 後 `reset --keep`（public repo 只留本機不推）。
+- 落後 → fast-forward；純重複 commit 丟棄。本機多出 commit 且乾淨 → private repo 存 `refs/rescue/<date>-<sha>` 推 origin 後 `reset --keep`（public repo 只留本機不推）。
 - dirty `refused` → receipt 一致且 origin 已有之投影殘留直接丟棄；投影殘留 >6h 或真 WIP 連 `refused` ≥48h（無活程序、mtime >24h、≤256 MiB）存本機 `refs/rescue/dirty-*`（**NEVER push**）後對齊。
 - clade home 帳本 dirty 只用 `main-sync --apply`（禁 `git pull`/還原帳本）。
 - 無法對齊寫 `~/.local/state/clade/main-align/last.json`，SessionStart 印 `🔀`（≥2h 進巡檢、≥24h 開 Charles 題；`self-heal(failed)` 照 `dev-node.ts doctor` 修，不動 clade 帳本；手動 rescue 禁 glob 推 `refs/rescue/*`）。

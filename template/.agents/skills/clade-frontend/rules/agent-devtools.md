@@ -24,7 +24,6 @@ Nuxt DevTools v4 以 devframe 對 agent 開 MCP（`/__devtools/__mcp`）與 RPC�
 ## token 是 secret 等級
 
 - token **MUST** 只從不入庫的 `.env.local`（`DEVFRAME_AUTH_TOKEN`）讀；同一個值供層 1 與層 2。**NEVER** 寫進 tracked 檔、log、稽核輸出、PR 描述或對話。
-- 理由（2026-10-08 實測）：帶對的 token 經 `/__devtools/__sse` 的 node 端 RPC 讀得到 `runtimeConfig`；沒帶或帶錯被拒（`DF0036`）。token 外流等於 secret 外流。
 
 ## 區網（綁非 loopback、沒有 tunnel）
 

@@ -5,9 +5,9 @@ agent-devtools.md — Nuxt DevTools v4（devframe）＋ medula 讓 agent 經 MCP
 5-12 前導 — Agent DevTools（Nuxt DevTools v4／devframe＋medula）
 14-17 層 1：保留授權
 19-22 層 2：MCP 一律 bearer，缺 token 即關
-24-27 token 是 secret 等級
-29-33 區網（綁非 loopback、沒有 tunnel）
-35-43 升級
+24-26 token 是 secret 等級
+28-32 區網（綁非 loopback、沒有 tunnel）
+34-42 升級
 
 dashboard-shell.md — Nuxt dashboard 外殼（layout、側欄、全站日期區間 picker、sheet／drawer、全站快捷鍵）的互動判準
 5-10 前導 — Dashboard 外殼
@@ -75,19 +75,15 @@ nuxt-data-perf.md — Nuxt data fetching 選用決策、Pinia Colada 最佳實�
 22-64 Hard Rules
 66-91 Should Rules（非 hard，但稽核會標）
 93-105 Server 端與資源層
-107-115 Pinia Colada 層（已安裝 consumer 適用）
-117-122 Mechanical Enforcement（4 層）
-124-126 Self-check Gate（Enforcement Layer 1）
-128-130 與其他 rule 的分工
+107-110 Pinia Colada 層（已安裝 consumer 適用）
+112-115 Mechanical Enforcement
+117-119 Self-check Gate（Enforcement Layer 1）
 
 nuxt-dev-watch.md — Nuxt / Vite config 或 dev server 啟動時的 chokidar watch 排除基線，防止治理目錄造成 fd 壓力與 EBADF
 10-21 前導 — Nuxt Dev Watch
 23-59 MUST
-61-67 NEVER
-69-75 為什麼這條 rule 存在
-77-90 違反偵測
-92-96 與其他 rule 的關係
-98-113 違反時的回報方式
+61-64 NEVER
+66-74 違反偵測
 
 nuxt-error-localization.md — UI 錯誤訊息必須本地化（繁體中文），禁止直接顯示原始英文 error code 或 message
 5-10 前導 — UI 錯誤訊息本地化
@@ -107,14 +103,13 @@ nuxt-form-validation.md — 多欄位表單必用 UForm + Zod；input/textarea �
 nuxt-overlay-slot.md — Overlay 元件（USlideover/UModal/UDrawer）body 必用
 5-8 前導 — Overlay 元件 slot 與寬度規約
 10-28 #body slot（MUST）
-30-67 標題走 props，不進 body（MUST）
-69-81 寬度覆寫（MUST 用 `:ui` prop）
+30-57 標題走 props，不進 body（MUST）
+59-71 寬度覆寫（MUST 用 `:ui` prop）
 
 nuxt-review-bans.md — patterns.json 機械 ban 清單的實作階段投影 — 寫 .vue / app.config.ts 前必讀；不等 /commit review 才抓
 5-10 前導 — Nuxt Review Bans（實作階段強制）
 12-27 Ban 清單
 29-31 app.config.ts 特別注意
-33-35 與其他 rule 的關係
 
 nuxt-security.md — nuxt-security 模組設定 baseline — CSP、headers、CSRF 共用值與 per-consumer 擴充規範；設定對外 origin（auth callback、付款回呼）與寫 route middleware 時的信任邊界
 5-10 前導 — Nuxt Security Baseline
@@ -129,38 +124,36 @@ nuxt-security.md — nuxt-security 模組設定 baseline — CSP、headers、CSR
 57-59 升級與 drift 檢查
 
 nuxt-ui-conventions.md — 實作 Nuxt UI component 前強制 grep 既有同語義用法、複製多數 props 組合；慣例一致性在實作時對齊，不等 review 才抓
-5-12 前導 — Nuxt UI 專案慣例一致性（實作階段強制）
-14-46 選元件看表、props 看多數
-48-54 Hard rule
-56-59 不一致時
-61-65 Dashboard 外殼與主題
-67-93 選單不刪節、預設字串中文化
-95-101 禁止事項
-103-106 雙生規約
-108-121 靜默失效偵測（mechanical）
+5-10 前導 — Nuxt UI 專案慣例一致性（實作階段強制）
+12-37 選元件看表、props 看多數
+39-45 Hard rule
+47-50 不一致時
+52-56 Dashboard 外殼與主題
+58-80 選單不刪節、預設字串中文化
+82-85 禁止事項
+87-93 靜默失效偵測（mechanical）
 
 nuxt-ui-mcp.md — Nuxt UI v3/v4 component / composable / theming / icon 必走 nuxt-ui-remote MCP；ban prescriptive synthesis
 5-10 前導 — Nuxt UI MCP（強制走 nuxt-ui-remote）
 12-15 範圍
-17-71 Component Candidates（設計階段）
-73-82 impeccable 在 Nuxt UI 專案（token 對照、落點、live）
-84-86 Hard rule — API surface 層
-88-90 Hard rule — prescriptive synthesis 層
-92-94 MCP 不通時
+17-68 Component Candidates（設計階段）
+70-79 impeccable 在 Nuxt UI 專案（token 對照、落點、live）
+81-83 Hard rule — API surface 層
+85-87 Hard rule — prescriptive synthesis 層
+89-91 MCP 不通時
 
 nuxt-ui-native-picker-ban.md — 禁止原生 / 第三方 date / time / calendar picker，改用 Nuxt UI 元件；實作階段強制（不等 /commit review 才抓）
-5-23 前導 — 禁止原生 / 第三方 Date / Time Picker（實作階段強制）
-25-31 禁止
-33-41 正解
-43-51 例外（inline ignore）
-53-55 CI gate
-57-63 規約來源
+5-21 前導 — 禁止原生 / 第三方 Date / Time Picker（實作階段強制）
+23-29 禁止
+31-39 正解
+41-49 例外（inline ignore）
+51-55 CI gate
 
 page-loading-golden-path.md — Nuxt 導航 loading 回饋 golden path — app.vue 必掛 NuxtLoadingIndicator、主資料用非阻塞 fetch + in-content skeleton、重頁可選全域 overlay + 逾時 toast；禁止頂層 blocking await useFetch 抓主資料
 5-12 前導 — Nuxt 導航 Loading Golden Path（實作階段強制）
-14-60 三層架構（Tier 1/2 是 MUST，Tier 3 OPTIONAL）
-62-64 Reference signal（不 block）
-66-75 Tier 2.5 Mechanical Enforcement（4 層，對齊 nuxt-ui-native-picker-ban）
+14-53 三層架構（Tier 1/2 是 MUST，Tier 3 OPTIONAL）
+55-57 Reference signal（不 block）
+59-66 Tier 2.5 Mechanical Enforcement（4 層，對齊 nuxt-ui-native-picker-ban）
 
 runtime/ux-completeness.md — Runtime adapter fragment for ux-completeness.md
 5-10 全文 — Runtime adapter: Claude
@@ -180,12 +173,11 @@ ux-completeness.md — UX 完整性規則——定義 "feature complete"、強�
 28-47 必填規格區塊
 49-59 必填 Tasks 區塊
 61-72 Route Coverage（write endpoint ↔ UI caller）
-74-121 必填 Fixtures / Seed Plan
-123-150 必填 Backend-only Manual Review 規約
-152-154 Exhaustiveness Rule（結構性強制）
-156-162 Navigation Reachability Rule
-164-169 Reverse Relationship Rule
-171-184 State Coverage Rule
-186-196 心智模型清單
-198-217 Workflow Integration
-219-227 必禁事項
+74-97 必填 Fixtures / Seed Plan
+99-119 必填 Backend-only Manual Review 規約
+121-123 Exhaustiveness Rule（結構性強制）
+125-131 Navigation Reachability Rule
+133-137 Reverse Relationship Rule
+139-143 State Coverage Rule
+145-156 Workflow Integration
+159-167 必禁事項

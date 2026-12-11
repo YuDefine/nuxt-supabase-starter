@@ -12,19 +12,7 @@ Consumer 自有規約的中立來源是 `.clade/rules/`；既有 `.claude/rules/
 ownership conflict。遷移走 local rule migration 的預覽、來源 hash 驗證與顯式 adoption，
 不以同名檔存在取得接管權。
 
-當上述任一 local source **明知**要覆蓋 / 收緊 / 鬆綁 clade 散播下來的 `rules/core/*.md` 規約時，**MUST** 在檔頭前 10 行內加一行 markdown blockquote 宣告：
-
-```markdown
-> Overrides: clade rules/core/<path>.md § <section-name>
-```
-
-或多條：
-
-```markdown
-> Overrides:
-> - clade rules/core/proactive-skills.md § Dev Server Auto-Spawn
-> - clade rules/core/handoff.md § Mode B 2B.1
-```
+當上述任一 local source **明知**要覆蓋 / 收緊 / 鬆綁 clade 散播下來的 `rules/core/*.md` 規約時，**MUST** 在檔頭前 10 行內加一行 markdown blockquote 宣告 `> Overrides: clade rules/core/<path>.md § <section-name>`；多條時 `> Overrides:` 後逐行 `> - clade rules/core/<path>.md § <section-name>`。
 
 ## When to declare
 

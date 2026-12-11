@@ -32,19 +32,11 @@ tasks 檔內未解決／延後項目必須當下登記（本規則優先於個�
 
 ## Register 結構（未遷移 consumer）
 
-主清單每條為 `## TD-NNN — <title>`（含 Status/Discovered/Location/Problem/Fix approach/Acceptance）＋ `## Index`；Status 為 `open`/`in-progress`/`done`/`wontfix`（必寫 Reason）。
-
-### Status 欄位語意
-
-`open`（待處理）、`in-progress`（處理中）、`done`（關卡回讀後移出）、`wontfix`（必寫 Reason）皆允許過 archive gate。
+主清單每條為 `## TD-NNN — <title>`（含 Status/Discovered/Location/Problem/Fix approach/Acceptance）＋ `## Index`；Status 為 `open`/`in-progress`/`done`（關卡回讀後移出）/`wontfix`（必寫 Reason），皆允許過 archive gate；須確保 ID 唯一、未結案留主清單、結案憑證留 Resolution/Reason 與證據。
 
 ### 等級只看 fleet 看板
 
 TD 與 Index **不帶**等級欄（**NEVER** 加 `**Priority**:`，pre-commit/CI `td-priority-gate.ts` 擋）；優先級只標在 work（`W-…`）層（`flow sources --apply` 鑄卡，舊覆寫用 `priority-level.ts migrate-override` 搬移）。合約條文 ID（如 `P1-M2-A2`）原樣保留、不當等級。
-
-## 登記時機（強制）
-
-無自動偵測，寫下註記當下落檔。未遷移 consumer 須確保 ID 唯一、未結案留主清單、結案憑證留 Resolution/Reason 與證據。
 
 ## 主動消化
 
@@ -54,13 +46,6 @@ lifecycle repo 收工更新 plan Open work、結案走 `flow plan close`；未�
 
 未遷移 consumer 重驗 TD 若結論非「本 PR 修了 code」（過時／重複／卡依賴／這次不修），**MUST** 只新增 `tasks/td-triage/<TD>-<id>.json`（格式見 `vendor/snippets/td-triage/README.md`），**NEVER** 直接改 `docs/tech-debt.md`。開 PR 前先跑 `td-triage-apply.ts --repo <wt> --dry-run <json>` 驗 exit 0；批次套用交 coordinator watch 背景 `--open-pr`（**NEVER** 在決策檔 PR 自己套用）。
 
-## Session-start Surfacing
-
-`flow sources --apply` 對帳 actionable-open TD 成 work 卡，`flow status --stalled`（exit 3）於 session 開頭提示停滯項（讀不到明示不可用，**NEVER** 當清空）。
-
 ## 盤點入口
 
-```bash
-node vendor/scripts/flow/flow.ts sources --apply           # clade 自身（consumer 用 .clade/vendor/...）
-node scripts/audit-tech-debt-hygiene.ts                    # register 六條 invariant
-```
+`node vendor/scripts/flow/flow.ts sources --apply`（clade 自身；consumer 用 `.clade/vendor/...`）、`node scripts/audit-tech-debt-hygiene.ts`（register 六條 invariant）；`flow status --stalled`（exit 3）於 session 開頭提示停滯項，讀不到時明示不可用，**NEVER** 當清空。

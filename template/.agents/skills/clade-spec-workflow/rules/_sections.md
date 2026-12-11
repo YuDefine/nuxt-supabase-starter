@@ -7,12 +7,11 @@ aixbdd-workflow.md — aixbdd 需求到實作的 workflow 契約——plan packa
 22-36 入口順序
 38-44 MUST
 46-51 NEVER
-53-55 Anti-pattern
-57-59 clade lifecycle 適配與入口
-61-68 clade 伴隨：truth feature 接到可執行測試
-70-72 clade overlay
-74-81 上游最新為準
-83-85 Reference signal（不 block）
+53-55 clade lifecycle 適配與入口
+57-64 clade 伴隨：truth feature 接到可執行測試
+66-68 clade overlay
+70-77 上游最新為準
+79-81 Reference signal（不 block）
 
 legacy-tests.md — 宣告 aixbdd 的 consumer 裡，導入 BDD 之前留下的舊測試——凍結、只減不增、工作碰到就吸收；新測試與迴歸的落點
 5-20 前導 — 舊測試收編（aixbdd consumer）

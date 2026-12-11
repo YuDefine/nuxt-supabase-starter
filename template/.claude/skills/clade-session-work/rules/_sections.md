@@ -38,59 +38,53 @@ agent-routing.md — 選 executor／model／effort、派工，或跑 commit 0-A 
 96-98 必禁事項
 
 agent-routing.pi-input-intercept.md — Pi 模型經 Pi machine dispatch 提出問題時的攔截、評估、代答或升級 protocol；觸及工作計畫 / screenshot 情境時 path-scoped 載入
-5-9 前導 — Agent Routing — Pi Input Intercept Protocol
-11-15 核心命題
-17-30 Prompt附加段（每一個寫code派工 MUST加）
-32-42 問題偵測（每一次terminal收割 MUST執行）
-44-63 能否代答
-65-82 重派契約
-84-86 升級給user
-88-106 Q&A Log
-108-114 例外
+5-11 前導 — Agent Routing — Pi Input Intercept Protocol
+13-15 核心命題
+17-19 問題偵測（每一次 terminal 收割 MUST 執行）
+21-24 能否代答
+26-31 重派契約
+33-35 例外
 
 agent-routing.pi-watch-protocol.md — Pi dispatch、bounded phase、截圖取證與符合性判定的載體、brief、監看、receipt 與配額契約；派工前依 agent-routing 指針載入
 5-11 前導 — Agent Routing — Pi / screenshot-review Dispatch & Watch Protocol
-13-63 Pi 派工的標準流程（所有 routing 共用）
-65-93 泛用 Dispatcher（pi-dispatch.ts）
-95-131 Pi Watch Protocol（防止主線乾等與卡住盲區）
-133-137 Orchestration Residency — 機械 Enforcement（residency-classify）
-139-151 截圖 routing
-153-155 需求建立 handoff
-157-162 plan package work execution dispatch（具體做法）
-164-193 screenshot-review Verify Mode Dispatch & Watch Protocol
-195-205 配額耗盡時的 fallback 紀律（全文）
-207-228 Dispatch 資料邊界（全文）
-230-232 Watch 行為禁令（全文）
-234-240 Dispatch 入口禁令（下推三列）
-242-246 配額與 residency 的下推
-248-252 GPT worker transport
-254-256 Herdr transport 邊界
-258-260 串行鏈的既有實例
+13-53 Pi 派工的標準流程（所有 routing 共用）
+55-83 泛用 Dispatcher（pi-dispatch.ts）
+85-115 Pi Watch Protocol（防止主線乾等與卡住盲區）
+117-121 Orchestration Residency — 機械 Enforcement（residency-classify）
+123-135 截圖 routing
+137-139 需求建立 handoff
+141-146 plan package work execution dispatch（具體做法）
+148-173 screenshot-review Verify Mode Dispatch & Watch Protocol
+175-184 配額耗盡時的 fallback 紀律（全文）
+186-204 Dispatch 資料邊界（全文）
+206-208 Watch 行為禁令（全文）
+210-216 Dispatch 入口禁令（下推三列）
+218-220 最小 dispatch 門檻（避免瑣碎 override）
+222-226 GPT worker transport
+228-230 Herdr transport 邊界
 
 agent-routing.routing-table.md — Routing Table 的對照資料層——工作類別 × 由誰執行（model・effort）× 為什麼的逐列表，以及 effort 檔位對照表。跨列的硬禁令與判準也在本檔（§ Pi 派工的 workspace capability、§ Routing 硬禁令）。**單純「要派工」不會自動載入本檔**：查表決定 model／effort 的那一刻，MUST 依 [[agent-routing]] 檔頭的強制指針主動 Read；改本表任一列或動 pi-routing-*.ts / pi-dispatch.ts 時 path-scoped 載入
 12-25 前導 — Agent Routing — Routing Table（對照資料層）
 27-47 禁用（Charles 2026-09-24；GPT 全面退場 2026-09-29、0-A GPT 席例外 2026-11-21；Gemini 退場、Haiku 5.5 開放 2026-10-08；xAI 退場 2026-10-21；GPT／Gemini／Codex runtime 改受控載體 2026-11-21）
 49-76 管道與風險層級（Charles 2026-11-20 答 A，flow span `a34b3cb04f149833`）
-78-97 非 Claude 受控載體（Charles 2026-11-21 22:08／22:41，交辦 routing-table-multivendor-20261121）
-99-148 照列分工與 fallback chain（Charles 2026-11-22 02:28～02:34，交辦 multivendor-carriers-live-20261122）
-150-170 effort 與執行載體
-172-174 判不進任一列時
-176-198 主線 residency（誰當主線；Charles 2026-09-29）
-200-212 規劃列的 Fable 席（Charles 2026-11-14）
-214-227 Workflow 的 Sonnet `agent()`（2026-09-29）
-229-242 Haiku 5.5 的席位（Charles 2026-10-08；2026-10-29 加 `haiku-scanner`、`haiku-implementer`）
-244-260 E2E 綠準入（便宜／快席位承接的前提；Charles 2026-11-08）
-262-266 delegate-sub（原判 sonnet／haiku 等級的委派工作）
-268-278 Devin 載體（任意 Pi 列可選）
-280-286 Claude 帳號池（2026-10-04）
-288-290 改表時限（Charles 2026-11-25 10:54；帳本 s-3e360734）
-292-294 變更後的規約對照組重跑
-296-310 槓桿優先序與規約可實驗（Charles 2026-11-08）
-312-332 commit 0-A 雙審席位（Charles 2026-11-14／11-18／11-21）
-334-374 工作類別對照
-376-395 工作類別對照 › `dotclaude-authoring` 的範圍（Charles 2026-09-26）
-397-429 Pi 派工的 workspace capability
-431-445 0-A 無 Claude 暫行例外（Charles 2026-11-27）
+78-98 非 Claude 受控載體（Charles 2026-11-21 22:08／22:41，交辦 routing-table-multivendor-20261121）
+100-147 照列分工與 fallback chain（Charles 2026-11-22 02:28～02:34，交辦 multivendor-carriers-live-20261122）
+149-169 effort 與執行載體
+171-173 判不進任一列時
+175-197 主線 residency（誰當主線；Charles 2026-09-29）
+199-211 規劃列的 Fable 席（Charles 2026-11-14）
+213-226 Workflow 的 Sonnet `agent()`（2026-09-29）
+228-239 Haiku 5.5 的席位（Charles 2026-10-08；2026-10-29 加 `haiku-scanner`、`haiku-implementer`）
+241-252 E2E 綠準入（便宜／快席位承接的前提；Charles 2026-11-08）
+254-258 delegate-sub（原判 sonnet／haiku 等級的委派工作）
+260-270 Devin 載體（任意 Pi 列可選）
+272-278 Claude 帳號池（2026-10-04）
+280-282 改表時限（Charles 2026-11-25 10:54；帳本 s-3e360734）
+284-298 槓桿優先序與規約可實驗（Charles 2026-11-08）
+300-318 commit 0-A 雙審席位（Charles 2026-11-14／11-18／11-21）
+320-377 工作類別對照
+379-411 Pi 派工的 workspace capability
+413-425 0-A 無 Claude 暫行例外（Charles 2026-11-27）
 
 consumer-meta.md — 每個 consumer 自宣告 .claude/consumer-meta.json，描述 dev port / auth / database / deploy / verification 等 runtime 事實；clade 聚合成 registry/consumers-meta.json snapshot 供規則 / skill / audit 使用
 5-10 前導 — Consumer Meta（per-consumer 自宣告 + clade 聚合 snapshot）
@@ -115,24 +109,21 @@ flow-work-tracking.md — flow spine 的 work 生命週期契約——一件 wor
 7-12 前導 — flow work 生命週期契約
 14-27 一件 work 是什麼
 29-44 R1 `work.done` 憑證條款（fail-closed）
-46-48 R2 入口鑄名索引（informational — 不觸發任何東西）
-50-52 R3 orphan 佔比訊號
-54-60 origin 與 carrier 是同一套 scheme，方向相反
-62-69 可重驗的驗收：`flow work done --verify-cmd`
-71-73 驗收權歸實際擁有它的人
-75-77 待拍板題的前提消失：過時掃描
-79-81 spine 可信的是「發生過」，MUST 實跑的是「現在是」
-83-91 治理軌跡：`session_summary`
+46-48 R3 orphan 佔比訊號
+50-56 origin 與 carrier 是同一套 scheme，方向相反
+58-65 可重驗的驗收：`flow work done --verify-cmd`
+67-69 驗收權歸實際擁有它的人
+71-73 待拍板題的前提消失：過時掃描
+75-77 spine 可信的是「發生過」，MUST 實跑的是「現在是」
+79-86 治理軌跡：`session_summary`
 
 follow-up-register.md — Follow-up Register 規則——work 不做完就不能結案的殘工併回同一份 plan，能先結案的後續項各開獨立 plan、標級、交 watch 派工；舊 TD 結構僅給未遷移 consumer；主動消化節奏
 5-10 前導 — Follow-up Register
 12-31 直接登記（強制）
-33-43 Register 結構（未遷移 consumer）
-45-47 登記時機（強制）
-49-51 主動消化
-53-55 重驗結論交決策檔（未遷移 consumer）
-57-59 Session-start Surfacing
-61-66 盤點入口
+33-39 Register 結構（未遷移 consumer）
+41-43 主動消化
+45-47 重驗結論交決策檔（未遷移 consumer）
+49-51 盤點入口
 
 handoff.md — Handoff 規則——當 session 尚有未完成的 work item、blocker 或跨 agent 交接時，必須留下可執行的交接文件
 5-11 前導 — Handoff
@@ -143,8 +134,7 @@ handoff.md — Handoff 規則——當 session 尚有未完成的 work item、bl
 35-44 歷史段路由（`next` 2B.1 Health Gate 用）
 46-48 Outstanding writing hygiene
 50-52 Outstanding actionability hygiene
-54-56 Drift detection
-58-61 禁止事項
+54-57 禁止事項
 
 proactive-skills.design-checkpoint.md — UI 工作的 impeccable 修改閉環（找問題 → 專科修 → 沉澱）、P0–P3 問題族 × 專科指令對照、Design Review tasks 模板、design-review.md 證據與 Design Gate、非 UI exception；動 UI 檔或寫 design artifact 時 path-scoped 載入
 5-11 前導 — Proactive Skills — Design Checkpoint（impeccable 修改閉環）
@@ -162,8 +152,8 @@ proactive-skills.design-checkpoint.md — UI 工作的 impeccable 修改閉環�
 proactive-skills.dev-server-spawn.md — Dev Server Auto-Spawn 規約——agent 自起 dev server 的持久層、lease、port 分流、tunnel 規範
 5-9 前導 — Dev Server Auto-Spawn（agent 自起，不要叫 user cd）
 11-55 多工器唯一標準：herdr
-57-73 In-process tunnel consumer：review 未 merge 的 worktree change（hard rule）
-77-81 Dev-port 池滿與 backing service 缺席
+57-66 In-process tunnel consumer：review 未 merge 的 worktree change（hard rule）
+70-74 Dev-port 池滿與 backing service 缺席
 
 proactive-skills.disabled-skill-guidance.md — 禁用 skill 清單的「不引導」那一半——任何 skill / rule / snippet / script 輸出 NEVER 出現叫人去跑禁用清單上那支 skill 的句子，含合法與違規的語境分界表與 audit 訊號。觸發是「正在寫或改 skill／rule／snippet／script 的輸出文案」，綁得到檔案故 path-scoped；禁用清單摘要（哪幾支 NEVER 主動觸發）留在 [[proactive-skills]]，逐支名單表（audit 解析源）在本檔
 14-55 全文 — 禁用 skill 的「不引導」義務
@@ -266,10 +256,10 @@ session-claims.md — 多 session 並行下「哪些路徑屬於別 session 還�
 session-cloud-unattended.md — cloud session（claude.ai／routine／cloud-dispatch 開的 Claude Code on the web）一律無人值守：要決定的事寫成 GitHub 上的 BLOCKED 回報，不停下來等人；registry repo 的 issue 只准兩種用途，BLOCKED issue 解掉就關、逾期 3 天升級
 12-17 前導 — Cloud session 無人值守
 19-21 為什麼
-23-43 卡住時的動作
-45-53 主持者那一端
-55-76 Issue 用途（封閉清單，全 registry repo）
-78-81 判別與唯一逃生口
+23-31 卡住時的動作
+33-41 主持者那一端
+43-64 Issue 用途（封閉清單，全 registry repo）
+66-69 判別與唯一逃生口
 
 session-tasks.concurrent-writers.md — Session task 與 merge／publish 遇到其他 writer 時的四層 contention probe，以及多 session 同寫 HANDOFF／ROADMAP／未遷移 consumer tech-debt 這類共享單檔的寫入紀律；常駐 [[session-tasks]] 只留 fail-closed 摘要
 5-10 前導 — Session Tasks — concurrent writers
@@ -283,27 +273,24 @@ session-tasks.md — 開始非瑣碎的 ad-hoc 工作（第一個 tool call 前�
 72-74 並行爭用
 76-78 真相層與回報
 
-session-tasks.operations.md — Session tasks 的操作細節——何時用 / 不用、模板、升級路徑、與其他真相層的分工、lessons.md 邊界；另含**收工正文**（收工三步 / 收工訊息契約 / Herdr session transport / 派幾個 pane / successor 收割），由 [[session-tasks]] 的具名時機指針與 session-context-budget-warn hook 叫醒
+session-tasks.operations.md — Session tasks 的操作細節——何時用 / 不用、模板、升級路徑、lessons.md 邊界；另含**收工正文**（收工三步 / 收工訊息契約 / Herdr session transport / 派幾個 pane / successor 收割），由 [[session-tasks]] 的具名時機指針與 session-context-budget-warn hook 叫醒
 5-13 前導 — Session Tasks — 操作細節
 15-28 何時用 `tasks/`，何時不用
-30-41 檔案結構
-43-55 寫入規約補充
-57-66 模板
-68-72 升級路徑（session 結束時必跑）
-74-84 與其他真相層的分工
-86-91 與其他規則的關係
-93-97 必禁事項
-99-119 與 `tasks/lessons.md` 的關係
-121-123 違反時的回報方式
-125-127 收工（session close-out）
-129-140 收工（session close-out） › 收工三步（交棒 profile 越過該 launcher 的 hard tier MUST，順序不可調換）
-142-144 收工（session close-out） › 成本模型與交接成本
-146-187 收工（session close-out） › 收工訊息契約（MUST，每一次收工都適用）
-189-203 收工（session close-out） › Herdr session transport（每一個符合的 handoff 都 MUST）
-205-216 收工（session close-out） › Runtime × mode matrix（canonical；helper 現況，TD-827）
-218-235 收工（session close-out） › 派幾個 pane —— 先判這一題
-237-241 收工（session close-out） › successor 怎麼收割它繼承的 worker
-243-270 收工（session close-out） › 收割的機械兜底：Stop gate（不是提醒，是擋）
+30-38 檔案結構
+40-52 寫入規約補充
+54-57 模板
+59-63 升級路徑（session 結束時必跑）
+65-69 必禁事項
+71-73 與 `tasks/lessons.md` 的關係
+75-77 收工（session close-out）
+79-90 收工（session close-out） › 收工三步（交棒 profile 越過該 launcher 的 hard tier MUST，順序不可調換）
+92-94 收工（session close-out） › 成本模型與交接成本
+96-137 收工（session close-out） › 收工訊息契約（MUST，每一次收工都適用）
+139-153 收工（session close-out） › Herdr session transport（每一個符合的 handoff 都 MUST）
+155-166 收工（session close-out） › Runtime × mode matrix（canonical；helper 現況，TD-827）
+168-185 收工（session close-out） › 派幾個 pane —— 先判這一題
+187-191 收工（session close-out） › successor 怎麼收割它繼承的 worker
+193-219 收工（session close-out） › 收割的機械兜底：Stop gate（不是提醒，是擋）
 
 skill-management.md — 新增、安裝或同步 skill 時，辨認 canonical source、runtime projection、版控與 ownership 邊界
 5-9 前導 — Skill 管理

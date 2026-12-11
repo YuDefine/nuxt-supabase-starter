@@ -58,30 +58,6 @@ clade 對 evlog（https://www.evlog.dev/）的 cross-consumer 採用治理。Ref
 - **MUST NOT** 把 LLM raw prompt / output 進 audit chain（短 TTL server log 可，audit 不可）
 - **MUST NOT** 在 consumer 自家 fork plan package template — 改回中央倉
 
-## 反模式列表（MUST NOT 之外的）
-
-| 反模式 | 怎麼改 |
-| --- | --- |
-| sampling rate 用 0.1（evlog rates 是 0-100，error 會被誤 sample） | `rates.error: 100`，audit consumer 另 wire `evlog:emit:keep` |
-| `redact` 只列 paths 沒 patterns / builtins（API key 漏 redact） | 加 `patterns`（sk- / Bearer / JWT）或 `redact: true` |
-| typed fields 塞整個 request body | typed 只用於跨 endpoint 共用核心欄位 |
-| audit drain 不套 `auditRedactPreset`（PII 進 audit chain 不可逆） | drain pipeline 對 audit event 額外套 preset |
-| enricher 內 await DB 抓 tenant tier | enricher 只 resolve sync 欄位，tier 在 handler `log.set` |
-
 ## Review 檢查
 
-```bash
-# Depth marker（自評用）
-rg -n "useLogger\\(event\\)" server packages/**/server | wc -l
-rg -n "createDrainPipeline\\(" server/plugins packages/**/server/plugins | wc -l
-rg -nM "rates:\\s*\\{[\\s\\S]*error:\\s*100" nuxt.config.ts packages/**/nuxt.config.ts
-rg -n "redact:\\s*(true|\\{)" nuxt.config.ts packages/**/nuxt.config.ts
-rg -nM "transport:\\s*\\{[\\s\\S]{0,200}?enabled:\\s*true" nuxt.config.ts packages/**/nuxt.config.ts
-
-# 反模式
-rg -n "createSentryDrain\\(" server packages/**/server | rg -v "createDrainPipeline" # raw drain
-rg -n "error:\\s*[0-9]+" nuxt.config.ts packages/**/nuxt.config.ts # 檢查 error rate 是否 < 100
-rg -n "consola" server package.json packages/**/server packages/**/package.json # consola 遷移漏網
-```
-
-完整 static audit：`scripts/evlog-adoption-audit.ts`。
+drain／sampling／redaction／transport／enricher 的 `rg` 指令見 [[logging]] § Review 檢查；depth、consola、error rate 等完整 static audit：`scripts/evlog-adoption-audit.ts`。

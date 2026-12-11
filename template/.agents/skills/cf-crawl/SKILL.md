@@ -32,6 +32,4 @@ description: "Use when 要爬整個網站、匯入文件站、批次擷取 web c
 
 ## Description 原文（E1 搬入）
 
-> frontmatter description 上限 250 字元（白名單 300）；被縮掉的觸發詞、流程敘述與 NOT for 全文留在這裡，不刪內容。
-
 > Use when 要爬整個網站、匯入文件站、抓 knowledge base、或批次擷取 web content。需 CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN。NOT for 單頁抓取或需要登入 / 點擊互動的頁面（走 agent-browser），NOT for 部署 Workers（照 cloudflare-workers 規約走 void）或管理 KV/R2/D1（走 cf-cli）。

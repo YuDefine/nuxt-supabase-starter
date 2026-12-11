@@ -107,23 +107,11 @@ Persistent runner 的 `playwright install`、pnpm store、`hostedtoolcache` 命�
 | --- | --- |
 | 「`supabase-check`（pull_request，限定 paths）」（<consumer-1> `tasks/2026-09-16-runner-isolation-followup.md`，把 paths 當成範圍已受控） | `pull_request` 跑的是 PR merge commit（`GITHUB_SHA`，含 PR 的改動）上的 workflow 檔，`paths:` 與 workflow 內容都是 PR 可改的；而且 paths 命中的那一次，程式碼照樣在 prod 主機上跑 |
 | 「PR job 經 Docker 可觸及 supabase-runner 上的 production supabase-db … 依 decision … 接受」（<consumer-1> 77ada28 commit message） | 接受時評估的是「誰能開 PR」。風險不在人：`vp install` 之後整個 app 與全部 transitive deps 的 runtime code 都在那台跑，push main 時同樣發生。org 成員限定縮小的是人，不是供應鏈 |
-| 「省 minutes」（77ada28 把 `ubuntu-latest` 搬上 self-hosted 的理由） | 先量觸發頻率再談成本，下方指令 |
+| 「省 minutes」（77ada28 把 `ubuntu-latest` 搬上 self-hosted 的理由） | 先量觸發頻率（`gh api repos/<owner>/<repo>/pulls?state=all` 的 PR 數）再談成本；量到近零就不用擔心 minutes |
 
-量觸發頻率（逐 repo 跑，數字是全歷史 PR 數）：
+本節判準與 job 觸發頻率、minutes 成本無關：**NEVER** 拿「PR 數很高、minutes 不夠」論證把 untrusted-execution job 搬回 prod 主機；不夠時改觸發方式（例如 `workflow_run`）或另建不具 production 存取的 runner。
 
-```bash
-gh api "repos/<owner>/<repo>/pulls?state=all&per_page=100" --paginate --jq '.[].number' | wc -l
-```
-
-本證據決定：untrusted-execution job 從 prod 主機搬回 GitHub-hosted 時，要不要擔心 minutes——先量，量到近零就不用。
-本證據不決定：production-access runner 上要不要跑 untrusted-execution job——**NEVER** 拿「量到的頻率很高、minutes 不夠」論證搬回 prod 主機；不夠時改觸發方式（例如 `workflow_run`）或另建不具 production 存取的 runner。
-
-機械偵測（warn-only，**每一個** consumer 都掃，不是只掃出事的那台）：
-
-```bash
-node $CLADE_HOME/scripts/audit-runner-trust-boundary.ts                  # fleet
-node $CLADE_HOME/scripts/audit-runner-trust-boundary.ts --repo <path>    # 單一 repo
-```
+機械偵測（warn-only，**每一個** consumer 都掃，不是只掃出事的那台）：`node $CLADE_HOME/scripts/audit-runner-trust-boundary.ts [--repo <path>]`。
 
 prod 標籤以外的 deploy runner 也會被 PR job 搭上：PR 觸發的 self-hosted job，其 `runs-on` labels 是某個 deploy-secret job labels 的超集時，任何能跑 PR job 的 runner 也一定能跑那個 deploy job。這個形狀由
 `node $CLADE_HOME/scripts/audit-security-rule-consumption.ts --all-consumers` 的 `pr-job-shares-deploy-runner` 出訊號（warn-only）。
@@ -172,17 +160,10 @@ prod 主機標籤預設 `supabase`；別的 fleet 用不同標籤時，在該 re
 - **MUST** 在以上任何一項被發現「已暴露過」時輪替該憑證，並照 [[secret-custody]] 把新值存回保管處（Notion secrets 頁的對應列等）。
   只刪檔不輪替 = 假設過去沒有 job 讀過它，這個假設沒有證據能支持
 
-| 開脫 | 現實 |
-| --- | --- |
-| 「那台是我自己的機器，token 是我登入時留的，不是 CI 的」 | 排程不管 token 是誰留的。job 用的是同一個 uid，`cat ~/.config/gh/hosts.yml` 不需要任何權限提升 |
-| 「token 在容器 env，不在 `$HOME`，不算 § 12」 | job 讀 env 比讀檔更容易；§ 12 管的是 job 讀得到的面，不是路徑 |
-| 「私鑰是 `640 root:runner`，不是 world-readable」 | job 就是 `runner` group 的成員；group-readable 對 job 等同 world-readable |
-| 「沒有入侵證據」 | 2026-09 <client-1> 事件實查：sudo 紀錄、持久化、outbound 全乾淨，但**走 docker socket 的動作沒有任何日誌**。沒證據是查不到的上限，不是安全的下限 |
-| 「job 已經取消了，程式碼沒跑」 | `cancelled` 只代表最終狀態。取消前已完成的 step（`vp install` 的 install script）照樣跑過；重跑的 attempt 2 也可能在「已取消」的 run 底下重新起跑。以下方 SOP 查 step 級證據 |
+開脫一律不成立：「機器是我自己的、token 是我留的」（job 同 uid，`cat ~/.config/gh/hosts.yml` 不需提權）、「token 在容器 env 不在 `$HOME`」（讀 env 比讀檔更容易）、「私鑰 `640 root:runner` 非 world-readable」（job 就是 `runner` group）、「沒有入侵證據」（docker socket 動作無日誌，查不到不是安全）、「job 已取消」（取消前的 step 照樣跑過，attempt 2 可能重跑）。
 
 主機端沒有自動 gate，用下方 § 暴露盤點 SOP 逐台唯讀盤點。`scripts/audit-runner-trust-boundary.ts` 只抓 repo 內看得到的兩種形狀（self-hosted job 碰到 `docker.sock`、workflow 裡的 token 字面值），它綠燈對主機端的 env／檔案權限／容器掛載零訊號。
 
-本證據決定：runner 主機上哪些東西必須移走、暴露過的要輪替。
 本證據不決定：暴露過的 production secret（JWT secret、DB 密碼）要不要在維護窗口前就輪替——那是 Charles 依證據與停機成本拍板的 incident 決策。
 
 ### 13. production-access runner 的 GitHub 端准入
@@ -223,16 +204,10 @@ prod 主機標籤預設 `supabase`；別的 fleet 用不同標籤時，在該 re
 
 production migrate 的 job 形狀（沒有 `--include-all`：先對齊、ledger 預檢、再嚴格 push）、runner 註冊與 group PATCH 指令、caller / callee 範本、secret 搬遷步驟、驗證紀錄都在 `vendor/snippets/prod-runner-admission/README.md`。
 
-機械偵測（warn-only，唯讀；`--live` 需要能讀 org runner groups 的 `gh` 權杖）：
-
-```bash
-node $CLADE_HOME/scripts/audit-runner-trust-boundary.ts --live                  # fleet
-node $CLADE_HOME/scripts/audit-runner-trust-boundary.ts --live --repo <path>    # 單一 repo
-```
+機械偵測（warn-only，唯讀；`--live` 需要能讀 org runner groups 的 `gh` 權杖）：`node $CLADE_HOME/scripts/audit-runner-trust-boundary.ts --live [--repo <path>]`。
 
 `--live` 對 #2、#4、#5、#6 與 #3 的相對路徑形狀出 finding。它只讀 secret **名稱**，NEVER 讀值；權杖權限不足的那一格印 `unmeasurable`，**NEVER** 讀成通過。成因與退場條件見 `docs/rule-rationale/self-hosted-runner.md`。
 
-本證據決定：production-access runner 在 GitHub 端要設哪幾道准入，以及 Free plan 上哪幾道能算數。
 本證據不決定：deploy / build job（持有 deploy key 或 Sentry token）要不要也搬到 migrate 專用 runner——那牽涉主機容量與停機窗口，由各 consumer 依 § 10 拍板。
 
 ### 14. CI step 寫法：pnpm store 走本機、env 只靠 secret 注入

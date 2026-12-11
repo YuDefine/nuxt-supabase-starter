@@ -29,10 +29,6 @@ SOLID 在 functional TS 的可測子集：S（內聚）、O（shotgun surgery）
 
 出現 `// Validation`／`// Calculation`／`// Persist` 等分段註解時 **MUST** 抽成具名函式，讓上層依序讀成目錄。
 
-### 註解在轉述 SSoT = 隱性耦合
-
-見 [[code-style]] § SSoT 優先 與 C0。
-
 ### 參數順序有歧義時包成參數物件
 
 位置參數 caller 難以對應時 **MUST** 改參數物件（不設硬性 `max-params` 門檻）。
@@ -64,10 +60,6 @@ diff 命中任一判準 **MUST** 改形狀或於 review 寫保留理由：
 ## Audit signal 判讀
 
 fleet 表每格為 `violations / scanned`：`0 / N` 乾淨、`k / N` 依 Gate 處理、`NO-SCAN`（`scanned = 0`，exit 2）代表 lint 無輸出（**NEVER** 讀成 0，也 **NEVER** 與 `N/A` 混淆）。
-
-## 為什麼 gate 只有兩條規則
-
-`max-lines-per-function`/`max-lines`/`complexity`/`max-depth`/`max-params` 刻意不進 gate（量規模非內聚；複跑須用 `npx vp lint ...`，**NEVER** 直接 `npx oxlint`），但仍歸 Review 層人工判讀。
 
 ## 第三方邊界
 

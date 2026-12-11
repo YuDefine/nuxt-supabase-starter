@@ -29,7 +29,3 @@ paths: ['app/**/*.vue', 'packages/*/app/**/*.vue', 'pages/**/*.vue', 'packages/*
 ## app.config.ts 特別注意
 
 修改 `app.config.ts` `ui.*`（`defaultVariants`/`compoundVariants`/`slots`）等同 inline prop 但繞過 `.vue` 掃描，**MUST** 同步遵守 #1、#3、#6。
-
-## 與其他 rule 的關係
-
-API 正確性 → `nuxt-ui-mcp.md`；props 慣例 → `nuxt-ui-conventions.md`；date/time picker → `nuxt-ui-native-picker-ban.md`；semantic color 表 → `development.md`；overlay `#body` → `nuxt-overlay-slot.md`。

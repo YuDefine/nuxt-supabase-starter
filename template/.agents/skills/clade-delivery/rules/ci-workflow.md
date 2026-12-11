@@ -10,11 +10,7 @@ paths: ['.github/workflows/**', '.github/actions/**']
 
 `.github/workflows/**/*.yml`、`.github/actions/**/action.yml` 裡任何指向 **外部** repo 的
 `uses:` 步驟，**MUST** 釘住完整 40 碼 commit SHA，並在同一行用 `# <semver-tag>` 註解人類可讀
-的版本：
-
-```yaml
-- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-```
+的版本（例：`actions/checkout@3d3c42e5…ba90b1 # v7.0.1`）。
 
 **NEVER** 用 floating tag（`@v4`、`@main`、`@latest`）——可被上游改寫指向。SHA 旁的 `# <tag>` 註解是唯一人類可讀的版本訊號，標錯比不標更糟。
 
@@ -53,10 +49,6 @@ concurrency:
 
 **例外——只限 clade 自身的 `.github/workflows/validate.yml`**：`push`（`main`／`integration/**`）不開 `cancel-in-progress`，只有 `pull_request` 開；`group` 照上方不變。clade 的 main 連續落地的間隔短於一趟 validate，push 一取消，每一趟都在跑到一半時被下一趟殺掉，main 上沒有任何一趟跑完；而它的 affected lane 以「該 branch 上一次綠燈的 push」為 base，綠燈不前進，要測的範圍只會越滾越大。`group` 仍含 `github.ref`，所以同 ref 一次只跑一趟、排隊中的舊 run 仍被最新一趟頂掉，HEAD 最多等一趟。這個例外成立的前提是沒有任何 workflow 以同 SHA 的 validate success 當放行條件。consumer 的驗證 workflow **不適用**本例外，照上方 YAML。
 
-`gh-ci-watch` 在 run 被取消時會改追 superseding run（同 workflow + 同 branch、較新 `createdAt`）。那是監看側的補救，**不能**代替 workflow 自己取消過期 run。
-
-`audit-ci-toolchain-parity.ts`（判準在該 script 檔頭）只檢查三個 toolchain 入口 action 的 SHA-pin，是本檔的子集；全部外部 action 的權威來源是本檔與 `audit-ci-workflow-safety.ts`。
-
 ## CI 三層分工
 
 **每一個** repo（clade 與**每一個** registry consumer）的驗證分三層，各層跑什麼由觸發時刻決定：
@@ -91,14 +83,9 @@ concurrency:
 
 GitHub Actions 2026-06-25 起可在單一 job 內並行 step（`parallel:` 區塊、`background: true`＋`wait:`／`wait-all`／`cancel:`）。**未並行不算缺口**；要在**任一** workflow 改寫成並行時，先照下面三段判。
 
-**前提**：runner ≥ actions/runner 2.335.0（被 `cancel` 的 background step 不影響 job 結果要 ≥ 2.336.0）。版本下限來自公開來源，不是對舊 runner 實測：fleet self-hosted 只實測過 2.337.0（3 個槽），其他槽版本沒有逐一核對；推論舊版 runner 不認得這些關鍵字、job 在驗證階段失敗，失敗形態未實測。
+**前提**：runner ≥ actions/runner 2.335.0（`cancel` 的 background step 不影響 job 結果要 ≥ 2.336.0；版本下限來自公開來源，fleet self-hosted 只實測過 2.337.0）。
 
-**何時值得**：只有「彼此獨立、且可並行部分佔 job 執行時間大半、且不搶同一份 CPU」的 step 才有感。2026-10-09 的兩個試點（排除主機差異後）都只縮短一成多：clade `vp-check` −10.2%（可並行的 Lint＋Format 只佔 job 15–21%）、某 consumer 的 `pr-ci` −12.8%（Typecheck 與 Run tests 都吃 CPU，並行時各自慢近一倍，群組耗時≈兩者串列相加）。
-
-**量效益的口徑**：
-- 只比 job 執行時間（不含排隊），前後各 ≥ 5 筆
-- **MUST** 排除主機差異：runner 由排程指派、主機間差到一倍，兩組中位數直接比會被主機組合左右（`vp-check` 字面 −26.7%，同趟對照只有 −10.2%）。做法是同一趟內由 step 時間推回串列時間，或每筆除以同 runner 的串列中位數
-- **NEVER** 用「群組耗時 vs 各步耗時加總」當效益——並行時各步被 CPU 競爭拖慢，加總會高估
+**何時值得**：只有「彼此獨立、可並行部分佔 job 時間大半、且不搶同一份 CPU」的 step 才有感；2026-10-09 兩個試點都只縮短一成多（Typecheck 與 Run tests 都吃 CPU 的並行反而各自慢近一倍）。量效益只比 job 執行時間（不含排隊）、前後各 ≥ 5 筆，**MUST** 排除主機差異（同趟內由 step 時間推回串列時間，或每筆除以同 runner 的串列中位數），**NEVER** 用「群組耗時 vs 各步耗時加總」當效益。
 
 **改寫時的限制**（實測於 self-hosted Linux runner，另註公開文件者）：
 - **NEVER** 在 `wait` 之前用 `steps.<id>.outputs` 引用 background step——整支 workflow 檔被判無效、不啟動

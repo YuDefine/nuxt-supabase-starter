@@ -39,18 +39,10 @@ worktree 要開 tunnel **MUST** 確認有 `*.<host>` DNS/憑證後開 `dev.perWo
 SoT：registry `dev_ports.supabase_base`（54320–54999，10 倍數，不重疊；audit `supabase-block` CONFLICT exit 1）。offset：`+0 shadow_port`、`+1 api`、`+2 db`、`+3 studio`、`+4 inbucket`、`+7 analytics`、`+9 db.pooler`（+5/+6/+8 保留）。
 - **MUST** `supabase/config.toml` 與 `.env*` 本機位址全用 `supabase_base + offset`；新設或改埠先改 registry → publish/propagate 再改 consumer。**NEVER** 沿用預設 54321–54329（除非 `supabase_base=54320`）、兩 consumer 共用或 config 外另挑埠。linked worktree 共用 main stack，不另分 offset。
 
-## 自治區（規約不強制）
-
-`.env.example` 是否記 `NUXT_DEV_PORT` 與子 service port（Storybook/Vitest UI）由 consumer 自定。
-
 ## How to apply
 
 - 新 consumer：現算最大 base+10、最大 band 上界+1 起 50 號；既有改 port：registry → publish → propagate → consumer。
 - Audit DRIFT → relay 明細給該 consumer session（[[clade-role-and-todo-discipline]]）；CONFLICT → clade 主線立即調 registry。
-
-## Anti-pattern
-
-❌ 在 `.env.local` 設 `PORT=3050` 取代 `dev` script `--port`。
 
 ## 何時不適用
 

@@ -51,10 +51,6 @@ commit／PR 標出 `online-safe`／`expand-contract`／`maintenance-required`，
 
 至少兩條獨立 workflow：PR-validation gate 與 tag-triggered production deploy（帶明確 confirm gate）；禁 PR／main push 直打 prod 或合併兩條 workflow trigger。
 
-## SHOULD
-
-PR comment 附 schema diff 行數、lint 與 TS types diff；cookbook 訂 per-host preview cap；sanitize script 維護 PII checklist。
-
 ## Managed-platform preview（`shared-preview-db`）
 
 ### 能力邊界 —— 先讀這段再決定要不要宣告
@@ -83,7 +79,3 @@ preview DB 必獨立於 prod instance、seed 失敗擋發佈、有機械檢查�
 ## 反模式
 
 禁拿 staging 驗 PR、禁原樣 dump prod 給 dev、禁共用 preview JWT secret、禁只跑 lint 不跑 disposable replay、禁拿 `shared-preview-db` 取代 schema-migration-gate、禁 preview 連 prod DB。
-
-## 相關
-
-`audit-pattern.md`（D-pattern audit 兩者皆須做）、`postgrest-resilience.md`、`preview-env.md`、`supabase-migration` skill。

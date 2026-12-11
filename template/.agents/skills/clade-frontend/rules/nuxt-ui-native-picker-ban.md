@@ -14,13 +14,11 @@ paths: ['app/**/*.{vue,ts}', 'packages/*/app/**/*.{vue,ts}', 'pages/**/*.vue', '
 | 層 | scope | 何時跑 | 觸發成本 |
 | --- | --- | --- | --- |
 | **impl-time rule** | 當次 session 寫的 `.vue`（依當前 runtime 的 scoped delivery 取得完整規約） | 首次符合範圍的實作之前 | 寫入前取得全文 |
-| **pre-commit gate** | staged `.vue` | `git commit` | 秒級，擋住增量違規 |
-| **pre-push gate** | **每個** Nuxt consumer 的**全 repo** `.vue`（含歷史既有檔，不只當次 staged） | `git push` | 秒級，擋住既有違規與 `--no-verify` 繞過 |
-| **review 層** | PR diff | code-review agent / `/commit` 0-A | 最後一道網 |
+| **pre-commit gate** | staged `.vue`（`vendor/scripts/pre-commit/checks/native-picker-ban.sh`） | `git commit` | 秒級，擋住增量違規 |
+| **pre-push gate** | **每個** Nuxt consumer 的**全 repo** `.vue`（含歷史既有檔，不只當次 staged；`vendor/scripts/pre-push/checks/native-picker-ban.sh`） | `git push` | 秒級，擋住既有違規與 `--no-verify` 繞過 |
+| **review 層** | PR diff | code-review agent / `/commit` 0-A | 最後一道網（`capabilities/core/agents/references/clade-review-rules.md` 已註明 native picker 由機械層覆蓋、不重複） |
 
 pre-commit／pre-push 是 Git mechanical gate（自動擋）；實作層依已送達的規約執行，review 層由人類／agent 做 semantic check。**MUST** 把 pre-push gate 視為「全站事實檢查」——`grep -rEn 'type="(date|...)"' --include='*.vue' .` 永遠應該回傳 0 hit，pre-push 失敗就是有違規進入 codebase。
-
-> **為何四層**：review-time 是最後一道網，但「寫完整批才被 review 退回」成本高、context 已散。再加上 review 只看 diff、pre-commit 只看 staged——歷史檔的違規會默默累積成債（規則上線前的 code、繞過 pre-commit 進來的 code）。pre-push 全站掃描是「回溯型」gate，補上前三層的盲區，讓**每個** Nuxt consumer 在 push 前都做一次事實校對。這跟 [[nuxt-ui-conventions]]（慣例一致性同樣 impl-time 強制）是同一個 spirit。
 
 ## 禁止
 
@@ -54,10 +52,4 @@ pre-commit／pre-push 是 Git mechanical gate（自動擋）；實作層依已�
 
 pre-push hook 可被 `--no-verify` / web 編輯介面繞過。本 check 的 PR merge 級載體與其他 clade-managed gate 合在同一個 `clade-gates` job，範本與接線時機見 [[golden-path-onboarding]] § Golden Path Checklist（範本本體 `docs/golden-paths/clade-gate-ci.md`）。
 
-## 規約來源
-
-- **review 層**：`capabilities/core/agents/references/clade-review-rules.md`——該檔明列 native picker 已由機械層覆蓋、不再重複（reviewer grep 檢查方式同在本檔）
-- **pre-commit gate**：`vendor/scripts/pre-commit/checks/native-picker-ban.sh`（掃 staged `.vue`）
-- **pre-push gate**：`vendor/scripts/pre-push/checks/native-picker-ban.sh`（掃**全 repo** `.vue`，回溯型）
-- **API 正確性**：[[nuxt-ui-mcp]]
-- **慣例一致性**：[[nuxt-ui-conventions]]
+相關規約：API 正確性 [[nuxt-ui-mcp]]、慣例一致性 [[nuxt-ui-conventions]]。

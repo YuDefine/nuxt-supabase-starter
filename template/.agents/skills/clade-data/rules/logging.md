@@ -31,32 +31,9 @@ evlog（https://www.evlog.dev/）是 wide-event-style structured logger。clade 
 
 - **API handler** → `const log = useLogger(event)` from `evlog`（第一行）
 - **Request 呼叫的 utils** → 優先讓 caller 傳入 `RequestLogger`，用同一個 request-scoped wide event 累積 context
-- **非 request job / cron / script** → `initLogger()` + `createLogger()` / `createRequestLogger()`，一個 logical operation 最後 `emit()`
+- **非 request job / cron / script** → `initLogger()` + `createLogger()` / `createRequestLogger()`，一個 logical operation 最後 `emit()`（`try`／`catch` 內 `log.error(toError(error), { step })`、`finally` 呼叫 `log.emit()`；`toError` 見 [[logging.error-contract]] § log.error 的 Error 轉換）
 - **Drain pipeline failure fallback** → 只允許帶 `evlog-exempt` 註解的 `console.error`，避免 drain 壞掉時再透過同一條 drain 記錄自己
 - **NEVER** 新增或使用 `consola` — evlog 已提供 request、standalone job、drain pipeline 三種場景的原生 API
-
-```ts
-import type { RequestLogger } from 'evlog'
-
-export async function runDomainOperation(options: {
-  log?: RequestLogger
-}) {
-  options.log?.set({ operation: 'domain-operation' })
-}
-```
-
-```ts
-import { createRequestLogger } from 'evlog'
-
-const log = createRequestLogger({ path: 'cron/stale-lifespan-check' })
-try {
-  log.set({ operation: 'stale-lifespan-check' })
-} catch (error) {
-  log.error(toError(error), { step: 'cron-run' }) // toError 見 [[logging.error-contract]] § log.error 的 Error 轉換
-} finally {
-  log.emit()
-}
-```
 
 ## log.set 時機
 

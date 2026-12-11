@@ -57,10 +57,4 @@ paths:
 ## NEVER
 
 - **NEVER** 假設新 consumer 已對齊 golden path — 沒跑過 audit 前一律視為未知
-- **NEVER** 把「補 golden path」當成等 user 要求才做的事 — DRIFT / MISSING 就主動補
 - **NEVER** 因為 audit status 是 `N/A`（無 CI）就跳過 — 沒有 CI 本身就是缺項（MUST 5）；建 CI/deploy pipeline 時 MUST 一併套 golden path
-
-## 相關
-
-- 規格詳見 `docs/golden-paths/docker-self-hosted-deploy.md`、`docs/golden-paths/new-consumer-onboarding.md`、`docs/golden-paths/clade-gate-ci.md`
-- `audit-golden-path-adoption.ts` diagnostic-only（exit 0）、`audit-gate-coverage.ts` warn-only；gate 強制力對照 `docs/enforcement-matrix.md`

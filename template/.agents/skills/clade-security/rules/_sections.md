@@ -10,37 +10,33 @@ api-handler-semantics.md — Server API handler 的授權（BOLA／BOPLA／rate 
 auth-data-path-consistency.md — 新專案選 auth 模組、Auth 策略與資料存取路徑一致性——防止混合 auth 狀態導致 silent 權限降級
 5-8 前導 — Auth–Data Path 一致性
 10-12 核心命題
-14-16 Trigger
-18-22 MUST
-24-28 NEVER
-30-44 Server 側：RLS policy 的前提條件
-46-52 Auth 策略與資料路徑的合法組合
-54-67 Auth 選型
-69-92 資料存取層選型
-94-101 偵測
-103-105 相關規則
+14-18 MUST
+20-24 NEVER
+26-40 Server 側：RLS policy 的前提條件
+42-48 Auth 策略與資料路徑的合法組合
+50-63 Auth 選型
+65-88 資料存取層選型
+90-97 偵測
 
 auth-roles.md — 寫角色判斷、superuser 放行、首位管理員 bootstrap、per-record 權限表時的判準（平台角色與組織角色分層、bootstrap 防搶、權限表帶 org 與同源動作字彙）
 5-10 前導 — Auth Roles（角色分層、bootstrap、資源層權限）
 12-21 兩層角色
 23-29 Bootstrap（首位 superuser）
-31-45 Resource-level（per-record 權限表）
+31-40 Resource-level（per-record 權限表）
 
 auth.md — 認證相關程式碼（login, session, user, auth）
 5-12 前導 — Auth
 14-23 better-auth 安全基線
-25-41 與 Supabase 併用時：RLS 不能當授權層
-43-60 Access control（角色 → 資源 → 動作）
-62-69 Organization 隔離
-71-83 僅適用直接使用 Supabase Auth（GoTrue）的場景
+25-40 與 Supabase 併用時：RLS 不能當授權層
+42-50 Access control（角色 → 資源 → 動作）
+52-61 Organization 隔離
 
 dev-login.md — Dev-login routes must stay local-only while giving screenshot review and E2E a canonical way to mint test sessions.
 5-10 前導 — Dev-login
 12-30 MUST
 32-40 NEVER
 42-49 Canonical Route Shapes
-51-54 Decision Reference
-56-59 Screenshot Integration
+51-54 參考
 
 prod-access.md — agent 讀寫 production DB 的標準——讀走 `prod-sql read`（專用唯讀角色 agent_ro，免提示）；寫只有 update，走 `prod-sql plan --expect --source` → 沒有警訊的例行 plan 由 agent 自己 `apply`（DB 只授白名單表 UPDATE，人不逐筆核准；有警訊、新增或刪除改走 migration）；prod 寫入前要有經 PR 合入的異地備份宣告，以及回退三層、接入步驟與已知限制。觸發：要查 prod 資料當證據、要修 prod 資料、要讓 consumer 接入、判斷某個 prod 動作要不要人授權（§ 誰要同意）、要以 supabase_admin 連線或 SET ROLE（先 flow ask 用途授權）、或 prod-sql 回報拒絕
 12-18 前導 — Prod Access（agent 讀寫 production DB）
@@ -75,18 +71,15 @@ secret-custody.md — 有 secret、token、credential 的值到你手上時
 24-33 保管處 allowlist
 35-46 NEVER 把 secret 管理退回給 user
 48-51 缺憑證先走取值路徑再問人
-53-64 「執行者是 <人名>」「user-only」的前提失效條款
-66-71 保管紀錄本身要能被取回
+53-59 「執行者是 <人名>」「user-only」的前提失效條款
+61-66 保管紀錄本身要能被取回
 
 secrets.md — Cloudflare Workers secret 管理規約 — single source of truth = GitHub Secret，CI 以 void secret sync 注入
 5-12 前導 — Cloudflare Workers Secrets
 14-21 MUST
 23-27 NEVER
 29-35 唯一例外
-37-63 推送流程範例（production）
-65-71 Verify checklist（per consumer，CF Workers runtime）
-73-78 為什麼
-80-88 反例
+37-43 Verify checklist（per consumer，CF Workers runtime）
 
 security-policy.md — SECURITY.md 安全憲法的形狀契約（五段固定、不變量標執行層）
 5-10 前導 — Security policy（SECURITY.md 安全憲法）
@@ -102,6 +95,6 @@ user-lifecycle.md — User lifecycle 規範（soft-delete / suspend / hard-delet
 55-61 Auth Layer Enforcement
 63-78 Session 失效策略（依 session-store 類型）
 80-82 Audit events（帳號與成員異動）
-84-91 MUST
-93-100 NEVER
-102-121 Review 檢查
+84-88 MUST
+90-97 NEVER
+99-118 Review 檢查

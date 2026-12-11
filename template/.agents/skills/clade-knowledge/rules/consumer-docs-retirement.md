@@ -37,5 +37,3 @@ paths: ['docs/**', '**/docs/**', 'specs/truth/**']
 - **NEVER** 在 `docs/decisions/`、`docs/solutions/` 新增檔案；新決策與新教訓寫進當下那份工作的 plan／spec，遷移時一併處置
 - 既有 `docs/` 檔（含 `docs/FIXTURES.md`）可以原地更新；**NEVER** 為了「先放著之後再搬」在 `docs/` 開新檔
 - **NEVER** 在沒有 `specs/truth/owners.md` 的 repo 直接寫 `specs/truth/docs/**`——沒有 owner 的 truth 就是第二份 docs
-
-遷移由 clade relay 逐台送達（`W-2026-09-20-consumer-lifecycle-migration`）；本節在 fleet 驗收顯示 11/11 採用後刪除。

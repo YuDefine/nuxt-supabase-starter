@@ -4,7 +4,7 @@
 consumer-docs-retirement.md — Consumer 零 docs 目錄與 truth 准入——lifecycle repo 不得有任何名為 docs 的目錄（specs/truth/docs 例外）、truth 每檔有 owner；未遷移 consumer 過渡期不得在 docs/ 開新檔
 5-10 前導 — Consumer docs 退役與 truth 准入
 12-33 Lifecycle repo（有 `specs/truth/work-lifecycle.md`）
-35-41 未遷移 consumer（沒有 `specs/truth/work-lifecycle.md`）
+35-39 未遷移 consumer（沒有 `specs/truth/work-lifecycle.md`）
 
 decision-structure.md — 決策結構標準（唯一 SoT）——決策點的形狀、固定格式、做到哪一層（D1～D*）、每張決策表必帶第三態／assumption／retire_if／決策紀錄；任何 consumer 被要求建決策樹、決策表或標準判斷流程時讀（說「決策樹」一律做成決策表，不畫樹）
 13-15 前導
@@ -14,34 +14,33 @@ decision-structure.md — 決策結構標準（唯一 SoT）——決策點的�
 57-62 Rule 4 - 一個決策只有一份 SoT
 64-68 Rule 5 - predicate 必須在做判定的那一步已經取得
 70-87 Rule 6 - 決策要做到哪一層，依錯誤成本與有沒有人在等
-89-115 Rule 7 - 每張決策表必帶第三態、假設、退場條件與決策紀錄
+89-98 Rule 7 - 每張決策表必帶第三態、假設、退場條件與決策紀錄
 
 golden-path-onboarding.md — 新 consumer 首次開 session 時 MUST 跑 golden-path-adoption audit，缺項主動補齊；onboarding 必動的 manifest / meta / 入口檔上 path-scoped 載入
 14-19 前導 — Golden Path Onboarding
 21-44 MUST
 46-55 Golden Path Checklist（目前項目）
-57-61 NEVER
-63-66 相關
+57-60 NEVER
 
 knowledge-and-decisions.md — 知識沉澱與決策記錄規則——lifecycle repo 把現行決策與會重現的教訓併進它約束的 truth 單位；未遷移 consumer 不在 docs/ 開新檔，寫進當下工作的 plan／spec
 5-9 前導 — Knowledge Accumulation & Decision Records
 11-23 知識萃取（任務結束時）
-25-57 架構決策記錄（ADR）
-59-66 任務前檢查（輕量）
-68-72 規則生命週期
+25-39 架構決策記錄（ADR）
+41-48 任務前檢查（輕量）
+50-54 規則生命週期
 
 local-rule-override.md — Consumer 自有規約 override clade core rule 時的宣告慣例。
-5-27 前導 — Consumer local rule override declaration
-29-32 When to declare
-34-36 Grandfathered local rules
-38-40 反向課題
+5-15 前導 — Consumer local rule override declaration
+17-20 When to declare
+22-24 Grandfathered local rules
+26-28 反向課題
 
 new-project-readiness.md — 新專案（scaffold / init / 從 starter 灌進既有 repo）期間撞到的每一個報錯、阻礙、體驗不佳處，要修在 clade / starter 源頭並長出機械檢查，不要只修當前 repo。放行 gate 是 scripts/audit-new-project-readiness.ts。
 5-10 前導 — New Project Readiness
-12-31 MUST
-33-40 NEVER
-42-64 已長出的 check（每條都對應一次真實事故）
-66-70 相關
+12-25 MUST
+27-34 NEVER
+36-57 已長出的 check（每條都對應一次真實事故）
+59-63 相關
 
 notion-work-coupling.md — consumer 宣告 notion.hub 時適用。症狀：自己發現 prod 問題不知道要不要開票、工作做完或發版了但 Notion 狀態還停在舊值、想把 PR 或截圖當證據給客戶、客戶時程頁（交付項目）看不到這件工作、不知道某個 work item 對應哪張 ticket、Notion 現況與 git 實況對不上、拿不準該不該去碰 Notion、被告知「可以標完成／結案」想直接改票狀態、想在 skill 或文件裡寫 Notion 座標或狀態名。座標一律 registry/notion-hubs.json、欄位名一律 lib/notion-hub.ts FIELDS、寫入一律 notion-sync.ts
 5-11 前導 — Work Item ↔ Notion Hub 耦合
@@ -64,28 +63,27 @@ output-hygiene.md — 要寫 PR／commit message／code comment／文件／對�
 41-53 Tool-derived 宣稱：quote 還是 synthesis
 
 rule-authoring.md — 撰寫或修改 rule / SKILL.md / subagent brief / snippet / 落盤文件（pitfall、HANDOFF、TD、digest）的措辭工程——先分類失敗型態再選形式、觸發條件不寫流程、高違規規約預設一行平述、量到失敗才加反開脫三件套、長度配讀者要做的決定、發佈前驗證
-5-10 前導 — Rule Authoring（規約措辭工程）
-12-16 Canonical source and native delivery boundary
-18-20 新規則先問能不能寫成檢查（MUST，在分類失敗型態之前）
-22-37 先分類失敗型態，再選形式（MUST）
-39-43 措辭三禁（NEVER）
-45-47 廣泛套用要明寫範圍（MUST）
-49-53 保管 MUST 與洩漏 NEVER 拆開寫（MUST）
-55-63 紀律型規約三件套（預設一行平述，量到失敗才加）
-65-69 發佈前驗證
-71-78 routing table 變更後的對照組重跑（固定 SOP）
-80-82 load-bearing 句登記（改寫既有規約時 MUST 查）
-84-88 paths glob 的 anchor 是 project root（MUST）
-90-92 Runtime delivery coverage（MUST）
-94-96 可變事實指 SoT，不 inline（MUST）
-98-100 反開脫要精準嵌逐字，不散彈列舉
-102-104 成本論證要自帶邊界
-106-108 Leading word 與詞彙鎖定
-110-112 資訊架構與拆分（skill 結構層）
-114-118 Invocation 成本模型（skill frontmatter）
-120-125 Token 紀律
-127-130 稽核
-132-134 Taste Rubric（品質判定的分工與校準）
+5-12 前導 — Rule Authoring（規約措辭工程）
+14-16 新規則先問能不能寫成檢查（MUST，在分類失敗型態之前）
+18-33 先分類失敗型態，再選形式（MUST）
+35-39 措辭三禁（NEVER）
+41-43 廣泛套用要明寫範圍（MUST）
+45-49 保管 MUST 與洩漏 NEVER 拆開寫（MUST）
+51-59 紀律型規約三件套（預設一行平述，量到失敗才加）
+61-65 發佈前驗證
+67-72 routing table 變更後的對照組重跑（固定 SOP）
+74-76 load-bearing 句登記（改寫既有規約時 MUST 查）
+78-82 paths glob 的 anchor 是 project root（MUST）
+84-86 Runtime delivery coverage（MUST）
+88-90 可變事實指 SoT，不 inline（MUST）
+92-94 反開脫要精準嵌逐字，不散彈列舉
+96-98 成本論證要自帶邊界
+100-102 Leading word 與詞彙鎖定
+104-106 資訊架構與拆分（skill 結構層）
+108-112 Invocation 成本模型（skill frontmatter）
+114-119 Token 紀律
+121-124 稽核
+126-128 Taste Rubric（品質判定的分工與校準）
 
 runtime/notion-work-coupling.md — Runtime adapter fragment for notion-work-coupling.md
 5-12 全文 — Runtime adapter: Claude

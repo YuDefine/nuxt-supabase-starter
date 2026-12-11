@@ -77,35 +77,11 @@ Server-only 例外（**MUST** 在 action 列旁標 `server-only: <reason>`）：
 
 ### Section 範本
 
-```markdown
-## N. Fixtures / Seed Plan
-
-- [ ] N.1 `entity_a` — happy path 至少 3 筆（含關聯 entity X / Y）+ edge case 1 筆（X 為 NULL）→ 寫進 `<seed-file-path>`
-- [ ] N.2 `entity_b` — happy path 至少 1 筆 → 寫進 `<seed-file-path>`
-- [ ] N.3 跑 `<reset-or-seed-command>` 重建本機 DB 並驗證 list / detail 頁面非空
-```
-
-`<seed-file-path>` 偵測順序（依專案實際存在的檔案決定）：
-
-1. `supabase/seed.sql`
-2. `db/seed.sql`
-3. `prisma/seed.ts`
-4. `drizzle/seed.ts`
-5. 專案自訂（在 task 內註明絕對路徑）
-
-`<reset-or-seed-command>` 同樣依專案 `package.json` `scripts` 偵測，如 `pnpm db:fixtures`（冪等 upsert）/ `pnpm db:seed` / `pnpm prisma db seed`；`supabase-local` 單人實例才用 `supabase db reset`。共用 dev／staging DB **NEVER** reset。
+每個有 UI 展示的 entity 一條 `- [ ] N.k <entity> — happy path 至少 N 筆（含關聯 entity）+ edge case 1 筆 → 寫進 <seed-file-path>`，最後一條跑 `<reset-or-seed-command>` 重建本機 DB 並驗證 list / detail 頁面非空。`<seed-file-path>` 與指令依專案實際存在者決定（`supabase/seed.sql`、`db/seed.sql`、`prisma/seed.ts`、`drizzle/seed.ts`、專案自訂則註明絕對路徑；指令如 `pnpm db:fixtures`（冪等 upsert）/ `pnpm db:seed`，`supabase-local` 單人實例才用 `supabase db reset`）。共用 dev／staging DB **NEVER** reset。
 
 ### 例外宣告
 
-若**既有 seed 已足夠驗證所有 Surfaces 非空狀態**，可將 section 簡化為：
-
-```markdown
-## N. Fixtures / Seed Plan
-
-**Existing seed sufficient** — <一行說明，例如「entity_a 既有 5 筆已涵蓋 happy + edge case；list / detail 頁面 review 時可正常展示」>
-```
-
-但**禁止**寫空白宣告通過 gate — 必須具體說明哪些頁面靠哪些既有 row 撐住。
+若**既有 seed 已足夠驗證所有 Surfaces 非空狀態**，可將 section 簡化為 `**Existing seed sufficient** — <一行說明哪些頁面靠哪些既有 row 撐住>`；**禁止**寫空白宣告通過 gate。
 
 ### 適用範圍邊界
 
@@ -136,14 +112,7 @@ backend-only change 的 `## 人工檢查` **MUST** 只保留 `[discuss]` kind �
 
 **MUST NOT** 把以下項目放進 `## 人工檢查`（即使該 change 是 backend-only）：
 
-- SSH 進 dev / staging LXC 跑 psql / `docker exec` 等技術 evidence
-- `curl` 觸發 endpoint / cron 並查 response
-- `\d <table>` / `SELECT` 驗證 schema / 資料狀態
-- 受控製造 drift / seed test data 等可程式化操作
-- migration apply 後的 schema 存在性驗證
-- 任何 Claude 在 apply 階段可自動執行 + 可貼證據的工作
-
-這些**不是人工檢查**，是 evidence collection。
+**MUST NOT** 把 agent 在 apply 階段可自動執行並貼證據的工作放進 `## 人工檢查`（SSH 進 dev / staging 跑 psql／`docker exec`、`curl` 觸發 endpoint／cron、`\d <table>`／`SELECT` 驗證、受控製造 drift／seed、migration apply 後的 schema 驗證等）——這些是 evidence collection，不是人工檢查。
 
 ### `## N. Backend Verification Evidence` section（取代）
 
@@ -165,35 +134,13 @@ backend-only change 的 `## 人工檢查` **MUST** 只保留 `[discuss]` kind �
 
 新增 FK（`column REFERENCES other_table`）時，必須檢查「被指向的 entity 詳情頁是否需要顯示反向關聯」：
 
-- `inspection_equipment.kit_id → equipment_kits.id` → equipment 詳情頁可能需要顯示「屬於 kit X」
 - 評估後若需要 → 加入 tasks；不需要 → 在 proposal 的 Non-Goals 明確排除
 
 ## State Coverage Rule
 
-每個新 list/form page 必須處理四種 state：
-
-| State        | 表現                                       |
-| ------------ | ------------------------------------------ |
-| Empty        | 第一次進入、無資料時的空狀態文案/圖示/引導 |
-| Loading      | 資料載入中的骨架屏或 spinner               |
-| Error        | 載入失敗的錯誤提示與重試路徑               |
-| Unauthorized | 權限不足時的導向或提示                     |
-
-存在任一 state 未處理 = Design Gate 不通過。
+每個新 list/form page 必須處理 Empty（空狀態文案／引導）、Loading（骨架屏或 spinner）、Error（錯誤提示與重試路徑）、Unauthorized（導向或提示）四種 state；任一未處理 = Design Gate 不通過。
 
 資料源還沒接上、先用示範資料渲染的畫面 **MUST** 明顯標示「示範資料」，資料源接上後自動改顯示真實資料；**NEVER** 讓示範數字看起來像真的。
-
-## 心智模型清單
-
-照這個順序自問，對上「是」就停下處理：
-
-1. **「DB allow ≠ feature ready」**——migration 通過 != 功能可用
-2. **「Tests pass ≠ UX done」**——API test 綠 != 使用者能做事
-3. **「Reuse 反咬」**——「既有頁面有了」不代表「不用改」，branching logic 反而需要更多改動
-4. **「列舉比記憶可靠」**——用 `rg` 找 surface，不要靠記憶
-5. **「Journey 比檔案清單強」**——「admin 在 X 做 Y」比「更新 X.vue」更能暴露遺漏
-6. **「Admin 路徑同等重要」**——Kiosk 流程是秀場、admin 管理是舞台，兩者都不能少
-7. **「Completion momentum is a liar」**——感覺完成時離真正完成還差一哩，那一哩通常是 UI
 
 ## Workflow Integration
 
@@ -208,13 +155,6 @@ backend-only change 的 `## 人工檢查` **MUST** 只保留 `[discuss]` kind �
 | 交付人工檢查之前 | `node ~/offline/clade/vendor/scripts/flow/flow.ts gates --repo-only --require-empty`（cwd = consumer repo） | exit 3 才可把卡片交給 user，逐張列 family；exit 2 = 判不出來 |
 | 寫下任何 follow-up 註記的當下 | 依 [[follow-up-register]] § 直接登記登記（lifecycle repo：殘工併回所屬 plan，能先結案的開獨立 plan 並標級；未遷移 consumer：`docs/tech-debt.md` 的 `TD-NNN` entry） | 同一次編輯內完成 |
 
-| REQUIRED 欄位 | 內容 |
-| --- | --- |
-| 觸發條件 | `post-edit-ui-qa.sh` 是自動 hook；其餘各列是**自檢**，**沒有機器替你跑那幾列** |
-| 消費端 | 走 SDD 流程的 agent（本節）；`/commit` Step 0-MR 讀 `flow gates` |
-| 觸發點 | 本節（`rules/core/ux-completeness.md`，paths-gated 於 `tasks/**`、`specs/plans/**` 與 UI 檔） |
-
-自動觸發、手動命令與 capability gap 由 adapter fragment 宣告。
 
 ## 必禁事項
 

@@ -9,8 +9,6 @@ paths: ['app/**/*.vue', 'packages/*/app/**/*.vue', 'pages/**/*.vue', 'packages/*
 
 **核心命題**：[[nuxt-ui-mcp]] 保證 **API 正確性**（prop / slot / theming key 存在、未過時），但不保證**專案內慣例一致性**（同語義角色用同 props 組合）。同一個 `<UButton>` 主動作在 A 頁面寫 `color="primary" variant="solid"`、B 頁面寫 `color="green"`，兩者 API 都對但視覺漂移。本規約補上後者：讓慣例在**實作當下**對齊，不等 `/commit` review 或人工抓。
 
-> **為何 impl-time**：API 錯誤 typecheck / MCP 會擋，但慣例不一致 typecheck 抓不到、只有人 review 時肉眼比對才發現 —— 而 review 是最貴、最晚的關卡。把「寫前 grep 既有用法」做成 path-scoped impl-time 規約，讓一致性在最接近犯錯時點就對齊。這跟 [[nuxt-ui-native-picker-ban]]（同樣 review-time → impl-time 提前）是同一個 spirit。
-
 ## 選元件看表、props 看多數
 
 兩件事的依據不同，順序固定：先決定元件（下表），再決定該元件的 props（下方 Hard rule：grep 既有同語義用法，複製多數）。
@@ -27,19 +25,12 @@ paths: ['app/**/*.vue', 'packages/*/app/**/*.vue', 'pages/**/*.vue', 'packages/*
 
 - `assumption`：元件由有出處的表決定、props 由既有多數決定，兩者依據不同，混在一起會讓「現況多數」把表的選型洗回去；V0 先於 V1 是因為覆寫是 consumer 的明文決定。
 - `retire_if`：與 [[nuxt-ui-mcp]] § Component Candidates 同一組〔假設〕門檻（單列推翻率 ≥30% 且樣本 ≥10、無列命中率 >40%，plan 54 W5 重訂）→ 回到「元件一律走候選流程」。
-- 決策紀錄：plan 的 `selection_row`（見 [[nuxt-ui-mcp]]）。
 
 ### consumer DESIGN.md 的選型覆寫段
 
 consumer 有自己的產品方向（例如 chat-first 的寫入走確認卡片、現場 kiosk 的大觸控目標）時，在專案 `DESIGN.md`（monorepo 為各 package 的 `DESIGN.md`）開一個 H2 段落 `## Selection Overrides`，放在 Components 段之後。覆寫是 consumer 的明文決定，不是「現況多數」；更新 DESIGN.md 時 **MUST** 保留此段。寫法：
 
-```markdown
-## Selection Overrides
-
-| 表列 id | 覆寫成 | 適用範圍 | 理由 | 決定 |
-| --- | --- | --- | --- | --- |
-| SEL-5 | USelect | 現場 kiosk 的表單 | 手套操作，下拉的點擊目標較大 | <決定者與日期> |
-```
+表欄位依序為 `表列 id`｜`覆寫成`｜`適用範圍`｜`理由`｜`決定`（例：`SEL-5`｜`USelect`｜現場 kiosk 的表單｜手套操作，下拉的點擊目標較大｜<決定者與日期>）。
 
 - 每列只覆寫一個表列 id；`覆寫成` 是元件名，不寫 props。
 - `適用範圍` 要窄到能被觀察（surface、路徑或元件）；寫「全站」等於整列退場，應回頭改 clade 的表。
@@ -68,11 +59,7 @@ consumer 有自己的產品方向（例如 chat-first 的寫入走確認卡片�
 
 `USelectMenu`／`USelect`／`UInputMenu` 的預設主題把展開內容寬度釘成收合按鈕寬（`w-(--reka-combobox-trigger-width)`／`w-(--reka-select-trigger-width)`），選項標籤是 `itemLabel: 'truncate'`；`<UApp>` 沒帶 `locale` 時搜尋框與空狀態是英文（`Search…`、`No data`）。a11y（axe、@nuxt/a11y、Lighthouse）與 impeccable 都不查這兩件事，全綠照樣出貨。
 
-**Bad Example**（2026-11-18 某 consumer 詢價單「產品」欄，料號與品名已改成虛構值；截圖在 clade `docs/bad-examples/nuxt-ui/select-menu-truncation-{collapsed,open}.png`）：
-
-- 收合按鈕窄到只剩「XR-100 示…」，換成「XR-120 示…」看起來一樣——使用者分不出選了哪個。
-- 展開後下拉跟按鈕一樣窄，「XR-100 …」「XR-120 示…」「ZB-80 電輔…」全被刪節，要靠猜。
-- 中文介面的搜尋框 placeholder 是英文「Search...」。
+**Bad Example**（2026-11-18 某 consumer 詢價單「產品」欄；截圖在 clade `docs/bad-examples/nuxt-ui/select-menu-truncation-{collapsed,open}.png`）：收合按鈕窄到只剩「XR-100 示…」，換成「XR-120 示…」看起來一樣；展開後下拉同寬、選項全被刪節；中文介面搜尋框 placeholder 是英文「Search...」。
 
 **Good**：
 
@@ -95,27 +82,12 @@ consumer 有自己的產品方向（例如 chat-first 的寫入走確認卡片�
 ## 禁止事項
 
 - **NEVER** 在元件寫死色碼（`#1e40af`、`text-[#…]`、`bg-[rgb(…)]`）——一律用語義色（`primary`、`neutral`、`text-muted` 等），換主題或切暗色時寫死的顏色不會跟著變
-- **NEVER** 不 grep 就直接寫 Nuxt UI component 的 `color` / `variant` / `size`
 - **NEVER** 依賴預設值（「不寫 size 就是 md 吧」）— 顯式寫出，跟既有多數一致
-- **NEVER** 新增元件用法時跳過語義角色判定（「只是一個小 badge」）
-- **NEVER** 自行發明既有沒有的 props 組合而不 grep 驗證
-
-## 雙生規約
-
-- **API 正確性（props 存在 / 未過時）**：[[nuxt-ui-mcp]]
-- **原生 picker ban（同 impl-time enforcement spirit）**：[[nuxt-ui-native-picker-ban]]
 
 ## 靜默失效偵測（mechanical）
 
 兩個靜默失效：`UDashboardPanel` 混用 named slot 與 stray default child 會讓 named slots 整組不 render；`UTable` cell slot 漏掉 `-cell` 後綴則不會成為 cell renderer，該欄靜默回退成預設渲染。兩者 typecheck、lint、console 都全綠。
 
-兩條都由 clade 散播的 git hook gate 承載，consumer 端**不需要**做任何接線：
-
-| 偵測器 | pre-commit（staged） | pre-push（全 repo） |
-| --- | --- | --- |
-| `scripts/checks/nuxt-ui-mixed-slot-detect.ts` | `scripts/pre-commit/checks/nuxt-ui-mixed-slot.sh` | `scripts/pre-push/checks/nuxt-ui-mixed-slot.sh` |
-| `scripts/checks/utable-slot-detect.ts` | `scripts/pre-commit/checks/utable-slots.sh` | `scripts/pre-push/checks/utable-slots.sh` |
-
-四支 wrapper 都由 `.husky/{pre-commit,pre-push}` 的 clade runner 自動呼叫，命中即 blocking。非 Nuxt repo、無 staged `.vue`、或偵測器尚未散播時自動 no-op。
+兩條都由 clade 散播的 pre-commit（staged）／pre-push（全 repo）gate 承載，命中即 blocking，consumer 不需接線：wrapper `scripts/{pre-commit,pre-push}/checks/nuxt-ui-mixed-slot.sh`、`utable-slots.sh`，偵測器 `scripts/checks/nuxt-ui-mixed-slot-detect.ts`、`utable-slot-detect.ts`。非 Nuxt repo、無 staged `.vue`、或偵測器尚未散播時自動 no-op。
 
 > 本規約是「慣例一致性」baseline，各 consumer 的具體語義角色 × props 對照表是 project-specific 知識，**SHOULD** 在 consumer 自家的中立來源 `.clade/rules/` 維護，由各 runtime adapter 交付（clade 只規範「寫前必 grep 既有」這條跨 consumer 通則）。`.claude/rules/local/` 是 Claude 投影位置；既有未接管內容須經 local-source migration 辨識與對帳，原生切換遇到未解 ownership 衝突會拒絕寫入。

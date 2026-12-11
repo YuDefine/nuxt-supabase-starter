@@ -44,16 +44,6 @@ body 內容放 default slot → 超出 viewport 高度時**無法捲動**。
     <UForm class="flex flex-col gap-4" :schema="schema" :state="state">…</UForm>
   </template>
 </UModal>
-
-<!-- ❌ 空 header + 標題錯位 + 無 accessible name -->
-<UModal>
-  <template #body>
-    <UForm class="flex flex-col gap-4 p-6" :schema="schema" :state="state">
-      <div class="flex flex-col gap-1">
-        <h3 class="text-base font-semibold">新增假別</h3>
-        <p class="text-sm text-muted">建立新的請假類型</p>
-      </div>
-      …
 ```
 
 body wrapper 元件（`AppFormLayout` 這類自帶 `title` prop 的）同受此約束：title 給外層 overlay，**不給** body 內的 wrapper，否則同樣是空 header + 標題掉進 body。

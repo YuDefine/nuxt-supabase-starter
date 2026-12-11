@@ -47,10 +47,6 @@ The obligations, predicates, evidence schema, failure handling, and review timin
 
 截圖只驗視覺不覆蓋功能 round-trip；「動詞 → 結果」見 [[manual-review.evidence]]、資料與步驟見 [[manual-review.data-readiness]]，使用者未互動驗收前不 archive UI change。
 
-### Backend-only change 的特別規約
-
-`proposal.md` 宣告 `**No user-facing journey (backend-only)**` 時，`## 人工檢查` 只留 prod 授權／商業判斷／prod 觀察，其餘由 owner 自跑寫 `## N. Backend Verification Evidence`（[[manual-review.backend]]）。
-
 ## 可解析格式（hard rule）
 
 Parent `- [ ] #1 ...`、scoped sub-item 縮排兩空白 `#N.M`（詳見 [[manual-review.evidence]] § 可解析格式）。
@@ -71,10 +67,7 @@ Parent `- [ ] #1 ...`、scoped sub-item 縮排兩空白 `#N.M`（詳見 [[manual
 
 ### Canonical line format
 
-```
-- [ ] #N [<kind>] <description> [(verified-<channel>: ...)]... [@followup[TD-NNN]] [@no-screenshot]
-```
-marker 不與 `[review:ui]`/`[discuss]` 混用；放句中視為純文字；寫回 annotation 置於 description 後、trailing markers 前（`（finding:）` 可與他項共存）。
+`- [ ] #N [<kind>] <description> [(verified-<channel>: ...)]... [@followup[TD-NNN]] [@no-screenshot]`；marker 不與 `[review:ui]`/`[discuss]` 混用；放句中視為純文字；寫回 annotation 置於 description 後、trailing markers 前（`（finding:）` 可與他項共存）。
 
 ### Evidence payload 走 sidecar（hard rule）
 
@@ -127,6 +120,5 @@ marker 不與 `[review:ui]`/`[discuss]` 混用；放句中視為純文字；寫�
 
 ## Routing guard（何時走哪條路——條件句）
 
-- `[verify:ui]` agent 只截圖不做 mutation／填表／多角色切換。
 - 問「要不要我直接幫你勾完」= NEVER。
 - 前提不成立直接 skip 不開 `flow ask`；不把 `human-action` 當逃生口；不在 verify dispatch 當下才問 baseline 準備沒。

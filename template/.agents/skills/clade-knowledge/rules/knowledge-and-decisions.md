@@ -36,25 +36,7 @@ paths: ['docs/solutions/**', 'docs/decisions/**', 'specs/**', 'tasks/**']
 - **lifecycle repo**：寫進它約束的那個 truth 單位的 Decision 段——最終決定、理由、接受的代價、什麼事件發生要重新評估。取代舊決策時**原地改寫**，**NEVER** 另開一份追加。跨多個單位、找不到宿主的決策才開 `specs/truth/decisions/<topic>.md`（主題命名、不帶日期、`owners.md` 有一列）
 - **未遷移 consumer**：寫進當下工作的 plan／spec；**NEVER** 在 `docs/decisions/` 開新檔。既有 `docs/decisions/*.md` 可原地更新，遷移時逐條判：仍有效 → 併進 truth 單位；已失效 → 在處置表記 drop 與證據
 
-決策內容格式：
-
-```markdown
-## Decision
-
-最終決定。
-
-## Reasoning
-
-背景、限制、考慮過的方案與為什麼這次選它。
-
-## Trade-offs Accepted
-
-接受的代價。
-
-## Re-evaluate when
-
-什麼可觀察事件發生時要重新評估。
-```
+決策內容固定四段：`## Decision`（最終決定）、`## Reasoning`（背景、限制、考慮過的方案與為什麼選它）、`## Trade-offs Accepted`（接受的代價）、`## Re-evaluate when`（什麼可觀察事件發生時重新評估）。
 
 ## 任務前檢查（輕量）
 

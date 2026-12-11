@@ -63,12 +63,10 @@ Depth 表量**裝了什麼**，`evlog map` 量**每個 entry point 用了沒有*
 
 `evlog map` 的分數有四條已驗證的 false green，**NEVER** 把「100 分」當成「覆蓋率正確」的證據：
 
-| False green | 實測 | 後果 |
-| --- | --- | --- |
-| **catalog 不受內容檢查** | 建一個**沒有** why/fix 的 `defineErrorCatalog` → 該 entry point **100/100**，CLI 還印「✓ errors carry why and fix」 | `structured-errors` 只檢查直接 `createError()` 的 object keys；`throw someErrors.X()` 被歸為 `other` 不檢查。**全面 catalog 化是最有效的洗分手段** |
-| **分數會四捨五入** | 201 個 route（200 滿分 + 1 個 80 分）→ CLI 回報 **score 100** | 分數是 `Math.round(加權平均)`。大 repo 裡新增失敗完全反映不到整數分上 |
-| **suppression 不扣分** | 把 check 全部 `disable` 掉 → **score 100** / suppressed 2 | disabled check 轉成 `n/a`，從分母移除 |
-| **check 不驗欄位有沒有到達 runtime** | 大量 `createError({ …, why, fix })` 全部滿分，但呼叫點解析到的是 **h3 的 `createError`**，它根本不讀這兩個欄位 → 欄位寫了就被丟掉 | `structured-errors` 是 AST 原始碼比對，不解析 callee 實際 resolve 到誰。**route 級零失敗也擋不住這一種**——它連 runtime 都沒碰到 |
+- **catalog 不受內容檢查**：沒有 why/fix 的 `defineErrorCatalog` 照樣 100/100（`structured-errors` 只檢查直接 `createError()` 的 object keys，`throw someErrors.X()` 歸為 `other` 不檢查）；全面 catalog 化是最有效的洗分手段。
+- **分數會四捨五入**：201 個 route（200 滿分＋1 個 80 分）回報 100（`Math.round(加權平均)`），大 repo 新增失敗反映不到整數分。
+- **suppression 不扣分**：把 check 全部 `disable` 仍 100（disabled 轉 `n/a`，從分母移除）。
+- **不驗欄位有沒有到達 runtime**：呼叫點若解析到 h3 的 `createError`（不讀 `why`／`fix`），欄位寫了就被丟，AST 比對照樣滿分；route 級零失敗也擋不住——它連 runtime 都沒碰到。
 
 因此 gate 的判定 **MUST** 用 **route 級零失敗 + 零 suppression**，**NEVER** 用全域分數當 boolean（`vendor/actions/evlog-map-gate/gate.ts` 的 `strict` 模式；`--mode min-score` 是它的別名）。第四條連 route 級判定都擋不住：**gate 全綠不證明欄位到達過任何地方**，要實跑斷言 response 與 NDJSON，見 [[evlog-error-exposure]] § 完成證明。
 

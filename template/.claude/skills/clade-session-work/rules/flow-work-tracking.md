@@ -43,13 +43,9 @@ paths:
 
 仍有未 end 的 `session_transport` 時不排驗收但須在佇列列名（`decisions.ts` `transportHeldLines`）。
 
-## R2 入口鑄名索引（informational — 不觸發任何東西）
-
-各入口（`wt-helper add`、`notion-hub` 認領、`notion-sync.ts file`、`tasks/<date>-<slug>.md`、`/handoff` 繼承）於對應 code path 自行鑄名（單 session 臨時小改刻意不鑄）；漏鑄由 R3 量測。
-
 ## R3 orphan 佔比訊號
 
-近 7 天新增事件 `orphan-` 佔比 >25% 時 `flow status` 印 warn（warn-only，不追溯存量）。
+近 7 天新增事件 `orphan-` 佔比 >25% 時 `flow status` 印 warn（warn-only，不追溯存量）；漏鑄由此量測。
 
 ## origin 與 carrier 是同一套 scheme，方向相反
 
@@ -83,8 +79,7 @@ spine 僅記錄歷史事實與宣稱文本；所有寫入前置條件（樹乾�
 ## 治理軌跡：`session_summary`
 
 `work_id: null`（讀端 join `session_id`），分 `session-start-stamp` 與 `transcript-parse` 兩 source（讀端取聯集，不只取最新）：
-- 不收 `<command-args>` 原文（僅 `{name, mode, invoked_by}`，`mode` 須在 `KNOWN_SKILL_MODES`）。
-- 治理欄位用裸名或 repo 相對路徑；parser fail-open；歷史 `clade_version` 記 `null` 不反推。
+- 不收 `<command-args>` 原文（僅 `{name, mode, invoked_by}`，`mode` 須在 `KNOWN_SKILL_MODES`）；治理欄位用裸名或 repo 相對路徑；parser fail-open；歷史 `clade_version` 記 `null` 不反推。
 
 ### per-decision rule attribution：永久放棄
 

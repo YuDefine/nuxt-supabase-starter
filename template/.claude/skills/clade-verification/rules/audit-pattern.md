@@ -21,7 +21,7 @@ D-pattern audit 為標準治理模式（`docs/d-pattern-master-plan.md`）：**D
 - evlog audit events **MUST** 帶對應 DB `event_id` 的 `auditEventId`；DB row **MUST** 含 `prev_hash`/`hash`，**MUST NOT** 含 `ip_address`/`user_agent`/fingerprint 等 PII。
 - Multi-tenant **MUST** 用 per-tenant hash chain（advisory lock 或 partition）。
 - `business_keys` **MUST** 僅放結構化業務鍵（如 `invoiceId`/`rowCount`），**MUST NOT** 放 PII、姓名、email、raw prompt／body、大 payload。
-- 拒絕操作（auth/role/policy/quota deny）**MUST** 由 `requireAuth()`/`requireRole()`/policy helper 自動呼叫 `auditDeny()`，不可要求各 handler 手寫。
+- 拒絕操作（auth/role/policy/quota deny）**MUST** 由 `requireAuth()`/`requireRole()`/policy helper 自動呼叫 `auditDeny(event, { tenantId, actorId, action, targetType, targetId, reason, businessKeys })`（不可只 `throw createError({ status: 403 })`、不帶 PII／raw input），不可要求各 handler 手寫。
 - Audit drain **MUST** 走 Postgres outbox dispatcher（`claim_audit_outbox_batch` + `FOR UPDATE SKIP LOCKED` + idempotent `mark_audit_evlog_drained`，以 `auditEventId` 去重）；dispatcher state（`evlog_drained_at`/`attempts`/`next_attempt_at`/`lease_until`）**MUST** 在 Postgres，**MUST NOT** 用 KV/D1/memory 作 durability source（LISTEN/NOTIFY 僅作 wake-up）。
 
 ## MUST NOT
@@ -47,14 +47,6 @@ D-pattern audit 為標準治理模式（`docs/d-pattern-master-plan.md`）：**D
 ## Handler 標準流程
 
 先執行含 audit 的 mutation helper（如 `mutateInvoiceWithAudit` 取 `auditEventId`），再呼叫 `log.audit({ ..., auditEventId })`；evlog drain 失敗僅屬 monitoring retry。
-
-## 拒絕操作
-
-拒絕不可只 `throw createError({ status: 403 })`：須寫 `auditDeny(event, { tenantId, actorId, action, targetType, targetId, reason, businessKeys })`（不帶 PII／raw input）。
-
-## 失敗模式
-
-業務／audit DB write／hash trigger 任一失敗 → 全 transaction rollback、不送 evlog、request fail；evlog drain 失敗 → 業務成功、monitoring warn/retry；hash chain race → advisory lock 或 retry（不允許錯鏈）。
 
 ## Domain events（非同步副作用）
 

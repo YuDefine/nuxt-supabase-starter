@@ -8,9 +8,8 @@ code-style.md — 新增腳本選哪個語言（D1 決策表，Python 不再新�
 69-74 失敗要留痕：寫 `catch → 空值` 之前先分類（MUST）
 76-78 型別宣告 NEVER 代替驗證：把假設搬家不等於查證（MUST）
 80-82 CLI script 的 stdout 收尾：會被 pipe 消費就 MUST 等 flush（MUST）
-84-86 用 vp 命令做 lint / format
-88-104 命名：機器擋不住的那一半
-106-137 註解：預設不寫，寫了就要對
+84-89 命名：機器擋不住的那一半
+91-118 註解：預設不寫，寫了就要對
 
 code-style.toolchain.md — lint / fmt 工具鏈治理——preset 是唯一設定入口、eslint/prettier 全面禁令、vite.config.ts 必備欄位、CI 與 pre-commit 的命令邊界、投影層排除只在 preset（consumer 業務排除寫 `vite.config.ts` override）；format/lint check 紅了 agent 要立刻 write/fix 再驗到綠（不限 /commit）；動任何工具鏈設定檔時載入
 21-28 前導 — Code Style — 工具鏈治理
@@ -18,26 +17,25 @@ code-style.toolchain.md — lint / fmt 工具鏈治理——preset 是唯一設�
 43-58 Governance — lint / fmt 設定改在哪
 62-64 禁止事項（NEVER） › 禁止建立 eslint 設定檔 + 禁止把 eslint 加進 dependencies
 66-72 禁止事項（NEVER） › 禁止所有 prettier config 檔（含 `.prettierignore`）
-74-87 禁止事項（NEVER） › type-aware lint 走 tsrs（MUST）
-89-133 禁止事項（NEVER） › Node runtime 全 fleet 釘 major 24（hard rule）
-135-138 禁止事項（NEVER） › 禁止在 hook / CI 呼叫 eslint / prettier / 裸 oxlint / oxfmt，且 CI 禁止 `vp check`
-142-169 必須事項（MUST） › Vite+ 三件組（meta-framework consumer 必備）
-171-193 必須事項（MUST） › 改 `catalog:` / `overrides:` 之後，收尾 MUST 驗 lockfile 本身
-195-211 必須事項（MUST） › packageExtensions 條目契約
-213-217 必須事項（MUST） › `vite.config.ts` 必備欄位與 `staged`／Pre-commit 契約
-219-222 違反偵測
-224-235 Heavy gate 准入控制（機器層並行上限）
+74-86 禁止事項（NEVER） › type-aware lint 走 tsrs（MUST）
+88-125 禁止事項（NEVER） › Node runtime 全 fleet 釘 major 24（hard rule）
+127-130 禁止事項（NEVER） › 禁止在 hook / CI 呼叫 eslint / prettier / 裸 oxlint / oxfmt，且 CI 禁止 `vp check`
+134-161 必須事項（MUST） › Vite+ 三件組（meta-framework consumer 必備）
+163-185 必須事項（MUST） › 改 `catalog:` / `overrides:` 之後，收尾 MUST 驗 lockfile 本身
+187-194 必須事項（MUST） › packageExtensions 條目契約
+196-200 必須事項（MUST） › `vite.config.ts` 必備欄位與 `staged`／Pre-commit 契約
+202-205 違反偵測
+207-218 Heavy gate 准入控制（機器層並行上限）
 
 coupling-cohesion.md — 耦合與內聚的三層分工——import cycle / barrel 的 gate 判讀、server 碼跨界 import、跨檔重複 discriminant switch、audit 表的 NO-SCAN 語意、Review 層函式契約、第三方 SDK 邊界、以 agent 為前提的設計警訊
 5-10 前導 — Coupling & Cohesion
 12-16 三層分工
-18-50 Review 層 checklist
-52-54 Gate 判讀
-56-58 Server / Client 邊界
-60-62 Shotgun surgery
-64-66 Audit signal 判讀
-68-70 為什麼 gate 只有兩條規則
-72-82 第三方邊界
+18-46 Review 層 checklist
+48-50 Gate 判讀
+52-54 Server / Client 邊界
+56-58 Shotgun surgery
+60-62 Audit signal 判讀
+64-74 第三方邊界
 
 error-handling.md — 錯誤處理規範（Server 驗證 + Client 顯示）
 5-14 前導 — Error Handling

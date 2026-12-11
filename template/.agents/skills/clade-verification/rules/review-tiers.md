@@ -11,19 +11,10 @@ paths: ['specs/plans/**', 'specs/truth/**', '.claude/agents/**', 'supabase/migra
 
 ## Tier 定義
 
-- **Tier 1**：小型、低風險、非敏感變更
-- **Tier 2**：中型以上功能變更、跨多檔案、行為可能回歸
-- **Tier 3**：高風險變更，例如 migration / auth / permission / RLS / raw SQL / billing / security
+- **Tier 1**：小型、低風險、非敏感變更（只改 docs／comments／README，或小型非敏感重構／功能修補，約 < 50 行）
+- **Tier 2**：中型以上功能變更（≥ 50 行、跨多個模組、可見行為改動、行為可能回歸）
+- **Tier 3**：高風險變更，例如 migration / schema / auth / permission / RLS / raw SQL / billing / security-critical code
   - `SECURITY.md`（安全憲法）本身是 Tier 3 路徑；動任何 Tier 3 路徑前先對照它的 § 安全不變量（形狀契約見 [[security-policy]]）
-
-## 觸發判斷
-
-| 條件 | Tier |
-| --- | --- |
-| 只改 docs / comments / README | 1 |
-| 小型非敏感重構或功能修補（約 < 50 行） | 1 |
-| 功能變更 ≥ 50 行、跨多個模組、可見行為改動 | 2 |
-| 動到 migration / schema / auth / permission / raw SQL / billing / security-critical code | 3 |
 
 ## 最低要求
 

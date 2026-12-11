@@ -86,12 +86,3 @@ Cookbook 絕對路徑：`~/offline/clade/vendor/snippets/evlog-investigate/`。
 ## Prod 可查詢 drain 是這條協定的前提
 
 prod 沒有可查詢的 durable drain（只有 `createFsDrain`——Workers VFS 不 durable；或根本沒 drain）時這條協定**無法執行**。`evlog-adoption-audit.ts` 的 investigation-readiness 欄位會標 ⛔ red；補強屬 consumer 自治區，clade 主線稽核 + 出表 + **把 findings relay 給該 consumer 的 session**（[[clade-role-and-todo-discipline]] § Consumer 工作命中時 MUST relay），不替 consumer 接 drain。
-
-## 與寫入側 rule 的分工
-
-| 主題 | 走哪 |
-| --- | --- |
-| useLogger / drain pipeline / sampling / redaction / catalogs 怎麼**寫** | [[evlog-adoption]] / [[logging]] |
-| stream server / FS reader / enricher 怎麼**設定** | [[evlog-stream-extend]] |
-| audit canonical 模型（DB outbox + hash） | `docs/d-pattern-master-plan.md` |
-| prod 出事**怎麼用 evlog 查** | 本 rule + `evlog-investigate/` cookbook |
