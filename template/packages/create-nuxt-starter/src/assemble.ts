@@ -143,10 +143,12 @@ export function assembleProject(
 
   // 9b. 外部 overlay（--overlay-source）：同一套 manifest，conflicts_with 看得到前面已套的 overlay。
   for (const sourceDir of options.overlaySources ?? []) {
-    const result = applyOverlayFromDir(targetDir, sourceDir, {
-      ...overlaySelections,
-      overlays: [...appliedOverlays],
-    })
+    const result = applyOverlayFromDir(
+      targetDir,
+      sourceDir,
+      { ...overlaySelections, overlays: [...appliedOverlays] },
+      { untrusted: true },
+    )
     appliedOverlays.push(result.name)
   }
 

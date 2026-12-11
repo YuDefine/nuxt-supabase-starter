@@ -8,9 +8,10 @@ import {
   readdirSync,
   rmSync,
   writeFileSync,
+  realpathSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, normalize, resolve } from 'pathe'
+import { dirname, join, normalize, relative, resolve } from 'pathe'
 import { z } from 'zod'
 import { copyDirectory } from './copy-tree'
 
@@ -192,8 +193,40 @@ export function applyOverlayFromDir(
   targetDir: string,
   overlayDir: string,
   selections: OverlaySelections,
+  options: { untrusted?: boolean } = {},
 ): ApplyOverlayResult {
-  return applyOverlayManifest(targetDir, loadOverlayManifest(overlayDir), overlayDir, selections)
+  return applyOverlayManifest(
+    targetDir,
+    loadOverlayManifest(overlayDir),
+    overlayDir,
+    selections,
+    options,
+  )
+}
+
+/** overlay 目錄內每個 symlink 的實際目標都必須仍在 overlay 目錄內（斷鏈也拒絕）。 */
+export function assertSymlinksConfined(overlayDir: string): void {
+  const root = realpathSync(overlayDir)
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === '.git') continue
+      const full = join(dir, entry.name)
+      if (entry.isSymbolicLink()) {
+        let target: string
+        try {
+          target = realpathSync(full)
+        } catch {
+          throw new Error(`Overlay symlink is broken: ${relative(root, full)}`)
+        }
+        if (target !== root && !target.startsWith(`${root}/`)) {
+          throw new Error(`Overlay symlink escapes overlay directory: ${relative(root, full)}`)
+        }
+      } else if (entry.isDirectory()) {
+        walk(full)
+      }
+    }
+  }
+  walk(root)
 }
 
 /** 單一套用器：feature 模組（合成的 manifest）、dbStack overlay、外部 overlay 都走這裡。 */
@@ -202,8 +235,12 @@ export function applyOverlayManifest(
   manifest: OverlayManifest,
   overlayDir: string,
   selections: OverlaySelections,
+  options: { untrusted?: boolean } = {},
 ): ApplyOverlayResult {
   validateOverlayCompatibility(manifest, selections)
+  // 外部 overlay（--overlay-source）不受信任：symlink 指到 overlay 目錄外（例如 ~/.ssh）
+  // 會在複製時被解參照寫進新專案，所以在動任何檔之前整棵掃一遍、越界就拒絕。
+  if (options.untrusted) assertSymlinksConfined(overlayDir)
 
   let removed = 0
   for (const removeSpec of manifest.remove || []) {

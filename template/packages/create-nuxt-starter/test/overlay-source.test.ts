@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -195,6 +196,20 @@ describe('外部 overlay（假 overlay）', () => {
         { overlaySources: [FAKE_OVERLAY] },
       ),
     ).toThrow(/conflicts with db-nuxthub-d1/)
+  })
+
+  it('外部 overlay 的 symlink 指到 overlay 目錄外時拒絕套用，不寫任何檔', () => {
+    const overlay = join(TEST_DIR, 'escaping-overlay')
+    cpSync(FAKE_OVERLAY, overlay, { recursive: true })
+    const secret = join(TEST_DIR, 'outside-secret.txt')
+    writeFileSync(secret, 'not for the project\n')
+    symlinkSync(secret, join(overlay, 'files', 'leak.txt'))
+    const targetDir = join(TEST_DIR, 'escaping-target')
+    expect(() => scaffold('escaping-target', 'cloudflare-supabase', [overlay])).toThrow(
+      /symlink escapes overlay directory: files\/leak\.txt/,
+    )
+    expect(existsSync(join(targetDir, 'leak.txt'))).toBe(false)
+    expect(existsSync(join(targetDir, 'shared/fake-overlay.ts'))).toBe(false)
   })
 
   it('git 來源判定與 clone（file:// 本機 repo，可帶 #ref）', () => {
