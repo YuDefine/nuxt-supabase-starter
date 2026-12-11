@@ -155,8 +155,8 @@ describe('外部 overlay（假 overlay）', () => {
     const targetDir = scaffold('fake-overlay-app', 'cloudflare-supabase', [FAKE_OVERLAY])
 
     expect(existsSync(join(targetDir, 'manifest.json'))).toBe(false)
-    expect(readFileSync(join(targetDir, 'app/pages/fake-overlay.vue'), 'utf8')).toContain(
-      'fake overlay page',
+    expect(readFileSync(join(targetDir, 'shared/fake-overlay.ts'), 'utf8')).toContain(
+      'fake overlay module',
     )
     // cloudflare-supabase preset 用 nuxt-auth-utils → when 條件成立
     expect(existsSync(join(targetDir, 'server/api/fake-overlay-auth.get.ts'))).toBe(true)
@@ -206,7 +206,7 @@ describe('外部 overlay（假 overlay）', () => {
     const resolved = resolveOverlaySource(`git+file://${repo}#v1`)
     try {
       expect(loadOverlayManifest(resolved.dir).name).toBe('fake-overlay')
-      expect(existsSync(join(resolved.dir, 'add/app/pages/fake-overlay.vue'))).toBe(true)
+      expect(existsSync(join(resolved.dir, 'add/shared/fake-overlay.ts'))).toBe(true)
     } finally {
       resolved.cleanup()
     }
@@ -248,7 +248,7 @@ describe('外部 overlay（假 overlay）', () => {
     )
     expect(result.status, result.stdout + result.stderr).toBe(0)
     const targetDir = join(TEST_DIR, name)
-    expect(existsSync(join(targetDir, 'app/pages/fake-overlay.vue'))).toBe(true)
+    expect(existsSync(join(targetDir, 'shared/fake-overlay.ts'))).toBe(true)
     expect(readFileSync(join(targetDir, 'nuxt.config.ts'), 'utf8')).toContain(
       "extends: ['./layers/fake-overlay'],",
     )

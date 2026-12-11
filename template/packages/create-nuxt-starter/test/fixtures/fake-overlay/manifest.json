@@ -8,7 +8,7 @@
   "conflicts_with": ["db-nuxthub-d1"],
   "copy_dir": "files",
   "add": [
-    "app/pages/fake-overlay.vue",
+    "shared/fake-overlay.ts",
     {
       "path": "server/api/fake-overlay-auth.get.ts",
       "when": {
