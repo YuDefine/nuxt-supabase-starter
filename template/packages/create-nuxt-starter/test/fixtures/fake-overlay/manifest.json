@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "name": "fake-overlay",
+  "description": "Test-only fake external overlay (plans/82 S2). Contains no real module content.",
+  "requires": {
+    "features": ["ui"]
+  },
+  "conflicts_with": ["db-nuxthub-d1"],
+  "copy_dir": "files",
+  "add": [
+    "shared/fake-overlay.ts",
+    {
+      "path": "server/api/fake-overlay-auth.get.ts",
+      "when": {
+        "auth": ["nuxt-auth-utils"]
+      }
+    }
+  ],
+  "remove": ["app/pages/fake-overlay-removed.vue"],
+  "package_json": {
+    "add_scripts": {
+      "fake-overlay:check": "node -e \"console.log('fake-overlay')\""
+    },
+    "add_dependencies": {
+      "fake-overlay-runtime": "0.0.0-fake"
+    }
+  },
+  "nuxt_extends": ["./layers/fake-overlay"]
+}

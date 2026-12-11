@@ -81,6 +81,7 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-app \
 - `--without`：逗號分隔 feature id，移除功能（含跳過 testing：`--without testing-full,testing-vitest`）
 - `--minimal`：從空白功能集開始（新版改用 `--preset minimal` 更明確）
 - `--theme`：主題檔位 id（`template/packages/create-nuxt-starter/themes/<id>.json`；見下方「主題檔位」）；不帶 = 不寫 `ui.colors`，維持 Nuxt UI 預設；需要 `ui` feature，沒有時自動加入（與 `--without ui` 互斥）
+- `--overlay-source`：外部 overlay 來源，本機目錄或 git（`git+https://…`、`git@…`、`file://…`、結尾 `.git`，可帶 `#<ref>`）；多個以逗號分隔依序套用；見下方「Overlay manifest 與外部來源」
 - `--dev-port`：Clade 配號；可 `auto`
 - `--deploy-track`：`wrangler-action` | `void-cloud` | `node-server` | `none`（self-hosted 無公網 HTTPS prod DB 時必須 `none`）
 
@@ -170,6 +171,35 @@ CLI 傳入舊值時會 fail 並提示等價寫法。
 
 ```bash
 pnpm --dir template/packages/create-nuxt-starter dev temp/x --yes --preset minimal --no-register-consumer --techstack-playground-exempt --theme indigo-clean
+```
+
+## Overlay manifest 與外部來源（`--overlay-source`）
+
+feature 模組、dbStack overlay（`templates/overlays/db-nuxthub-d1`）與外部 overlay 共用同一套 manifest 與套用器（`src/overlays.ts` 的 `applyOverlayManifest`）：
+
+- feature 模組的 manifest 由 `src/features.ts` 合成（`featureOverlayManifest`，`copy_dir: '.'` 抄 `templates/features/<id>/`、`incompatible` 轉 `conflicts_with`），不另存 manifest.json；套件、nuxt modules、env 仍由 `featureModules` 生成。
+- dbStack 與外部 overlay 讀目錄根層的 `manifest.json`。
+
+| 欄位 | 說明 |
+| --- | --- |
+| `schema_version` | 必填，目前 `1`；缺或不符直接報錯 |
+| `name` / `description` | 名稱（`conflicts_with` 用它比對已套用的 overlay） |
+| `requires` | `{ <key>: [允許值] }`，key 為 `auth`、`dbStack`、`features`；不符在寫檔前拒絕 |
+| `conflicts_with` | overlay 名稱字串，或 `{ key, values }` |
+| `remove` | 先刪的專案路徑（可帶 `when`） |
+| `copy_dir` | 整個子目錄抄到專案根（`.` = overlay 目錄本身，manifest.json 不抄） |
+| `add` | 從 `add/<path>` 抄到專案 `<path>`（可帶 `when`） |
+| `package_json` | scripts／dependencies／devDependencies 增刪 |
+| `nuxt_extends` | 追加進 `nuxt.config.ts` 的 `extends`（Nuxt layer） |
+
+套用順序：base → feature 模組 → 生成 package.json／nuxt.config／.env.example → dbStack overlay → 外部 overlay（依 `--overlay-source` 順序）→ `{{projectName}}` 替換 → 主題 → evlog preset → strip。
+
+- git 來源以 `git clone --depth 1` 抓進暫存目錄，用完即刪；來源不合法或 manifest 不合 schema 時在寫任何專案檔之前失敗。
+- 採用既有業務專案（managed adopt）不改業務檔，帶 `--overlay-source` 直接拒絕。
+- 本 repo 是公開 repo：測試只用 `test/fixtures/fake-overlay` 假 overlay，**NEVER** 放私有 overlay 內容。
+
+```bash
+pnpm --dir template/packages/create-nuxt-starter dev temp/x --yes --preset minimal --with ui --no-register-consumer --techstack-playground-exempt --overlay-source ./template/packages/create-nuxt-starter/test/fixtures/fake-overlay
 ```
 
 ## 功能模組一覽
