@@ -61,7 +61,7 @@
         "command": [
           "bash",
           "-c",
-          "set -euo pipefail; ref=c3ea1c79f53a6702db581e81c45c599aeb5e25e6; base=https://raw.githubusercontent.com/pbakaus/impeccable/$ref/.agents/skills/impeccable/scripts; dest=template/.claude/skills/impeccable/scripts; for p in detector/detect-antipatterns-browser.js detector/rules/checks.mjs live-browser.js; do curl -fsSL --retry 3 --max-time 120 \"$base/$p\" -o \"$dest/$p\"; done"
+          "set -euo pipefail; ref=c3ea1c79f53a6702db581e81c45c599aeb5e25e6; base=https://raw.githubusercontent.com/pbakaus/impeccable/$ref/.agents/skills/impeccable/scripts; dest=template/.claude/skills/impeccable/scripts; for p in detector/detect-antipatterns-browser.js detector/rules/checks.mjs live-browser.js; do curl -fsSL --retry 3 --max-time 120 --create-dirs \"$base/$p\" -o \"$dest/$p\"; done"
         ]
       }
     }
