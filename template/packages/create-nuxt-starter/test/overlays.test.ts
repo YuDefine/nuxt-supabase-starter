@@ -30,6 +30,7 @@ function makeOverlay(
 ) {
   const overlayDir = join(TEST_DIR, 'overlays', name)
   writeJson(join(overlayDir, 'manifest.json'), {
+    schema_version: 1,
     name,
     add: [],
     remove: [],

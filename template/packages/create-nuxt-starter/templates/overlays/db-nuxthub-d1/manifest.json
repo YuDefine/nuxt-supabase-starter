@@ -1,4 +1,5 @@
 {
+  "schema_version": 1,
   "name": "db-nuxthub-d1",
   "description": "Switch the generated database stack from Supabase PostgreSQL to NuxtHub D1.",
   "requires": {

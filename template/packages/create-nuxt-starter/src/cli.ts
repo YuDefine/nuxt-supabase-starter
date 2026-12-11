@@ -5,6 +5,7 @@ import { basename, resolve } from 'pathe'
 import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { assembleProject } from './assemble'
+import { type ResolvedOverlaySource, resolveOverlaySource } from './overlays'
 import {
   type TargetDirState,
   classifyTargetDir,
@@ -788,6 +789,12 @@ const main = defineCommand({
       description: 'scaffold 後執行 pnpm install（--no-install 跳過，CI / e2e 測試用）',
       default: true,
     },
+    'overlay-source': {
+      type: 'string',
+      description:
+        '外部 overlay 來源（plans/82 S2）：本機目錄或 git（git+https://…、git@…、file://…、結尾 .git，可帶 #ref）；根層須有 manifest.json（schema_version 1）。多個以逗號分隔，依序套用',
+      required: false,
+    },
     theme: {
       type: 'string',
       description: `主題檔位（themes/<id>.json）：${listThemeIds().join(' | ')}；寫死進 app.config.ts / main.css（不做執行期切換）`,
@@ -956,6 +963,27 @@ const main = defineCommand({
       } catch (error) {
         return failRun('INTAKE_INVALID', `--theme：${(error as Error).message}`)
       }
+    }
+    // --overlay-source：寫任何專案檔之前就解析＋驗 manifest（git 來源此時 clone 進暫存目錄）。
+    const overlaySourceArg = args['overlay-source'] as string | undefined
+    const overlaySources: ResolvedOverlaySource[] = []
+    if (overlaySourceArg !== undefined) {
+      const specs = overlaySourceArg
+        .split(',')
+        .map((spec) => spec.trim())
+        .filter(Boolean)
+      if (specs.length === 0) failRun('INTAKE_INVALID', '--overlay-source 不得為空')
+      for (const spec of specs) {
+        try {
+          overlaySources.push(resolveOverlaySource(spec, invocationCwd))
+        } catch (error) {
+          for (const resolved of overlaySources) resolved.cleanup()
+          return failRun('INTAKE_INVALID', `--overlay-source ${spec}：${(error as Error).message}`)
+        }
+      }
+      process.once('exit', () => {
+        for (const resolved of overlaySources) resolved.cleanup()
+      })
     }
     const releaseArg = args['release'] as string | undefined
     if (releaseArg !== undefined && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(releaseArg)) {
@@ -1150,6 +1178,13 @@ const main = defineCommand({
       failRun(
         'INTAKE_INVALID',
         '--theme 只在 scaffold 新專案時套用；採用既有業務專案（managed adopt）不改業務檔，請拿掉 --theme',
+      )
+    }
+
+    if (managedAdopt && overlaySources.length > 0) {
+      failRun(
+        'INTAKE_INVALID',
+        '--overlay-source 只在 scaffold 新專案時套用；採用既有業務專案（managed adopt）不改業務檔，請拿掉 --overlay-source',
       )
     }
 
@@ -1358,7 +1393,11 @@ const main = defineCommand({
         selections.agentTargets,
         selections.evlogPreset,
         selections.dbStack,
-        { mergeExistingGitignore: adoptState?.kind === 'adoptable', theme: selections.theme },
+        {
+          mergeExistingGitignore: adoptState?.kind === 'adoptable',
+          theme: selections.theme,
+          overlaySources: overlaySources.map((resolved) => resolved.dir),
+        },
       )
       consola.success('專案檔案建立完成！')
     } catch (error) {
