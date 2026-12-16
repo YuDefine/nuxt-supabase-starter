@@ -12,8 +12,6 @@ paths:
 
 **批次 integration 同樣適用本 gate**：以 helper 登記的 path／base→candidate 判定，不能以 feature branch 名稱跳過。批次 0-MR 不採「來源未 land」SKIP；auto-triage 後仍有 blocker 就保留整批、停止 seal／land。下列 main-only 的歷史存量 pathspec withholding 只用於普通 main 模式。
 
-本檔是 [[commit]] 的 path-scoped 延伸；核心紀律在 [[commit.detail]]。
-
 ## Multi-session shared working-tree 的 git hazard 地圖
 
 多 session 並行是常態，「全 working tree scope」的 git 操作會 silently 吃進別 session 的 staged WIP / untracked 新檔 / stash 內容 → mixed commit、WIP 永久遺失、deploy commit 內容跟 message 不符。
@@ -41,8 +39,6 @@ paths:
 只滿足其一不擋（尚未動工、或實作完且人工檢查全綠，都允許 commit）。判定流程、fail-fast 位置見當前 runtime 已投影的 commit skill Step 0-MR；`.claude/skills/commit/SKILL.md` 是 Claude 的交付位置。
 
 **擋的粒度是 pathspec 交集，不是 repo 級 freeze**：一件工作判 BLOCK，被 withheld 的是落在該 carrier 的路徑（`tasks/<date>-<slug>.md`，、`specs/plans/NNN-<slug>/**` 或 `docs/plans/<id>/**`）；同一次 `/commit` 其餘 group 的 `git commit --only -- <pathspec>` 照常落地。pathspec 只接受具名檔或該 plan package 目錄以下的路徑——祖先目錄（`.`、`tasks`、`specs`、`specs/plans`、`docs`、`docs/plans`）、glob、`:` magic、絕對路徑一律視為交集擋下，空 pathspec 恆擋。判定式與理由在 `capabilities/core/skills/commit/gates.md` § 0-MR「判定粒度」；其他 group 放行 **NEVER** 讀成該工作已驗收，auto-triage 對它一條沒少。
-
-條件 0 只給普通 main 的歷史存量避免連坐無關變更；批次 integration 含來源實作，不能使用此 SKIP。
 
 ### 無 override
 

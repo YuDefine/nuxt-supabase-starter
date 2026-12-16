@@ -30,14 +30,7 @@ CLAUDE.md、AGENTS.md 全域與全專案保持淨空；它們只是指引、不�
 
 官方定位（https://code.claude.com/docs/en/memory）：CLAUDE.md 是「你寫的指示與規則」，auto memory 是「Claude 自己寫的學習與模式」，內容是偏好、你給的糾正、無法從程式碼推得的專案脈絡、外部指針；`MEMORY.md` 前 200 行或前 25KB 每個 session 都載入，只存在本機，不跨機器同步。兩者都只是 context，不是強制；要強制請用 hook 或 settings。
 
-本表把官方列的四類 memory 內容都改派到別的載體：
-
-| 官方 memory 類型 | 改放哪 |
-| --- | --- |
-| user（角色、專長、偏好） | W8 不放；harness 偏好走 W2 |
-| feedback（糾正、確認過的做法） | 能機械判的走 W1 hook；做法走 W4 skill |
-| project（進行中的工作、期限、決策） | W7 plans／docs |
-| reference（外部資源在哪） | W7 或負責該服務的 skill |
+本表把官方列的四類 memory 內容（user、feedback、project、reference）都改派到別的載體（見 W9 列的分流）。
 
 所以 memory 只收 W9 這種極少數。`MEMORY.md` 每一行都是每個 session 的常駐成本，寫之前先證明 W1 至 W8 都不適用。
 

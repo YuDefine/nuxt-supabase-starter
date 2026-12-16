@@ -13,10 +13,6 @@ The obligations, predicates, evidence schema, failure handling, and review timin
 
 agent 完成自動化 evidence 收集是預設職責（撞 gap 走 fallback chain），僅真人帳號、實體裝置、對外寄送三類可交 user（全文 [[agent-self-verification.screenshot-evidence]] § 自己驗完，不把驗證丟回使用者；handoff 判準見 [[agent-routing]] § 停下來要人做之前）。
 
-## Browser 載體邊界
-
-瀏覽器、登入、截圖與 DOM 評估屬 target-native operation，須讀所選 target adapter fragment；缺或未驗則保持 blocked。
-
 ## 證據鑑別力（先於下方每一條 NEVER / MUST）
 
 證據 E 必能回答「若命題為假，E 會長什麼不一樣？」；status code、exit code、「檔案存在」、工具自報、常數宣告預設皆為未分岔訊號（[[pitfall-empty-state-screenshot-has-no-discriminating-power]]）。

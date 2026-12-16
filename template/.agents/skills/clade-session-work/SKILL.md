@@ -45,7 +45,7 @@ description: "Session, delegation, handoff, work tracking, and follow-up rules. 
    - `rules/session-cloud-unattended.md`：cloud session（claude.ai／routine／cloud-dispatch 開的 Claude Code on the web）一律無人值守：要決定的事寫成 GitHub 上的 BLOCKED 回報，不停下來等人；registry repo 的 issue 只准兩種用途，BLOCKED issue 解掉就關、逾期 3 天升級；且碰 `capabilities/core/hooks/pre-tool-cloud-question-gate.sh`、`vendor/scripts/lib/cloud-orphan-blocked.ts`、`vendor/scripts/lib/issue-usage.ts` 等 5 處
    - `rules/session-tasks.concurrent-writers.md`：Session task 與 merge／publish 遇到其他 writer 時的四層 contention probe，以及多 session 同寫 HANDOFF／ROADMAP／未遷移 consumer tech-debt 這類共享單檔的寫入紀律；常駐 [[session-tasks]] 只留 fail-closed 摘要；且碰 `tasks/**`、`HANDOFF.md`、`ROADMAP.md` 等 9 處
    - `rules/session-tasks.md`：開始非瑣碎的 ad-hoc 工作（第一個 tool call 前）、交棒、收工，或 context 預算提示出現時
-   - `rules/session-tasks.operations.md`：Session tasks 的操作細節——何時用 / 不用、模板、升級路徑、與其他真相層的分工、lessons.md 邊界；另含**收工正文**（收工三步 / 收工訊息契約 / Herdr session transport / 派幾個 pane / successor 收割），由 [[session-tasks]] 的具名時機指針與 session-context-budget-warn hook 叫醒；且碰 `tasks/**`、`HANDOFF.md`
+   - `rules/session-tasks.operations.md`：Session tasks 的操作細節——何時用 / 不用、模板、升級路徑、lessons.md 邊界；另含**收工正文**（收工三步 / 收工訊息契約 / Herdr session transport / 派幾個 pane / successor 收割），由 [[session-tasks]] 的具名時機指針與 session-context-budget-warn hook 叫醒；且碰 `tasks/**`、`HANDOFF.md`
    - `rules/skill-management.md`：新增、安裝或同步 skill 時，辨認 canonical source、runtime projection、版控與 ownership 邊界；且碰 `.gitignore`、`.clade/skills/**`、`.claude/skills/**` 等 7 處
    - `rules/wip-orphan-recovery.md`：接手 interrupted session 或收到 dirty worktree 與失效 claim 訊號時使用；區分 ownership 未明與已確認無主的 WIP；且碰 `HANDOFF.md`、`tasks/**`
 

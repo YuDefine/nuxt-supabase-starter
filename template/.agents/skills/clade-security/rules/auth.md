@@ -35,7 +35,6 @@ paths: ['app/**/*.{vue,ts}', 'packages/*/app/**/*.{vue,ts}', 'server/**/*.ts', '
 2. **RLS MUST 改為「啟用 + 零 policy」的 deny-all**，並在 migration 註明是 by design。它擋的是「繞過 server 的直連」，不是「越權的 handler」
 3. server helper **MUST 誠實命名**。`getSupabaseWithContext` 這種名字會讓 handler 作者以為範圍已限縮；本 variant 的等價 helper 是 **`getAuthedSupabase(event)`**（只驗 session、回 `{ client, user }`、不做授權）。reference implementation：`nuxt-supabase-starter` 的 `template/server/utils/supabase.ts`
 4. **NEVER** 用 `set_app_context` 這類 RPC 寫 GUC 給 policy 讀——`set_config(..., true)` 是 transaction-local，PostgREST 每 request 獨立 transaction，恆定無效
-
 5. **每一條授權規則只歸一層**：本 variant 的租戶隔離（§ Organization 隔離）與動作權限（§ Access control）都在 handler，RLS 只有 deny-all。`SECURITY.md` 不變量的 `enforced by` 照實寫 `handler`，**NEVER** 寫 `rls`；分工判準見 [[security-policy]] § 條件句
 
 完整命題與判準見 [[auth-data-path-consistency]] § Server 側：RLS policy 的前提條件。
@@ -46,16 +45,7 @@ paths: ['app/**/*.{vue,ts}', 'packages/*/app/**/*.{vue,ts}', 'server/**/*.ts', '
 - 不屬於 CRUD 的敏感操作（瀏覽稽核紀錄、事件 replay、匯出）**MUST** 各自是獨立動作，**NEVER** 併進 `read` 或改判「是不是 admin」——併進去之後只能整包給或整包不給
 - handler **NEVER** 散落 `role === 'admin'` 字串比對；角色到動作的對應只存在這一份表裡
 
-```ts
-// Good：一份 statement，server 與 client 共用
-const statement = { project: ['create', 'read', 'update', 'delete'], audit: ['read'], event: ['replay'] } as const
-export const ac = createAccessControl(statement)
-export const roles = {
-  member: ac.newRole({ project: ['read'] }),
-  admin: ac.newRole({ project: ['create', 'read', 'update', 'delete'], audit: ['read'] }),
-}
-// Bad：handler 內 if (session.user.role === 'admin') 判斷能不能看稽核紀錄
-```
+範式：單一 `statement`（如 `{ project: ['create','read','update','delete'], audit: ['read'], event: ['replay'] }`）→ `createAccessControl(statement)` → `ac.newRole(...)` 組 `roles`，server 與 client 共用。
 
 角色分層（平台 vs 組織）、superuser bootstrap、per-record 權限表見 [[auth-roles]]。
 
@@ -68,16 +58,4 @@ export const roles = {
 - 建立 org 成功後 **MUST** 立即設為 active；沒有 active org 的使用者（剛註冊、被移出最後一個 org）進 dashboard 路由時 **MUST** 導到空狀態頁（建立 org／等待邀請），**NEVER** 以 null org 渲染列表或回 500
 - `SECURITY.md` 從 tenant-scoped 範本的 better-auth 變體建（[[security-policy]] § 條件句）
 
-## 僅適用直接使用 Supabase Auth（GoTrue）的場景
-
-以下僅在 consumer 直接用 Supabase Auth 時適用；better-auth consumer 跳過本節。
-
-- **NEVER** use `user_metadata`（`raw_user_meta_data`）做授權判斷 — 使用者可自行修改，會出現在 `auth.jwt()` 中。授權資料必須存在 `app_metadata`（`raw_app_meta_data`）
-- **刪除 user 不會讓現有 JWT 失效** — 必須先 sign out / revoke sessions，敏感應用應縮短 JWT expiry，嚴格場景需對 `auth.sessions` 驗證 `session_id`
-- **`app_metadata` / `auth.jwt()` 的 claims 不會即時更新** — 要等 token refresh 後才會反映最新值，勿依賴即時性做關鍵判斷
-- **Refresh token 一次性使用**，有兩個例外：
-  1. **Reuse interval**（預設 10 秒）：同一 refresh token 在 10 秒內重複使用會回傳同一對新 token，解決 SSR / race condition
-  2. **Parent token fallback**：若當前 active token 的 parent 被重用，回傳 active token，避免網路不穩造成 session 爆掉
-  - 不符合上述兩條件 → 整個 session 被判定為遭竊，**所有相關 refresh token 立即撤銷**
-
-See `@onmax/nuxt-better-auth` 官方文件 + 本目錄 dev-login.md for dev-login 實作。
+See `@onmax/nuxt-better-auth` 官方文件 + 本目錄 `dev-login.md`。

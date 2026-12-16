@@ -25,29 +25,7 @@ production sampling **MUST** 滿足以下下限：
 | `info` | 50% | 10% | 預設 50%；無價值 info（health check）可降到 10% |
 | `debug` | 0%（production） | — | production 不送 |
 
-```ts
-// nuxt.config.ts
-export default defineNuxtConfig({
-  modules: ['evlog/nuxt'],
-  evlog: {
-    sampling: {
-      // rates 是百分比 0-100，不是 0-1
-      rates: {
-        error: 100,
-        warn: 100,
-        info: 50,
-        debug: 0,
-      },
-      // tail sampling；任一條件符合就 force keep（OR logic）
-      keep: [
-        { status: 400 },
-        { duration: 1000 },
-        { path: '/api/critical/**' },
-      ],
-    },
-  },
-})
-```
+`rates` 是百分比 0-100（不是 0-1）；`sampling.keep: [{ status: 400 }, { duration: 1000 }, { path: '/api/critical/**' }]` 是 tail sampling，任一條件符合就 force keep（OR）。
 
 evlog（floor ^2.34.0，見 [[evlog-adoption.catalogs]]）無內建 `kind === 'audit'` force keep。需要 audit forceKeep 的 consumer **MUST** 在 Nitro plugin 內 wire `evlog:emit:keep`：
 
@@ -63,28 +41,7 @@ review 抓 `sampling.rates.error` < 100 或 audit consumer 缺 `evlog:emit:keep`
 
 production **MUST** 開 `evlog.redact`。可直接 `redact: true` 啟用 builtins；要追加自家欄位時用 `paths` / `patterns` / `builtins` / `replacement`。
 
-```ts
-// nuxt.config.ts
-export default defineNuxtConfig({
-  modules: ['evlog/nuxt'],
-  evlog: {
-    redact: {
-      paths: [
-        'user.password',
-        'body.password',
-        'headers.authorization',
-        'headers.cookie',
-        'access_token',
-        'refresh_token',
-        'id_token',
-      ],
-      patterns: [/sk-[A-Za-z0-9_-]{20,}/],
-      builtins: ['jwt', 'bearer', 'email', 'creditCard'],
-      replacement: '[REDACTED]',
-    },
-  },
-})
-```
+範例欄位：`paths`（`user.password`、`body.password`、`headers.authorization`、`headers.cookie`、`access_token`、`refresh_token`、`id_token`）、`patterns`（如 `/sk-[A-Za-z0-9_-]{20,}/`）、`builtins: ['jwt', 'bearer', 'email', 'creditCard']`、`replacement: '[REDACTED]'`。
 
 audit drain 的 PII 過濾走 evlog root export 的 `auditRedactPreset`，在 audit drain branch 套用；不要使用不存在的 `redactionPolicy.presets`。
 

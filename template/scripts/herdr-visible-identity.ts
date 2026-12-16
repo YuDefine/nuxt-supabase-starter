@@ -239,6 +239,22 @@ export function stripStatusPrefix(label: string): string {
   return label
 }
 
+const PANE_ID_PREFIX_RE = /^\[[^\]\s]+\]\s*/u
+
+/**
+ * 任務名稱本體：反覆剝掉前導的狀態符號與 `[pane-id]`，直到都沒有為止（不限層數、不限順序）。
+ * pane 顯示名會被 launcher（`[pane-id] `）與 HQ label watcher（狀態符號）反覆包裝，冷續接沿用顯示名時會疊成
+ * `⏳ [w1:p9] ❔ [w1:p5] #842 …`；凡是要從顯示名認回派工標籤的地方都走這裡。
+ */
+export function bareTaskLabel(label: string): string {
+  let current = label
+  for (;;) {
+    const next = stripStatusPrefix(current).replace(PANE_ID_PREFIX_RE, '')
+    if (next === current) return current
+    current = next
+  }
+}
+
 /** Exact match, or a match that differs only by a leading status symbol. */
 export function labelMatchesIgnoringStatus(observed: unknown, expected: string): boolean {
   return (

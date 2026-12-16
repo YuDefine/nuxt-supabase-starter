@@ -14,14 +14,13 @@ agent-self-verification.data-migration.md — 要宣稱資料遷移、匯入、�
 agent-self-verification.md — 要宣稱完成、下結論，或跑診斷指令之前
 4-6 前導 — Agent Self-Verification
 8-14 Runtime adapter boundary
-16-18 Browser 載體邊界
-20-24 證據鑑別力（先於下方每一條 NEVER / MUST）
-26-28 否定命題 MUST 先做陽性對照（先於下方每一條具名處方）
-30-32 驗收 gate MUST 收窄到本次觸及的範圍
-34-63 Hard rule
-65-67 派工前的主線預檢責任在 [[agent-self-verification.screenshot-evidence]]（具名時機 MUST-Read）
+16-20 證據鑑別力（先於下方每一條 NEVER / MUST）
+22-24 否定命題 MUST 先做陽性對照（先於下方每一條具名處方）
+26-28 驗收 gate MUST 收窄到本次觸及的範圍
+30-59 Hard rule
+61-63 派工前的主線預檢責任在 [[agent-self-verification.screenshot-evidence]]（具名時機 MUST-Read）
 
-agent-self-verification.screenshot-evidence.md — 收 verify:ui / review:ui 視覺 evidence 的操作規約——截圖與驗證同一個 Bash call、(a)–(e) 五層驗證的 canonical pattern、seed fixture 必須進 seed.sql、worktree .env 先驗再宣稱缺、既有 [x] 要自拍佐證、UI 改動後全批重拍、`(deferred:)` failure trail 逐字範例、收尾前 receipt 齊全核對、截圖收集與符合性判定分兩步
+agent-self-verification.screenshot-evidence.md — 收 verify:ui / review:ui 視覺 evidence 的操作規約——截圖與驗證同一個 Bash call、(a)–(e) 五層驗證的 canonical pattern、seed fixture 必須進 seed.sql、worktree .env 先驗再宣稱缺、既有 [x] 要自拍佐證、UI 改動後全批重拍、`(deferred:)` failure trail 格式、收尾前 receipt 齊全核對、截圖收集與符合性判定分兩步
 5-7 前導 — Agent Self-Verification — 視覺 evidence 收集
 9-15 Runtime adapter boundary
 17-21 NEVER — 禁止直接 handoff user 的三個 verify-channel 場景
@@ -29,16 +28,16 @@ agent-self-verification.screenshot-evidence.md — 收 verify:ui / review:ui 視
 27-31 自己驗完，不把驗證丟回使用者（MUST；Charles 2026-12-01 11:58，ledger s-e0e2b2ef，適用所有專案）
 33-35 MUST 2 — 撞 baseline functional gap 走四層 fallback chain
 37-39 派工前的主線預檢責任
-41-49 MUST 3 — `(deferred: ...)` annotation 的 failure trail 格式
-51-53 MUST 5 — verify:ui / verify:e2e evidence 的 fixture MUST 在 seed.sql
-55-57 MUST 6 — Worktree .env 驗證
-59-61 MUST 7 — 截圖 + 驗證不可分割（atomic screenshot-then-verify）
-63-65 MUST 8 — review:ui 既有 `[x]` 需 agent 自拍 evidence 佐證
-67-69 MUST 9 — UI 改動後 MUST 重拍所有受影響的 verify:ui 截圖
-71-73 MUST 15 — 收尾前核對 receipt 齊全
-75-77 MUST 16 — 驗收對象需要登入態時，MUST 用真瀏覽器走到底並斷言登入後狀態
-79-84 截圖收集與判定分兩步（MUST；自 `review-gui-surface.md` 移入，該檔已隨 review-gui 退役刪除）
-86-88 Browser Worktree Verify Auth（hard rule；自 [[proactive-skills]] 下推）
+41-45 MUST 3 — `(deferred: ...)` annotation 的 failure trail 格式
+47-49 MUST 5 — verify:ui / verify:e2e evidence 的 fixture MUST 在 seed.sql
+51-53 MUST 6 — Worktree .env 驗證
+55-57 MUST 7 — 截圖 + 驗證不可分割（atomic screenshot-then-verify）
+59-61 MUST 8 — review:ui 既有 `[x]` 需 agent 自拍 evidence 佐證
+63-65 MUST 9 — UI 改動後 MUST 重拍所有受影響的 verify:ui 截圖
+67-69 MUST 15 — 收尾前核對 receipt 齊全
+71-73 MUST 16 — 驗收對象需要登入態時，MUST 用真瀏覽器走到底並斷言登入後狀態
+75-80 截圖收集與判定分兩步（MUST；自 `review-gui-surface.md` 移入，該檔已隨 review-gui 退役刪除）
+82-84 Browser Worktree Verify Auth（hard rule；自 [[proactive-skills]] 下推）
 
 agent-self-verification.structural-and-exit-evidence.md — MUST 11 的結構查詢與分頁兩種 negative-search 形態（graph／LSP 的 callers・references・in-degree 恆 0 與「真的沒有」同形；has_more 分頁的第一頁不是全集），以及 MUST 20 常駐義務的 exhibit 指針（三組對照見 TD-1059）
 5-15 前導 — 結構查詢與 exit-code 證據（MUST 11 的下推全文 ＋ MUST 20 exhibit 指針）
@@ -53,10 +52,8 @@ audit-pattern.md — D-pattern audit 規範（DB outbox canonical + evlog derive
 27-30 MUST NOT
 32-45 Tamper Resistance（防竄改與保留）
 47-49 Handler 標準流程
-51-53 拒絕操作
-55-57 失敗模式
-59-83 Domain events（非同步副作用）
-85-87 Review 檢查
+51-75 Domain events（非同步副作用）
+77-79 Review 檢查
 
 checker-contract.md — 新增或修改 mechanical checker、CI gate、contract checker、allowlist 時套用；防止 scope 不透明、依賴缺失誤判綠燈與 canonical check 漂移
 5-11 前導 — Checker Contract
@@ -95,8 +92,8 @@ manual-review.data-readiness.md — Manual Review data-readiness 規約——規
 17-38 Pre-Review Data Readiness（hard rule）
 40-44 Fixtures 檔（hard rule；自獨立 fixtures 規約併入）
 46-73 `[review:ui]` 純功能驗證 step actionability（hard rule）
-75-91 `@no-manual-review-check` Marker（hard rule）
-93-95 截圖檔名與 item id 配對（hard rule）
+75-87 `@no-manual-review-check` Marker（hard rule）
+89-91 截圖檔名與 item id 配對（hard rule）
 
 manual-review.evidence.md — Manual Review evidence 規約——寫 / 審 tasks.md 的
 5-11 前導 — Manual Review — Evidence & Authoring Schema
@@ -116,17 +113,17 @@ manual-review.md — 人工檢查（Manual Review）主檔——核心 invariant
 21-28 核心規則
 30-36 人工檢查時機（Hard rule）
 38-44 緊急件的分段驗收（Charles 2026-09-28 Q7=A）
-46-52 Screenshot Review ≠ Functional Verification（Hard Rule）
-54-60 可解析格式（hard rule）
-62-89 Item Kind Marker（hard rule）
-91-93 補 evidence 路徑（hard rule）
-95-97 標準流程（依 kind 分流）
-99-105 `[discuss]` walkthrough（交付前收尾）
-107-109 混合 kind 的執行順序
-111-113 Post-Edit Validation Gate（hard rule）
-115-122 Checkbox ownership（誰可勾什麼）
-124-126 Annotation 寫入契約（正向 canonical——形狀問題）
-128-132 Routing guard（何時走哪條路——條件句）
+46-48 Screenshot Review ≠ Functional Verification（Hard Rule）
+50-56 可解析格式（hard rule）
+58-82 Item Kind Marker（hard rule）
+84-86 補 evidence 路徑（hard rule）
+88-90 標準流程（依 kind 分流）
+92-98 `[discuss]` walkthrough（交付前收尾）
+100-102 混合 kind 的執行順序
+104-106 Post-Edit Validation Gate（hard rule）
+108-115 Checkbox ownership（誰可勾什麼）
+117-119 Annotation 寫入契約（正向 canonical——形狀問題）
+121-124 Routing guard（何時走哪條路——條件句）
 
 playwright-webserver.md — Playwright E2E webServer MUST CI-safe — 優先 @nuxt/test-utils golden 或 CI-conditional nuxt preview，NEVER 讓 CI 路徑跑依賴本地 .env / tunnel / 多程序的 dev script
 5-10 前導 — Playwright webServer 必 CI-safe
@@ -140,12 +137,11 @@ playwright-webserver.md — Playwright E2E webServer MUST CI-safe — 優先 @nu
 review-tiers.md — Review tiers 規則——依變更規模與風險決定規格／實作一致性審查與獨立 code review 的最低要求
 5-10 前導 — Review Tiers
 12-17 Tier 定義
-19-26 觸發判斷
-28-34 最低要求
-36-41 額外規則
-43-62 Reviewer 紀律（適用**每一次** review dispatch：subagent reviewer、code-review agent）
-64-94 裁決端（主線處置 0-A 以外的 review finding）
-96-102 禁止事項
+19-25 最低要求
+27-32 額外規則
+34-53 Reviewer 紀律（適用**每一次** review dispatch：subagent reviewer、code-review agent）
+55-85 裁決端（主線處置 0-A 以外的 review finding）
+87-93 禁止事項
 
 runtime/agent-self-verification.md — Claude native evidence carrier
 1-8 全文 — Claude native evidence carrier
@@ -208,19 +204,17 @@ testing-anti-patterns.md — Testing anti-patterns to avoid — mock 濫用、te
 40-42 Anti-Pattern 6: Boundary Values Not Tested
 44-46 When Mocks Become Too Complex
 48-57 測試從哪裡來（aixbdd）
-59-77 unit test 何時寫（MUST）
-79-92 unit test 何時寫（MUST） › 新增 U1／U3 測試：附一次破壞證據，標題的每個條件都要有斷言
-94-127 unit test 何時寫（MUST） › 刪除或合併既有測試：先取得刪除證據
-129-136 skip 誠實度
-138-161 測試結構契約
-163-195 E2E 以風險路徑排序，非數量
-197-218 E2E fixture 的時間錨點 MUST 相對於執行當下
-220-227 跑測試的 workflow，其 paths filter MUST 含測試檔本身
-229-258 對設定檔原文的斷言，標的是行為本身
-260-272 Bug 診斷紀律：重現先於推理
-274-292 測試逾時紅：先跑 main 比對，NEVER 放寬數字
-294-298 E2E 不用固定等待（waitForTimeout）
-300-309 Flaky 測試：以判定機制為準，NEVER 憑印象說「本來就 flaky」
+59-118 unit test 何時寫（MUST）
+120-125 skip 誠實度
+127-143 測試結構契約
+145-173 E2E 以風險路徑排序，非數量
+175-184 E2E fixture 的時間錨點 MUST 相對於執行當下
+186-193 跑測試的 workflow，其 paths filter MUST 含測試檔本身
+195-211 對設定檔原文的斷言，標的是行為本身
+213-225 Bug 診斷紀律：重現先於推理
+227-238 測試逾時紅：先跑 main 比對，NEVER 放寬數字
+240-244 E2E 不用固定等待（waitForTimeout）
+246-253 Flaky 測試：以判定機制為準，NEVER 憑印象說「本來就 flaky」
 
 truth-layers.md — Optional truth-layers 規則——適用於有明確 persistence / contract / API / UI 分層的專案，定義每一層的真相來源
 5-10 前導 — Truth Layers

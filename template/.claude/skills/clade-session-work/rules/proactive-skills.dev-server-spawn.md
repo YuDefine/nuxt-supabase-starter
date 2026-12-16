@@ -58,14 +58,7 @@ paths: ['scripts/dev-session*', 'vendor/scripts/dev-session*', '.claude/consumer
 
 部分 consumer 的 dev tunnel 是 **in-process plugin**（`vite-plugin-cloudflare-tunnel` 寫在 `nuxt.config.ts`，tunnel 跟 nuxt dev process **綁死**；典型：數個 self-hosted consumer）。review 未 merge 的 worktree change 正解 = 把唯一的 dev-session 指向**那個 worktree 的 cwd**（`dev-session --cwd <wt>`，一次一 worktree）；完整 SOP：`~/offline/clade/vendor/snippets/inprocess-tunnel-worktree-review/README.md`。
 
-判別「我是哪型」（grep dev script + nuxt.config）：
-
-```bash
-# A 型（external tunnel）：dev script 有獨立 tunnel 子命令（concurrently 包 dev-tunnel.mjs / cloudflared）
-node -e "console.log(require('./package.json').scripts.dev)" | grep -E 'dev-tunnel|cloudflared|concurrently.*tunnel'
-# B 型（in-process 型）：tunnel 在 nuxt.config，dev script 無獨立 tunnel 子命令
-grep -l 'cloudflareTunnel\|vite-plugin-cloudflare-tunnel' nuxt.config.* 2>/dev/null
-```
+判別「我是哪型」（grep dev script + nuxt.config）：A 型（external tunnel）＝dev script 有獨立 tunnel 子命令（concurrently 包 `dev-tunnel.mjs`／cloudflared）；B 型（in-process）＝tunnel 在 `nuxt.config`（`cloudflareTunnel`／`vite-plugin-cloudflare-tunnel`），dev script 無獨立 tunnel 子命令。
 
 - **NEVER** 從 **main** 起 dev server 想 review worktree change —— route 在 worktree 還沒 merge 進 main → 404
 - **NEVER** 對 in-process tunnel 型套 **dev-router**（tunnel 跟 nuxt dev process 綁死，沒有可切 backend 的公開 port 層）

@@ -44,14 +44,6 @@ $ARGUMENTS
 
 D9 三份判準與 `release-push.md` 內的舊編號對照：Step 4→D3、Step 5→`/handoff`、Step 6b→步驟 10、Step 7–8→PR body／回報。
 
-## 必讀量（驗收 ≤40KB）
-
-預設執行 = `SKILL.md` ＋ 步驟 1、3、4、5、6 的判準；步驟 2、7–12 與 `gates.md`、`handoff-steps.md`、`batch.md`、`schema-sync.md`、`release-push.md` 命中才讀。量測：
-
-```bash
-cd capabilities/core/skills/commit && wc -c SKILL.md rules/{批次入口,前置探測,品質檢查,分組與提交,schema觸發}判準.md | tail -1
-```
-
 ## Description 原文（E1 搬入）
 
 > frontmatter description 上限 250 字元（白名單 300）；被縮掉的觸發詞、流程敘述與 NOT for 全文留在這裡，不刪內容。

@@ -23,20 +23,8 @@ cloud session 旁邊沒有人。主持者 `SendMessage` 給它是單向的（不
 ## 卡住時的動作
 
 1. **NEVER** 用 `AskUserQuestion`、`EnterPlanMode` 或任何會停下來等人回答的互動方式。fleet hook `pre-tool-cloud-question-gate.sh` 在 cloud 會直接擋下（本機 session 不受影響）。
-2. 在 GitHub 回報（cloud VM 沒有 `gh`，用 session 的 GitHub 工具）：在該 repo 開 issue，標題＝第一行。**已有 PR 也開 issue**——watch 只對 cloud-dispatch record 擁有的 branch 讀 PR comment，claude.ai／routine 開的 session 留在 PR 的回報沒有人讀得到。內文：
-
-   ```
-   BLOCKED: <needs-coordinator|needs-charles|environment> <一句原因>
-   Session: <這個 session 的標題>
-   Branch: <目前 branch>
-   Work: <work id，沒有就省略>
-   ## 題目
-   <題目原文>
-   ## 選項
-   - <選項>（推薦）：<這樣做會怎樣>
-   - <選項>：<這樣做會怎樣>
-   ```
-
+2. 在 GitHub 回報（cloud VM 沒有 `gh`，用 session 的 GitHub 工具）：在該 repo 開 issue，標題＝第一行。**已有 PR 也開 issue**——watch 只對 cloud-dispatch record 擁有的 branch 讀 PR comment，claude.ai／routine 開的 session 留在 PR 的回報沒有人讀得到。
+   標題＝`BLOCKED: <needs-coordinator|needs-charles|environment> <一句原因>`；內文依序 `Session:`（這個 session 的標題）、`Branch:`、`Work:`（work id，沒有就省略）、`## 題目`（原文）、`## 選項`（每項寫「這樣做會怎樣」，推薦者標（推薦））。
    類別：`needs-coordinator`（主持者能決定或補資源）、`needs-charles`（只有 Charles 能答）、`environment`（權限、hook、工具、secret）。與 `cloud-dispatch.ts` 的 `parseBlockedLine` 同一套，**NEVER** 自創類別。
 3. 回報後繼續做不依賴該決策的部分；必須先決定才能動的，照最保守的選項做或停在那一步，在最後回覆寫明。
 4. 同一件事再卡時更新同一張 issue，**NEVER** 另開；同一個根因（例如同一支 hook 擋 commit）已有 open issue 就在那張留言。
