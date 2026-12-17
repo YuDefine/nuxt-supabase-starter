@@ -13,6 +13,8 @@ when: "有 secret、token、credential 的值到你手上時"
 一個 secret 值以**任何**形式到你手上：user 在對話裡貼給你、你從某個系統讀出來、rotate 動作產生新值、
 或你在排查時從 API 回應拿到。不限 secret 種類（webhook secret / API token / DB 密碼 / 私鑰）。
 
+偵測：`capabilities/core/hooks/secret-shape-reminder.ts` 在使用者訊息與 Bash 輸出出現高訊號 secret 形狀時注入提醒（只提醒，不代寫）。
+
 ## 你的動作是（不是「你可以考慮」）
 
 1. **寫進保管處。** 找出該 secret 在本 repo 的指定保管處（見下節），把值寫進去。

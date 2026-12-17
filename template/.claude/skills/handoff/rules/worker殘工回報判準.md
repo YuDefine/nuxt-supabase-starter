@@ -29,7 +29,8 @@ helper 對這個欄位是 fail-closed 的：非絕對路徑、檔案不存在、
 以外的 outcome，一律 `usage_error` 而**不**寫任何 durable state。它在 `success` 的 `summary` 與
 `followup_brief` **逐字等於同 parent 上一筆 completion** 時也會拒收（`completion_refused`，
 `reason: duplicate-of <dispatch-id>`）——那是上面那個誤讀的機械兜底，撞到它代表這一棒還沒說出
-自己做了什麼。它也與 `--successor-receipt` 互斥——
+自己做了什麼。`success` 若在 `--summary`、`--deliverable-file` 路徑或交件全文引用 agy／codex／devin 私有暫存路徑，
+同樣會拒收（`completion_refused`，`reason: carrier-private-scratch-artifact`）——產物必須先搬進持久載體再改寫路徑。它也與 `--successor-receipt` 互斥——
 已經有 live successor 接手時，那份殘工已經有主人了。
 
 **NEVER** 自己 fanout 去派那一跳（helper 回 `nested_dispatch_refused`）。**NEVER** 因為「順手做完比較快」

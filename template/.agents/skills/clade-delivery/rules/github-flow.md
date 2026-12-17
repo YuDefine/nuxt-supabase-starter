@@ -31,6 +31,15 @@ paths:
 
 `pr-merge-based` auto 門檻 1 件、`trunk-based` 4 件；同時最多 3 張 base=`main` active implementation（`integration/<work-id>` 含其所有切片只算 1 張）。
 
+## 發版授權公鑰登記檔
+
+`vendor/scripts/lib/release-passkeys.json` 是發版授權（`consumer-release`）的信任錨：登記進遠端 `main` 的公鑰才能簽出可信的「發版」答案。誰能改它，誰就能授權自己發版，所以它不適用上面「合併不需要 Charles 逐張授權」（守門集合 `TRUST_ANCHOR_GUARD_PATHS` 宣告在 `vendor/scripts/lib/trust-anchor-guard.ts`，只有這個檔）：
+
+- 任何改動這個檔的 PR，coordinator／worker **NEVER** 自行合入（含 merge-queue、`merge-unattended`、`gh pr merge`）；唯一的合入路徑是 Passkey 核准：`passkey-run.ts --merge <owner/repo#N> --head <審過的 40 碼 sha> --reason '登記發版授權公鑰，指紋 <passkeyFingerprint>' --wait 0`（送出、停放、收尾照「Coordinator 直接合併」節的 dispatch worker 段）。`--reason` MUST 含 PR 描述裡 `/passkey` 頁產出的公鑰指紋（`passkeyFingerprint`），沒有指紋 NEVER 送；核准頁與推播會顯示 reason，Charles 核對指紋與 `/passkey` 頁一致才用 Passkey 核准。passkey-run 本身不驗指紋，核對由核准人做。
+- 機械強制（判定在 `vendor/scripts/lib/trust-anchor-guard.ts`）：merge-queue 的 gatePr／landPr 對改到此檔（含改名舊路徑）的 clade PR 回 `trust-anchor-held`（HQ 放行、0-A、low 級自動放行都不解除；改動清單讀不到或被截斷也不合，讀不到 origin 也不合）。`.github/CODEOWNERS` 把該檔指給 Charles；私有 repo 的免費方案開不了 branch protection／ruleset（`gh api` 回 403），遠端平台沒有強制。0-A 審到含此檔的 diff，MUST 明列「走 Passkey 核准，--reason 含公鑰指紋」。
+- 保證範圍：只承諾擋「照流程走的 agent（誤用）」改登記檔，不擋惡意的同 uid agent。信任錨位置（`PASSKEY_REGISTRY_PATH`／`TRUST_ANCHOR_REPO`／`TRUST_ANCHOR_REF`）、驗章、挑戰訊息、授權判定與守門判定的程式碼刻意不入守門集合（Charles 裁決：維持只守登記檔），照一般 PR 流程（0-A、放行）合入；0-A 審到放寬授權條件或改信任錨位置的 diff MUST 列為 Major。真 gh 絕對路徑、curl 直打 API、改 PATH 上的 gh 或 `NODE_OPTIONS` 預載、刪 `events.jsonl` 的撤回行，也都在同 uid 權限內。要防惡意 agent，驗章與公鑰釘選須搬到 coordinator 的 `Charles5277` token 與 uid 都寫不到的地方（獨立 uid 的 `/fleet` server、遠端 CI（Actions）或獨立 repo），另案。
+- 同一個遠端帳號（Charles5277）也是 coordinator 的 `gh` 身分，所以遠端的 approve 區分不了人與 agent；真正不可偽造的只有 Charles 的 authenticator。登記第一把鑰匙（空登記檔 → 非空）是信任起點，MUST 走上面的 Passkey 核准，由 Charles 本人核對指紋後核准。
+
 ## Integration branch（預設開發模式：小步快跑）
 
 單切片直接對 `main` 開 PR；≥2 切片一律開 `integration/<work-id>`（整件工作只付一次對 `main` 的 test-lane）：

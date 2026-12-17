@@ -54,7 +54,7 @@
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   deriveLineage,
@@ -810,12 +810,14 @@ export interface DeriveDeps {
   git?: (args: string[], cwd: string) => string | null
   readFile?: (path: string) => string
   readDir?: (path: string) => string[]
+  /** 判 claim 是否過期用的現在時刻（ms）；預設 Date.now。 */
+  now?: () => number
 }
 
 /** hook 上限 10s、超時視為非阻擋（fail-open）：推導最多 3 次 git 呼叫，合計須遠小於上限，逾時一律當推不出而擋下。 */
 export const GIT_TIMEOUT_MS = 2_000
 
-const defaultGit = (args: string[], cwd: string): string | null => {
+export const defaultGit = (args: string[], cwd: string): string | null => {
   const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS })
   return r.status === 0 ? r.stdout : null
 }
@@ -829,9 +831,49 @@ export function frontmatterWorkId(text: string): string | undefined {
   return /^work_id:[ \t]*["']?([^\s"']+)/mu.exec(fm)?.[1]
 }
 
+/** 基準分支依序：origin/HEAD 指的分支 → origin/main → origin/master → 本機 main → 本機 master；都不存在回 null。 */
+export const BASE_CANDIDATES = [
+  'refs/remotes/origin/HEAD',
+  'refs/remotes/origin/main',
+  'refs/remotes/origin/master',
+  'refs/heads/main',
+  'refs/heads/master',
+] as const
+
+function defaultBranchBase(git: NonNullable<DeriveDeps['git']>, top: string): string | null {
+  // for-each-ref 對不存在的 ref 不報錯：一次呼叫列出哪些候選存在（origin/HEAD 連同它指向的 ref），不另付 symbolic-ref
+  const existing = new Map<string, string>(
+    (git(['for-each-ref', '--format=%(refname)%09%(symref)', ...BASE_CANDIDATES], top) ?? '')
+      .split('\n')
+      .map((line): [string, string] => {
+        const [name = '', target = ''] = line.trim().split('\t')
+        return [name, target]
+      }),
+  )
+  const hit = BASE_CANDIDATES.find((ref) => existing.has(ref))
+  const ref = hit === 'refs/remotes/origin/HEAD' ? existing.get(hit) || hit : hit
+  // 保留完整 refname（refs/heads/main、refs/remotes/origin/main），避免同名 tag 蓋過分支 ref
+  return ref ?? null
+}
+
+function realpathOrSelf(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
+/** 與 claim-helper.ts 的 findConsumerRoot() ?? cwd 對齊：主樹／separate-git-dir／submodule／bare linked worktree 皆讀 top，一般 linked worktree 讀 dirname(commonDir)。 */
+function claimRootFor(gitDir: string, commonDir: string, top: string): string {
+  if (gitDir && realpathOrSelf(gitDir) === realpathOrSelf(commonDir)) return top
+  if (basename(commonDir) === '.git') return dirname(commonDir)
+  return top
+}
+
 /**
- * 缺 `Work:` 行時推 work id：`CLADE_WORK_ID` → 本樹的 claim（`<repo>/.clade/claims/*.json` 的 worktree_path）→
- * branch 相對預設分支改到的 lifecycle 檔（work.md；legacy plan.md），frontmatter `work_id` 只有一個時採用。推不出（或 plan 有多個）回 null，
+ * 缺 `Work:` 行時推 work id：`CLADE_WORK_ID` → 本樹未過期的 claim（`<claimRoot>/.clade/claims/*.json` 的 worktree_path；expires_at 已過的不算）→
+ * branch 相對預設分支改到的 lifecycle 檔（work.md；legacy plan.md，從 HEAD 讀內容），frontmatter `work_id` 只有一個時採用。推不出（或 plan 有多個）回 null，
  * NEVER 另鑄——鑄出來的 id 對不到任何 plan，等於沒有主人。
  */
 export function deriveWorkId(
@@ -845,45 +887,62 @@ export function deriveWorkId(
   const readFile = deps.readFile ?? ((p: string) => readFileSync(p, 'utf8'))
   const readDir = deps.readDir ?? ((p: string) => readdirSync(p))
   try {
-    const [commonDir, top] = (
-      git(['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], cwd) ?? ''
+    const revLines = (
+      git(
+        ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel'],
+        cwd,
+      ) ?? ''
     )
       .trim()
       .split('\n')
+    const [gitDir, commonDir, top] =
+      revLines.length >= 3
+        ? [revLines[0]!, revLines[1]!, revLines[2]!]
+        : ['', revLines[0] ?? '', revLines[1] ?? '']
     if (!commonDir || !top) return null
-    const claims = join(dirname(commonDir), '.clade', 'claims')
+    const claims = join(claimRootFor(gitDir, commonDir, top), '.clade', 'claims')
     let names: string[] = []
     try {
       names = readDir(claims).filter((n) => n.endsWith('.json'))
     } catch {
       /* 沒有 claim 目錄：往下推 plan */
     }
+    const realTop = realpathOrSelf(top)
     for (const n of names) {
       try {
         const c = JSON.parse(readFile(join(claims, n))) as {
           worktree_path?: unknown
           work_id?: unknown
+          expires_at?: unknown
         }
-        if (c.worktree_path === top && typeof c.work_id === 'string' && c.work_id.trim())
+        // claim-helper 寫的 claim 都帶合法 expires_at（缺漏、型別錯、解析不了＝claim-helper 判無效）；過期但還沒 prune 的也不能替新工作作保
+        const expires = typeof c.expires_at === 'string' ? Date.parse(c.expires_at) : Number.NaN
+        if (!(expires > (deps.now ?? Date.now)())) continue
+        if (
+          typeof c.worktree_path === 'string' &&
+          realpathOrSelf(c.worktree_path) === realTop &&
+          typeof c.work_id === 'string' &&
+          c.work_id.trim()
+        )
           return { id: c.work_id.trim(), basis: `claim ${n}` }
       } catch {
         /* 壞的 claim 不算 */
       }
     }
-    const base =
-      (git(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], top) ?? '').trim() ||
-      'origin/main'
-    const changed = (git(['diff', '--name-only', '-z', `${base}...HEAD`], top) ?? '')
-      .split('\0')
-      .filter((f) => PLAN_PATH_RE.test(f))
+    const base = defaultBranchBase(git, top)
+    // 找不到任何基準分支（沒有 remote 的本機 repo 等）是常態，不是 git 出錯：branch 推不出 plan，照「推不出」處理
+    if (!base) return null
+    // --diff-filter=d 排除 HEAD 已刪除的檔；內容一律從 HEAD 讀，避免未提交的 work.md 繞過 gate
+    const diffOut = git(['diff', '--name-only', '--diff-filter=d', '-z', `${base}...HEAD`], top)
+    if (diffOut === null) return null
+    const changed = diffOut.split('\0').filter((f) => PLAN_PATH_RE.test(f))
     const ids = new Set<string>()
     for (const f of changed) {
-      try {
-        const id = frontmatterWorkId(readFile(join(top, f)))
-        if (id && id !== '-') ids.add(id)
-      } catch {
-        /* 刪掉的 plan 不算 */
-      }
+      const content = git(['show', `HEAD:${f}`], top)
+      // 任何一份候選讀失敗（如超過 stdout 上限或逾時）都無法確認唯一性，立刻回 null
+      if (content === null) return null
+      const id = frontmatterWorkId(content)
+      if (id && id !== '-') ids.add(id)
     }
     if (ids.size === 1)
       return { id: [...ids][0]!, basis: `branch 改到的 plan（${changed.join('、')}）` }

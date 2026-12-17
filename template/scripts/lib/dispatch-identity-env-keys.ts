@@ -20,6 +20,7 @@ export const DISPATCH_IDENTITY_ENV_KEYS = [
   'CLADE_DISPATCH_HOME',
   'CLADE_DISPATCH_HOME_NODE',
   'CLADE_DISPATCH_HOME_HELPER',
+  'CLADE_DISPATCH_HOME_STATE_DIR',
   // helper 對派工 pane 一起注入的角色／帳號／唯讀旗標：holder 照抄之後，手動 cc 會照 worker 規則選帳號、被當唯讀席
   'CLADE_ACCOUNT_ROLE',
   'CLADE_CLAUDE_LAUNCHER',

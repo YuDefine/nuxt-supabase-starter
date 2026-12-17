@@ -298,6 +298,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ": --hook-id cap-secret-shape-reminder-ef2bd2 ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/secret-shape-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-secret-shape-reminder-ef2bd2 \"$f\" > \"$d/cap-secret-shape-reminder-ef2bd2.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -1003,6 +1013,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ": --hook-id cap-pre-edit-work-id-gate-dcf16e ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/pre-edit-work-id-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-pre-edit-work-id-gate-dcf16e \"$f\" > \"$d/cap-pre-edit-work-id-gate-dcf16e.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
@@ -1099,6 +1119,24 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": ": --hook-id cap-secret-shape-reminder-26851a ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/secret-shape-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-secret-shape-reminder-26851a \"$f\" > \"$d/cap-secret-shape-reminder-26851a.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": ": --hook-id cap-user-prompt-decision-table-pointer-26851a ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/user-prompt-decision-table-pointer.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-user-prompt-decision-table-pointer-26851a \"$f\" > \"$d/cap-user-prompt-decision-table-pointer-26851a.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SubagentStop": [
@@ -1109,6 +1147,18 @@
             "type": "command",
             "command": ": --hook-id cap-subagent-stop-haiku-implementer-test-gate-77b59a ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/subagent-stop-haiku-implementer-test-gate.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-subagent-stop-haiku-implementer-test-gate-77b59a \"$f\" > \"$d/cap-subagent-stop-haiku-implementer-test-gate-77b59a.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
             "timeout": 900
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ": --hook-id cap-secret-shape-reminder-d99c0f ; f=\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/clade/hub-core/secret-shape-reminder.sh ; if [ ! -f \"$f\" ]; then { p=\"${CLAUDE_PROJECT_DIR:-$PWD}\" ; d=\"$HOME/.cache/clade/capability-hook-missing-handler\" ; mkdir -p \"$d\" && printf '%s\\t%s\\t%s\\t%s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$p\" cap-secret-shape-reminder-d99c0f \"$f\" > \"$d/cap-secret-shape-reminder-d99c0f.$(printf %s \"$p\" | cksum | cut -d' ' -f1)\" ; } 2>/dev/null ; exit 0 ; fi ; exec bash \"$f\"",
+            "timeout": 5
           }
         ]
       }

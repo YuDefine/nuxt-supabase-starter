@@ -38,15 +38,16 @@ commit.trunk-gates.md — main / master 限定的人工檢查 commit hard gate �
 github-flow.md — GitHub Flow 事件責任與成本邊界 — checkpoint、review、合併、回收、發版分成不同事件
 13-18 前導 — GitHub Flow 事件契約
 20-32 事件與成本
-34-48 Integration branch（預設開發模式：小步快跑）
-50-65 各事件的 test-lane
-67-92 Draft 不是 ready
-94-96 發版的部署窗口（production）
-98-100 證據綁定
-102-106 遠端強制與本機契約
-108-114 本機 main 與 origin 的對齊
-116-118 合併後分支回收
-120-122 失敗路徑
+34-41 發版授權公鑰登記檔
+43-57 Integration branch（預設開發模式：小步快跑）
+59-74 各事件的 test-lane
+76-101 Draft 不是 ready
+103-105 發版的部署窗口（production）
+107-109 證據綁定
+111-115 遠端強制與本機契約
+117-123 本機 main 與 origin 的對齊
+125-127 合併後分支回收
+129-131 失敗路徑
 
 self-hosted-runner.md — Self-hosted GitHub Actions runner 的標籤設計、job 路由契約與職責分工
 5-12 前導 — Self-Hosted Runner 標籤設計與職責分工

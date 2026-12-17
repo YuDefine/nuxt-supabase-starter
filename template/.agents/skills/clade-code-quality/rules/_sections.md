@@ -18,14 +18,14 @@ code-style.toolchain.md — lint / fmt 工具鏈治理——preset 是唯一設�
 62-64 禁止事項（NEVER） › 禁止建立 eslint 設定檔 + 禁止把 eslint 加進 dependencies
 66-72 禁止事項（NEVER） › 禁止所有 prettier config 檔（含 `.prettierignore`）
 74-86 禁止事項（NEVER） › type-aware lint 走 tsrs（MUST）
-88-125 禁止事項（NEVER） › Node runtime 全 fleet 釘 major 24（hard rule）
-127-130 禁止事項（NEVER） › 禁止在 hook / CI 呼叫 eslint / prettier / 裸 oxlint / oxfmt，且 CI 禁止 `vp check`
-134-161 必須事項（MUST） › Vite+ 三件組（meta-framework consumer 必備）
-163-185 必須事項（MUST） › 改 `catalog:` / `overrides:` 之後，收尾 MUST 驗 lockfile 本身
-187-194 必須事項（MUST） › packageExtensions 條目契約
-196-200 必須事項（MUST） › `vite.config.ts` 必備欄位與 `staged`／Pre-commit 契約
-202-205 違反偵測
-207-218 Heavy gate 准入控制（機器層並行上限）
+88-126 禁止事項（NEVER） › Node runtime 全 fleet 釘 major 24（hard rule）
+128-131 禁止事項（NEVER） › 禁止在 hook / CI 呼叫 eslint / prettier / 裸 oxlint / oxfmt，且 CI 禁止 `vp check`
+135-162 必須事項（MUST） › Vite+ 三件組（meta-framework consumer 必備）
+164-186 必須事項（MUST） › 改 `catalog:` / `overrides:` 之後，收尾 MUST 驗 lockfile 本身
+188-195 必須事項（MUST） › packageExtensions 條目契約
+197-201 必須事項（MUST） › `vite.config.ts` 必備欄位與 `staged`／Pre-commit 契約
+203-206 違反偵測
+208-219 Heavy gate 准入控制（機器層並行上限）
 
 coupling-cohesion.md — 耦合與內聚的三層分工——import cycle / barrel 的 gate 判讀、server 碼跨界 import、跨檔重複 discriminant switch、audit 表的 NO-SCAN 語意、Review 層函式契約、第三方 SDK 邊界、以 agent 為前提的設計警訊
 5-10 前導 — Coupling & Cohesion

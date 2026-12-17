@@ -24,6 +24,12 @@ export function trailingResolvedStatus(line: string, round = 1): boolean {
 // 列內的 `(F-…)` 標記不進正規化：reviewer 帶不帶標記是同一個身分。
 
 /** finding 列在嚴重度標籤後可選帶的 `(F-…)` 標記（含其後空白）：拼進各處的 finding 列 regex，位置照認。 */
+/** Major 的裁決型 verdict（解除阻擋）：與 review-common.sh 的 RULING_VERDICTS 同一份清單（test/review-ruling-verdicts-single-source.test.ts 守著不漂移）。 */
+export const RULING_VERDICTS: readonly string[] = ['false-positive', 'out-of-diff', 'defer']
+export function isRulingVerdict(v: unknown): boolean {
+  return typeof v === 'string' && RULING_VERDICTS.includes(v)
+}
+
 export const FID_TAG = String.raw`(?:\(F-[0-9a-f]{10}(?:#\d+)?\)\s+)?`
 const FID_RE = /\bF-[0-9a-f]{10}(?:#\d+)?(?![\w#])/g
 const FID_MARK = /\(\s*F-[0-9a-f]{10}(?:#\d+)?\s*\)\s*/g

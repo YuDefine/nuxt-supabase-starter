@@ -66,13 +66,13 @@ public-repo-hygiene.md — 在 PUBLIC repo 的 consumer 寫或改自家 tracked 
 
 secret-custody.md — 有 secret、token、credential 的值到你手上時
 4-9 前導 — Secret Custody（secret 值到手時的既定動作）
-11-14 觸發
-16-22 你的動作是（不是「你可以考慮」）
-24-33 保管處 allowlist
-35-46 NEVER 把 secret 管理退回給 user
-48-51 缺憑證先走取值路徑再問人
-53-59 「執行者是 <人名>」「user-only」的前提失效條款
-61-66 保管紀錄本身要能被取回
+11-16 觸發
+18-24 你的動作是（不是「你可以考慮」）
+26-35 保管處 allowlist
+37-48 NEVER 把 secret 管理退回給 user
+50-53 缺憑證先走取值路徑再問人
+55-61 「執行者是 <人名>」「user-only」的前提失效條款
+63-68 保管紀錄本身要能被取回
 
 secrets.md — Cloudflare Workers secret 管理規約 — single source of truth = GitHub Secret，CI 以 void secret sync 注入
 5-12 前導 — Cloudflare Workers Secrets

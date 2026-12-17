@@ -63,7 +63,7 @@ deny() {
   printf '%s\n' "power command gate: 這條指令被擋下。原因：$1
 
 替代做法：
-  - 先查誰在工作：hc ls --json（terminals[].status=working）；請它們收工後再重試
+  - 先查誰在工作：本機 core 有在聽（socket 檔在、連得上）才跑 hc ls --json（terminals[].status=working）；core 沒起就 NEVER 跑任何 hc 指令（含 session-census.ts 這類會呼叫 hc 的工具）——hc 會把 core 拉起來。core 沒在聽時本 gate 無從確認，電源指令請 Charles 自己在 terminal 打（user 自己的指令不經本 gate）。有人在 working 就請它們收工後再重試
   - 延遲關機（shutdown +N、at、sleep 串 shutdown）一律不放行：改成當下確認後直接 shutdown -h now
   - 只想看狀態：qm status／pct status／pvesh get …/status／systemctl status（唯讀，放行）
   - 要取消已排程的關機：shutdown -c（放行）
@@ -92,36 +92,122 @@ peers_check() {
   myhost=${myhost,,}
   # 只用 hc（`hc ls --json` 一次列出本機＋各 peer 的 terminal 與 machines[].state）；herdr 已退役，不再呼叫。
   # hc 找不到、逾時、輸出為空或非預期 JSON 一律擋（fail-closed）。
-  [ -n "$hc" ] && [ -x "$hc" ] || hc=$(command -v hc 2>/dev/null || true)
+  # 沒有 / 的名字（CLADE_HC_BIN=hc-alt）下面的 timeout 從 PATH 解析，這裡也從 PATH 解析，不看目前目錄
+  # `type -P` 只回 PATH 上的外部檔（command -v 會回同名函式／別名）
+  if [ -n "$hc" ] && [[ "$hc" != */* ]]; then hc=$(type -P -- "$hc" 2>/dev/null || true); fi
+  [ -n "$hc" ] && [ -x "$hc" ] || hc=$(type -P -- hc 2>/dev/null || true)
   [ -n "$hc" ] || deny "${what}。hc 查不到（找不到 hc 執行檔），無法確認有沒有別的 agent 在工作，一律擋。"
   command -v jq >/dev/null 2>&1 || deny "${what}。hc 查不到（jq 不在）。"
   # 輸出落暫存檔不用 $()：子／孫程序若撐過 kill 還握著 stdout，$() 會等 pipe 關閉而撐到 hook timeout。
+  # socket 身分（dev:ino:ctime 奈秒）＋能不能連上；連得上才印，連不上 exit 1。node 讀（比 stat 的 GNU／BSD 旗標可攜）。
+  hc_sock_probe() {
+    node -e "const fs=require('node:fs');const p=process.argv[1];let id;try{const st=fs.statSync(p,{bigint:true});id=[st.dev,st.ino,st.ctimeNs].join(':')}catch{process.exit(1)};const s=require('node:net').connect({path:p});s.on('connect',()=>{process.stdout.write(id);s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1500)" -- "$1" 2>/dev/null
+  }
+  # socket 路徑順序同 vendor/scripts/lib/hc-events-relay.ts 的 hcSocketPath：HC_SOCKET；否則 $XDG_RUNTIME_DIR/herdr-core/<session>.sock、
+  # ~/.local/state/herdr-core/<session>/<session>.sock；節點要真的有行程在聽（連一次；沒有 node 驗不了，視為沒在聽）。
+  hc_core_listening() {
+    local session=${HC_SESSION:-default} s
+    local -a candidates=()
+    if [ -n "${HC_SOCKET:-}" ]; then
+      candidates=("$HC_SOCKET")
+    else
+      [ -n "${XDG_RUNTIME_DIR:-}" ] && candidates+=("$XDG_RUNTIME_DIR/herdr-core/$session.sock")
+      candidates+=("${HOME:-}/.local/state/herdr-core/$session/$session.sock")
+    fi
+    for s in "${candidates[@]}"; do
+      [ -S "$s" ] || continue
+      # 沒有 node 就驗不了有沒有行程在聽：fail-closed（無主的 socket 節點不能當 core 在場）
+      command -v node >/dev/null 2>&1 || return 1
+      if hc_listen_id=$(hc_sock_probe "$s") && [ -n "$hc_listen_id" ]; then
+        hc_listen_sock=$s
+        return 0
+      fi
+    done
+    return 1
+  }
   hc_query() {
     local sec=$1 f rc=0
     shift
     f=$(mktemp "${TMPDIR:-/tmp}/power-gate.XXXXXX") || return 1
-    # 呼叫 hc 可能順手啟動 holder，holder 照抄呼叫端環境：先剝派工／herdr 身分（清單同 hc-backend.ts 的
+    # 呼叫 hc 可能順手啟動 holder，holder 照抄呼叫端環境：先剝派工／herdr 身分與 Claude session 標記（清單同 hc-backend.ts 的
     # HC_SPAWN_ENV_SCRUB，測試對帳）。只在子 shell unset。
     (
       unset HERDR_ENV HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_SOCKET_PATH HERDR_TASK_LABEL \
         CLADE_DISPATCH_ID CLADE_DISPATCH_TOKEN CLADE_DISPATCH_SESSION_ID CLADE_DISPATCH_RESULT_FILE \
         CLADE_DISPATCH_BRIEF CLADE_DISPATCH_BOUNDED_LEAF CLADE_DISPATCH_MACHINE CLADE_DISPATCH_HOME \
-        CLADE_DISPATCH_HOME_NODE CLADE_DISPATCH_HOME_HELPER CLADE_WORK_ID CLADE_WORK_ID_REASON \
+        CLADE_DISPATCH_HOME_NODE CLADE_DISPATCH_HOME_HELPER CLADE_DISPATCH_HOME_STATE_DIR CLADE_WORK_ID CLADE_WORK_ID_REASON \
         CLADE_FLOW_PARENT_SPAN CLADE_PARENT_PANE CLADE_ACCOUNT_ROLE CLADE_CLAUDE_LAUNCHER \
         CLADE_CLAUDE_ACCOUNT_STRICT CLADE_WORKSPACE_READONLY CLADE_ADVISORY_SESSION CLADE_MCP_PROFILE \
-        CLADE_EXECUTION_REQUEST_ID CLADE_EXECUTION_TICKET CLADE_LAUNCH_ENV_SCRUBBED
+        CLADE_EXECUTION_REQUEST_ID CLADE_EXECUTION_TICKET CLADE_LAUNCH_ENV_SCRUBBED \
+        CLAUDE_CODE_CHILD_SESSION CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID \
+        CLAUDE_CODE_EXECPATH CLAUDE_CODE_SSE_PORT CLAUDE_CODE_EXPERIMENTAL_CODE_MODE
+      [ -z "$hc_pin_sock" ] || export HC_SOCKET="$hc_pin_sock"
       exec timeout -k 1 "$sec" "$hc" "$@"
     ) >"$f" 2>/dev/null || rc=$?
     cat "$f"
     rm -f "$f"
     return "$rc"
   }
+  # 具 CAP_DAC_OVERRIDE（如 root）可繞過 0500 釘選目錄把 symlink 刪掉、在原位址拉起新 core；
+  # 無法安全釘選時在呼叫 hc 前一律 fail-closed（F-416439ad90）。
+  has_cap_dac_override() {
+    local k v uid
+    if [ -r /proc/self/status ]; then
+      while IFS=$' \t' read -r k v _ || [ -n "$k" ]; do
+        if [ "$k" = "CapEff:" ]; then
+          if [[ "$v" =~ ^[0-9a-fA-F]+$ ]]; then
+            (((16#${v: -1} & 2) != 0))
+            return $?
+          fi
+          break
+        fi
+      done </proc/self/status
+    fi
+    uid=$(id -u 2>/dev/null || true)
+    [ -z "$uid" ] || [ "$uid" = "0" ]
+  }
   local budget=${POWER_GATE_HC_BUDGET:-${POWER_GATE_HERDR_BUDGET:-10}}
   local hc_sec=$budget
   ((hc_sec < 1)) && hc_sec=1
   ((hc_sec > 10)) && hc_sec=10
-  local hc_json="" hc_rc=0 hc_fail=0 hc_timeout=0 hc_timeout_tag=""
-  hc_json=$(hc_query "$hc_sec" ls --json) || hc_rc=$?
+  local hc_json="" hc_rc=0 hc_fail=0 hc_timeout=0 hc_timeout_tag="" hc_listen_sock="" hc_listen_id="" hc_pin_dir="" hc_pin_sock="" hc_pin_base="" hc_post_id=""
+  # hc（不論編譯執行檔或 wrapper 腳本——腳本可以轉呼叫真 hc）在 core 不在時會自己啟動 core，並把空清單讀成「沒人在工作」放行電源指令；
+  # 具 CAP_DAC_OVERRIDE（如 root）則可無視 0500 釘選目錄把 symlink 刪掉自起 core：任一成立就不呼叫 hc、直接 fail-closed。
+  if has_cap_dac_override || ! hc_core_listening; then
+    hc_rc=3
+  else
+    # 檢查與 hc 自己的連線之間 core 可能退出：把 hc 釘在剛檢查過的 socket 上（唯讀私有目錄裡指向它的 symlink）——非 root 的 hc 在這個位址
+    # 拉不起新 core（bind 撞上 symlink、唯讀目錄刪不掉它），只會失敗＝擋。釘不起來也擋。
+    # 查完再驗一次：釘選 symlink 仍在且原 socket 身分（dev:ino:ctime）沒變且仍連得上，否則期間 core 換過手，手上的清單不算數，擋。
+    # unix socket 路徑上限 107 bytes：XDG_RUNTIME_DIR 不存在、不可寫或太長就依序退 TMPDIR、/tmp。
+    case $hc_listen_sock in /*) ;; *) hc_listen_sock="$PWD/$hc_listen_sock" ;; esac
+    local d d_bytes
+    for d in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}" /tmp; do
+      [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
+      d_bytes=$(LC_ALL=C; printf '%s' "${#d}")
+      if ((d_bytes <= 85)); then
+        hc_pin_base=$d
+        break
+      fi
+    done
+    if [ -n "$hc_pin_base" ] && hc_pin_dir=$(mktemp -d "$hc_pin_base/hc-pin.XXXXXX" 2>/dev/null) &&
+      ln -s "$hc_listen_sock" "$hc_pin_dir/s" 2>/dev/null && chmod 0500 "$hc_pin_dir" 2>/dev/null; then
+      hc_pin_sock="$hc_pin_dir/s"
+      hc_json=$(hc_query "$hc_sec" ls --json) || hc_rc=$?
+      if ((hc_rc == 0)); then
+        if [ ! -L "$hc_pin_sock" ] || ! hc_post_id=$(hc_sock_probe "$hc_listen_sock") || [ "$hc_post_id" != "$hc_listen_id" ]; then
+          hc_rc=3
+          hc_json=""
+        fi
+      fi
+    else
+      hc_rc=3
+    fi
+    if [ -n "$hc_pin_dir" ]; then
+      chmod 0700 "$hc_pin_dir" 2>/dev/null
+      rm -rf "$hc_pin_dir" 2>/dev/null
+    fi
+  fi
   if ((hc_rc != 0)); then
     hc_fail=1
     if ((hc_rc == 124 || hc_rc == 137)); then
@@ -407,7 +493,7 @@ conservative() {
       ((chain)) || break
     done
   done <<<"$t"
-  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"power command gate 判定故障（jq／perl 不可用或輸入非預期），只做了保守檢查：電源指令（shutdown／reboot／poweroff／halt／qm stop／pct stop 等）執行前 MUST 先用 hc ls --json（含 peer 機器）確認沒有別的 agent 在 working。"}}'
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"power command gate 判定故障（jq／perl 不可用或輸入非預期），只做了保守檢查：電源指令（shutdown／reboot／poweroff／halt／qm stop／pct stop 等）執行前 MUST 先確認本機 hc core 在聽（socket 檔在、連得上）再用 hc ls --json（含 peer 機器）確認沒有別的 agent 在 working；core 沒起時 NEVER 跑任何 hc 指令（會把 core 拉起來），電源指令改請 Charles 自己在 terminal 打。"}}'
   exit 0
 }
 

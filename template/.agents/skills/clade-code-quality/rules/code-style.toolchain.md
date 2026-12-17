@@ -104,6 +104,7 @@ workflow 那一列是全稱：**每一個** `.github/workflows/*.yml` 的**每�
 - 同一個 repo 只能有一個版本檔：`.nvmrc` 與 `.node-version` 兩檔並存視為違規。
 - 版本檔的完整 patch 版號必須跟正式機一致，正式機升級時要同一件一起改：同發行線的安全修補走 clade 的資安快速道（clade 端跑 `node scripts/security-fastlane-batch.ts`，產各家的機械 brief）；要換發行線時快速道把該列標 R2 停、不產 brief，照 charter § 大版本升級。pin 了 patch 卻不跟著正式機升，也算沒釘。
 - 資安下限：clade `registry/toolchain.json` 的 `tools.node.minimumPatch` 登記每條發行線的最低修補版（該線最新 security release，由 `--refresh-targets` 算，NEVER 手填）。`audit-ci-toolchain-parity.ts` 報四種 finding：`below-minimum-patch`（版本檔低於下限）、`major-only-unprovable`（只寫 major）、`ci-not-reading-version-file`（CI 用字面值，或該 workflow 的 setup-node 沒帶 `node-version-file`）、`version-file-dual`（兩檔並存）。
+- 各 workflow 的「Verify node -v matches .node-version」步驟以精確字串比對 `v<版本檔內容>` 與 `node -v`，前提是版本檔寫完整 patch：寫 major-only（`24`）時 Verify 必紅（版本檔本身的錯，PR CI 就會擋）。
 - 大版本例外不在本規則放寬範圍：正式機的 major 不是 24 的 repo（例：某 consumer 正式機是 22）另走升 major，不能靠版本檔寫完整版號繞過。
 
 #### NEVER

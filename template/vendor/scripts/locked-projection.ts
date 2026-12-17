@@ -152,6 +152,7 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       // 新投影只認 .ts：從未有 .mjs／.mts 版，同名 .mjs／.mts 是 consumer 自寫檔，NEVER 標成受管（#6841 F-82e7488374）。
       String.raw`scripts/lib/pane-identity-env\.ts$`,
       String.raw`scripts/lib/peer-away\.ts$`,
+      String.raw`scripts/lib/seat-session\.ts$`,
       String.raw`scripts/lib/dispatch-identity-env-keys\.ts$`,
       // claim-helper.ts 的 hc pane 存活判定閉包（#6951）。
       String.raw`scripts/lib/(hc-rows|hc-address)\.ts$`,
@@ -220,6 +221,7 @@ export const TS_ONLY_PROJECTION_STEMS = [
   'hc-address',
   'runtime-gitignore-drift',
   'peer-away',
+  'seat-session',
 ]
 
 const TS_ONLY_LEGACY_ALIAS_RE = new RegExp(

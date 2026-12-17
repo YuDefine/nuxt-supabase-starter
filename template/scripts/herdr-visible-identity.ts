@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 // 🔒 LOCKED — managed by clade · Source: vendor/scripts/herdr-visible-identity.ts · 改這裡無效，下次 propagate 會覆寫；請改 $CLADE_HOME/vendor/scripts/herdr-visible-identity.ts
 
-import { spawnHerdrSync } from './lib/herdr-retired.ts'
-import { realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { herdrArgsToRequest, herdrSocketCallSync } from './lib/herdr-socket.ts'
-import { callerBackend, type CallerProofOptions } from './lib/hc-herdr-shim.ts'
+import {
+  callerBackend,
+  hcAgentListReply,
+  hcRunHerdrCommand,
+  type CallerProofOptions,
+} from './lib/hc-herdr-shim.ts'
 import { isRecord } from './lib/json-unknown.ts'
 import { PANE_IDENTITY_ENV_KEYS } from './lib/pane-identity-env.ts'
 
@@ -411,13 +415,15 @@ export async function verifyVisibleIdentityAsync(
 /**
  * The verbs whose CLI output is the raw socket reply go straight to the default session's socket
  * (no process spawn, and the request leaves right after `connect()` so Herdr's 100 ms read poll is
- * mostly skipped — evidence/herdr-api-poll-100ms.md). Other verbs (`api snapshot`, `agent list`)
- * have CLI-side shaping and still go through the CLI.
+ * mostly skipped — evidence/herdr-api-poll-100ms.md). `api snapshot` verifies the default Herdr
+ * socket is absent/refused before returning an empty snapshot (failing loudly if a live Herdr
+ * server is still listening); other requests (hc addresses, `agent list`) are answered by hc, and
+ * anything else fails.
  */
 export function requestDefaultHerdr(args: string[]): unknown {
   const request = herdrArgsToRequest(args)
   if (request) return requestHerdrSocket(request, args)
-  return requestHerdrCli(args)
+  return requestHc(args)
 }
 
 function requestHerdrSocket(
@@ -438,20 +444,48 @@ function requestHerdrSocket(
   return reply
 }
 
-function requestHerdrCli(args: string[]): unknown {
-  // Herdr runs plugins with a bare system PATH that lacks its own install dir and passes the binary
-  // as HERDR_BIN_PATH instead.
-  const result = spawnHerdrSync(
-    process.env.HERDR_BIN_PATH || 'herdr',
-    ['--session', 'default', ...args],
-    {
-      encoding: 'utf8',
-      timeout: 10_000,
-      maxBuffer: 1024 * 1024,
-    },
+/** herdr 退役且 default socket 不在監聽時，`api snapshot` 的稽核對象是空集合。 */
+const RETIRED_EMPTY_SNAPSHOT = { result: { snapshot: { panes: [], tabs: [], layouts: [] } } }
+
+function readDefaultHerdrSnapshot(): { retired: boolean; reply: unknown } {
+  const sock = defaultHerdrSocket()
+  try {
+    lstatSync(sock)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { retired: true, reply: RETIRED_EMPTY_SNAPSHOT }
+    }
+    throw new Error(`無法確認 default Herdr socket（${code ?? 'error'}）：拒絕回報空稽核`, {
+      cause: error,
+    })
+  }
+  const probe = herdrSocketCallSync(sock, { method: 'workspace.list', params: {} }, 2_000)
+  if ('transport' in probe) {
+    if (
+      probe.transport.code === 'ENOENT' ||
+      probe.transport.code === 'ENOTDIR' ||
+      probe.transport.code === 'ECONNREFUSED'
+    ) {
+      return { retired: true, reply: RETIRED_EMPTY_SNAPSHOT }
+    }
+    throw new Error(
+      `Herdr socket workspace.list 失敗：${probe.transport.code} ${probe.transport.message}`,
+    )
+  }
+  // 仍有活著的 default Herdr server 時拒絕偽造缺 layout 的快照或回傳空稽核（避免把未退役的誤導標籤報成 0 問題）。
+  throw new Error(
+    'Herdr default socket 仍在監聽：herdr CLI 已退役，無法讀取含 layout 的完整 api snapshot，拒絕回報空稽核',
   )
-  if (result.error) throw result.error
-  if (result.status !== 0) throw new Error(result.stderr.trim() || 'Herdr 命令失敗')
+}
+
+function requestHc(args: string[]): unknown {
+  if (args.join(' ') === 'api snapshot') return readDefaultHerdrSnapshot().reply
+  const result =
+    hcRunHerdrCommand(args, { timeoutMs: 10_000 }) ??
+    (args.join(' ') === 'agent list' ? hcAgentListReply() : undefined)
+  if (!result) throw new Error(`herdr 已退役：\`herdr ${args.join(' ')}\` 沒有 hc 等價；改用 hc`)
+  if (result.status !== 0) throw new Error(result.stderr.trim() || 'hc 命令失敗')
   return JSON.parse(result.stdout)
 }
 
@@ -710,7 +744,13 @@ export async function main(): Promise<void> {
     strict: true,
   })
   if (values.audit) {
-    const findings = auditVisibleWork(requestDefaultHerdr)
+    const snap = readDefaultHerdrSnapshot()
+    if (snap.retired) {
+      process.stderr.write(
+        'herdr 已退役：沒有 Tab／pane 名稱層可稽核（hc 名稱在 hc run --name 時定），回報空集合\n',
+      )
+    }
+    const findings = auditVisibleWork(() => snap.reply)
     const misleading = findings.filter((finding) => finding.issue === 'misleading')
     const incomplete = findings.filter((finding) => finding.issue === 'incomplete')
     process.stdout.write(

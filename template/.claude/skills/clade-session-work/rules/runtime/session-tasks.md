@@ -52,7 +52,7 @@ new session`）。
 **launcher profile 是兜底上限，不是切點建議**（native launcher profile 由 Charles 2026-08-06 round 27 拍板；
 ccg profile 由 2026-08-31 的 auto-compact 實測收斂；ccx 同日退役，不再接受新 session）。它們的正當性**不**來自「官方建議這個數字」——
 官方不建議任何數字——而來自「predicate 全沒觸發時仍需要一條 hard stop」。**NEVER** 把 profile 讀成「跑到這裡就該切」，
-那會讓上表第五列（該續跑的那列）永遠輪不到。
+那會讓上表「深在同一個複雜問題中、history 有價值」的續跑列永遠輪不到。
 
 > **NEVER** 拿社群單一來源的數字推翻 user 拍板的門檻——一個曾據此提出的 300k→200k 下修提案，
 > 查證後理由整條不成立（實錄見 rationale）。

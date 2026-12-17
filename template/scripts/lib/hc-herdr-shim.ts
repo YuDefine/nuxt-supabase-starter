@@ -23,6 +23,7 @@ import {
   SHELLS,
   formatHcError,
   hcBin,
+  hcBinaryAbsent,
   hcClient,
   hcGet,
   hcKill,
@@ -217,15 +218,117 @@ function agentStatus(terminal: HcTerminal): string {
   return hcAgentStatus(terminal)
 }
 
-/** hc terminal 上 Claude 的 session：先看前景 argv 的 --session-id，沒有（例如 cc wrapper 沒帶）再用本機 pid 查 sessions 登記檔。hc-rows 與 shim 共用這一把尺。 */
+const CLAUDE_BIN_RE = /(?:^|\/)(?:claude(?:-code)?|claude\/versions\/\d+\.\d+\.\d+[^/]*)$/u
+const CLAUDE_JS_ENTRY_RE = /(?:^|\/)(?:@anthropic-ai\/claude-code|claude-code)\/cli\.js$/u
+const NODE_VALUE_FLAGS = new Set([
+  '-r',
+  '--require',
+  '--import',
+  '--loader',
+  '--experimental-loader',
+  '-C',
+  '--conditions',
+  '--env-file',
+  '--env-file-if-exists',
+  '--max-old-space-size',
+  '--cpu-prof-dir',
+  '--heap-prof-dir',
+])
+
+/** 跳過 Node／Bun／tsx 啟動旗標找實際執行的腳本路徑（遇 `-e`/`--eval`/`-p`/`--print` 停止）。 */
+function runtimeEntrypointArg(argv: readonly string[]): string | undefined {
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!
+    if (arg === '--') return argv[i + 1]
+    if (arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') return undefined
+    if (arg.startsWith('-')) {
+      if (NODE_VALUE_FLAGS.has(arg)) i += 1
+      continue
+    }
+    return arg
+  }
+  return undefined
+}
+
+/** hc `agent`／`foregroundName` 對得上「是個 AI agent」：純 shell（zsh／bash）的 status 是 null，不當 agent 列。 */
+export const HC_AGENT_NAME_RE = /claude|codex|agy|antigravity|devin|grok|\bpi\b/iu
+
+/** 前景 argv 本身就是 Claude 執行檔（不含任意名為 claude.js 的非官方腳本，但支援帶啟動旗標的官方 Node CLI）。 */
+export function isClaudeExecutableArgv(argv: readonly string[] | undefined): boolean {
+  if (!argv || argv.length === 0) return false
+  const cmd = argv[0]!
+  if (CLAUDE_BIN_RE.test(cmd)) return true
+  if (/(?:^|\/)(?:node|bun|tsx)$/u.test(cmd)) {
+    const entry = runtimeEntrypointArg(argv)
+    return Boolean(entry && CLAUDE_JS_ENTRY_RE.test(entry))
+  }
+  return false
+}
+
+/** 前景是 `sh -c <指令>` 這類包裝 shell：有指令在跑，不是停在提示字元的純 shell。 */
+export function isShellCommandWrapperArgv(argv: readonly string[] | undefined): boolean {
+  if (!argv || argv.length < 2) return false
+  const name = argv[0]!.replace(/^-/u, '').split('/').pop()!
+  if (!SHELLS.has(name)) return false
+  for (const arg of argv.slice(1)) {
+    if (!arg.startsWith('-')) return false
+    if (/^-[A-Za-z]*c[A-Za-z]*$/u.test(arg)) return true
+  }
+  return false
+}
+
+/**
+ * 單一來源：判斷 hc terminal 是否為活著的 AI agent（相對於已退回純 shell 的 terminal），供 peer／local `hcAgentRows`
+ * 與 `hcRowsOf`（`hcIsAgent`）共用。
+ */
+export function hcIsLiveAgent(terminal: HcTerminal): boolean {
+  if (isClaudeExecutableArgv(terminal.foregroundArgv)) return true
+  if (terminal.foregroundName && HC_AGENT_NAME_RE.test(terminal.foregroundName)) return true
+  if (terminal.status !== undefined && terminal.status !== null) return true
+  // `bash -c cc4` 這類包裝 launcher 還在跑：ls 認得的 agent 不因前景是包裝 shell 就丟
+  if (
+    HC_AGENT_NAME_RE.test(terminal.agent ?? '') &&
+    isShellCommandWrapperArgv(terminal.foregroundArgv)
+  )
+    return true
+  if (
+    !terminal.address.includes('/') &&
+    terminal.agent === 'claude' &&
+    claudeSessionFromPid(terminal.foregroundPid)
+  )
+    return true
+  return (
+    HC_AGENT_NAME_RE.test(terminal.agent ?? '') &&
+    !(terminal.foregroundName && SHELLS.has(terminal.foregroundName))
+  )
+}
+
+/**
+ * hc terminal 上 Claude 的 session：
+ * - argv 擷取只在前景執行檔確實是 Claude（含 `claude/versions/<ver>` 與帶旗標的 `claude-code/cli.js`）時啟用，不從任意 `node`/`sh` 工具的 `--resume` 取值；
+ * - 否則僅在本機且 `agent === 'claude'` 時透過 `claudeSessionFromPid` 查 Claude 自寫的 `sessions/<pid>.json`（非 Claude 行程沒有登記檔）。
+ * hc-rows 與 shim 共用這一把尺。
+ */
 export function sessionOfTerminal(terminal: HcTerminal): string | undefined {
   return (
-    claudeSessionFromArgv(terminal.foregroundArgv) ??
+    (isClaudeExecutableArgv(terminal.foregroundArgv)
+      ? claudeSessionFromArgv(terminal.foregroundArgv)
+      : undefined) ??
     // 跨機位址（`<machine>/tN`）的 pid 屬別台機器：本機的 sessions/<pid>.json 對不上，不查（查了會把同 pid 的本機 session 認成遠端身分）。
     (terminal.agent === 'claude' && !terminal.address.includes('/')
       ? claudeSessionFromPid(terminal.foregroundPid)
       : undefined)
   )
+}
+
+/** Devin CLI argv 的 `--model` 值；hc 沒有 herdr metadata token，Devin 的實際 model 由前景 argv 補齊。 */
+export function devinModelOfArgv(argv: readonly string[] | undefined): string | undefined {
+  if (!argv) return undefined
+  for (const [i, arg] of argv.entries()) {
+    if (arg === '--model') return argv[i + 1]
+    if (arg.startsWith('--model=')) return arg.slice('--model='.length)
+  }
+  return undefined
 }
 
 /**
@@ -239,14 +342,32 @@ function paneTokens(terminal: HcTerminal): Record<string, string> {
     parent,
     parent_machine: parentMachine,
     clade_resident: resident,
-    clade_model: model,
+    clade_model: labelModel,
+    clade_devin_priority: devinPriority,
   } = terminal.labels ?? {}
+  const model =
+    (terminal.agent === 'devin' || terminal.foregroundName === 'devin'
+      ? devinModelOfArgv(terminal.foregroundArgv)
+      : undefined) ?? labelModel
   return {
     ...(resident ? { clade_resident: resident } : {}),
     ...(dispatch ? { clade_dispatch_id: dispatch } : {}),
     ...(parent ? { clade_parent: parent } : {}),
     ...(parentMachine ? { clade_parent_machine: parentMachine } : {}),
     ...(model ? { clade_model: model } : {}),
+    ...(devinPriority ? { clade_devin_priority: devinPriority } : {}),
+  }
+}
+
+/** 兩次讀取合併時要跟著第二輪走的 pane 欄位（與 hc-rows 的 pane 列同一套對映：tab_id＝labels.tab、label＝name）。 */
+export type LivePaneFields = { tab_id?: string; label?: string; cwd?: string }
+
+function livePaneFields(terminal: HcTerminal, withDefaults = true): LivePaneFields {
+  const tab = terminal.labels?.tab ?? (withDefaults ? 'hc' : undefined)
+  return {
+    ...(tab !== undefined ? { tab_id: tab } : {}),
+    ...(typeof terminal.name === 'string' ? { label: terminal.name } : {}),
+    ...(terminal.cwd ? { cwd: terminal.cwd } : {}),
   }
 }
 
@@ -263,9 +384,11 @@ function agentJson(terminal: HcTerminal): Record<string, unknown> {
     // 對 (pane, seq) 去重（blocked-pane-notify）或「seq 沒動＝沒開跑」（herdr-session-handoff 送達判斷）的消費者都會讀錯。
     // 不帶 state_change_seq，消費者對缺值本來就 fail safe。
     ...(terminal.cwd ? { cwd: terminal.cwd, foreground_cwd: terminal.cwd } : {}),
-    // 常駐席宣告（`--declare-resident` 寫的 hc label `clade_resident`）：herdr 的 token 同名，孤兒喚醒的 fanout 靠它找席位。
-    ...(terminal.labels?.clade_resident
-      ? { tokens: { clade_resident: terminal.labels.clade_resident } }
+    // terminal label 對映的 token（`--declare-resident` 的 clade_resident、派工身分 dispatch／parent…）跟著這一列的 session 走：
+    // peer 兩次讀取合併時只認 agent 列的 token，不把第一輪舊 terminal 的身分配給第二輪同位址的新 session（F-bb5ef6039f）。
+    ...(Object.keys(paneTokens(terminal)).length > 0 ? { tokens: paneTokens(terminal) } : {}),
+    ...(terminal.labels && Object.keys(terminal.labels).length > 0
+      ? { labels: terminal.labels }
       : {}),
   }
 }
@@ -413,35 +536,35 @@ export function hcRunHerdrArgv(
     if (got.ok === false) return failFrom(got.error)
     const terminal = got.terminal
     if (isGone(terminal)) return goneFail(target, terminal)
-    return noun === 'agent'
-      ? ok({ agent: agentJson(terminal) })
-      : ok({
-          pane: {
-            pane_id: terminal.address,
-            tab_id: 'hc',
-            workspace_id: 'hc',
-            label: terminal.name ?? terminal.address,
-            cwd: terminal.cwd,
-            agent_status: agentStatus(terminal),
-            focused: false,
-            ...(terminal.keep === true ? { keep: true } : {}),
-            ...(typeof terminal.turn === 'number' ? { turn: terminal.turn } : {}),
-            ...(typeof terminal.statusMs === 'number'
-              ? { state_change_seq: terminal.statusMs }
-              : {}),
-            tokens: paneTokens(terminal),
-            // herdr 的 `pane get` 沒有這欄（它走 `pane process-info`）；hc 沒有 process-info，前景從這裡讀。
-            ...(terminal.foregroundName
-              ? {
-                  foreground: {
-                    name: terminal.foregroundName,
-                    ...(terminal.foregroundArgv ? { argv: terminal.foregroundArgv } : {}),
-                    ...(terminal.foregroundPid ? { pid: terminal.foregroundPid } : {}),
-                  },
-                }
-              : {}),
-          },
-        })
+    if (noun === 'agent') return ok({ agent: agentJson(terminal) })
+    const session = sessionOfTerminal(terminal)
+    return ok({
+      pane: {
+        pane_id: terminal.address,
+        tab_id: 'hc',
+        workspace_id: 'hc',
+        label: terminal.name ?? terminal.address,
+        cwd: terminal.cwd,
+        agent_status: agentStatus(terminal),
+        // relay 前任回收（pane-auto-dispose）靠它驗「這個 pane 還是 stub 記的那個 session」，pane id 被重用時才不會關錯
+        ...(session ? { agent_session: { value: session } } : {}),
+        focused: false,
+        ...(terminal.keep === true ? { keep: true } : {}),
+        ...(typeof terminal.turn === 'number' ? { turn: terminal.turn } : {}),
+        ...(typeof terminal.statusMs === 'number' ? { state_change_seq: terminal.statusMs } : {}),
+        tokens: paneTokens(terminal),
+        // herdr 的 `pane get` 沒有這欄（它走 `pane process-info`）；hc 沒有 process-info，前景從這裡讀。
+        ...(terminal.foregroundName
+          ? {
+              foreground: {
+                name: terminal.foregroundName,
+                ...(terminal.foregroundArgv ? { argv: terminal.foregroundArgv } : {}),
+                ...(terminal.foregroundPid ? { pid: terminal.foregroundPid } : {}),
+              },
+            }
+          : {}),
+      },
+    })
   }
   if (verb === 'prompt') {
     const text = args[3]
@@ -594,6 +717,19 @@ export function hcRunHerdrArgv(
     return ok({ text: read.text, read: { text: read.text } })
   }
   if (verb === 'close') {
+    // `--expect-session <id>`：呼叫端驗過的 session。動手前再讀一次，session 已換（同位址起了新 session）就拒關，NEVER 殺到新 session。
+    const expectSession = flagValue(args, '--expect-session')
+    if (expectSession !== undefined) {
+      const got = hcGet(client, target)
+      if (got.ok === false)
+        return codeOf(got.error) === 'pane_not_found' ? ok({}) : failFrom(got.error)
+      if (isGone(got.terminal)) return ok({})
+      if (sessionOfTerminal(got.terminal) !== expectSession)
+        return fail(
+          'session_mismatch',
+          `hc terminal ${target} is no longer running session ${expectSession}; not closing`,
+        )
+    }
     // kill 對已結束的 terminal 會失敗：只要 rm 成功或本來就不在就算關好了。
     hcKill(client, target)
     // kill 之後要等程式真的結束 rm 才會成功：重試幾次（同 launcher 失敗的清理路徑）。
@@ -664,6 +800,13 @@ export function hcAgentRows(
     peerProbe?: typeof peerProbeTerminals
     /** `false`：呼叫端要掃畫面、身分只拿來去重：照樣判讀 peer 身分，但認不出的列照列（不帶 `agent_session`），不讓整台判不出。預設要身分。 */
     requireIdentity?: boolean
+    /** 呼叫端要這次 `hc ls` 看到的 live terminal 位址（含沒有 agent 的 shell）：兩次讀取合併時用它證明第一輪的列還在。 */
+    liveAddresses?: Set<string>
+    /**
+     * 同上，另附這一輪讀到的 pane 欄位（`tab_id`／`label`／`cwd`，`get` 成功後改用 get 的）：合併時第一輪的這幾欄 NEVER 配給
+     * 第二輪同位址的 session 或 shell（F-bb5ef6039f）。
+     */
+    liveRows?: Map<string, LivePaneFields>
   } = {},
 ): Record<string, unknown>[] | null {
   // 每次呼叫各自受 timeoutMs 約束、迴圈另有整體 deadline：hc core 卡住時最壞約 2× timeoutMs，不是 15 秒 × (N+1)。超時回 null（＝讀不到，呼叫端照 herdr 單獨的結果走）。
@@ -680,12 +823,28 @@ export function hcAgentRows(
     const notInstalled =
       listed.error.kind === 'spawn_failed' &&
       listed.error.spawnErrorCode === 'ENOENT' &&
+      // PATH 查不到但 ~/.local/bin/hc 在＝讀不到，不是沒裝（F-bf27c290e5）
+      hcBinaryAbsent(options.env ?? process.env) &&
       !hcMergeStrict(options.env ?? process.env)
     return notInstalled && !machine ? [] : null
   }
   // peer：本機 core 連得到那台才列得出它的 terminal；斷線時清單裡沒有它的列，空不代表沒有（同 hcDispatchLiveness／hcAbsenceProven）。
   if (machine && !listed.connected?.has(machine)) return null
   const prefix = machine ? `${machine}/` : undefined
+  if (options.liveAddresses)
+    for (const terminal of listed.terminals)
+      if (
+        (prefix ? terminal.address.startsWith(prefix) : !terminal.address.includes('/')) &&
+        (!terminal.state || terminal.state === 'live')
+      )
+        options.liveAddresses.add(terminal.address)
+  if (options.liveRows)
+    for (const terminal of listed.terminals)
+      if (
+        (prefix ? terminal.address.startsWith(prefix) : !terminal.address.includes('/')) &&
+        (!terminal.state || terminal.state === 'live')
+      )
+        options.liveRows.set(terminal.address, livePaneFields(terminal))
   const rows: Record<string, unknown>[] = []
   // peer 上身分不在 argv 的 terminal（Claude 的 cc wrapper／bash -c 包 launcher、devin／agy 的派工標記）：pid 屬那台，迴圈後一次 ssh 到那台判讀
   const pending: { row: Record<string, unknown>; entry: PeerProbeEntry }[] = []
@@ -700,26 +859,55 @@ export function hcAgentRows(
       if (
         errorCode(got.error) === 'pane_not_found' &&
         (!prefix || hcAbsenceProven(client, terminal.address))
-      )
+      ) {
+        options.liveRows?.delete(terminal.address)
+        options.liveAddresses?.delete(terminal.address) // 第二輪 get 證實它已不在：合併不能再把第一輪的列留下（F-bb5ef6039f）
         continue
+      }
       return null
     }
-    // `hc ls` 已辨識的 agent 種類不能因為 `hc get` 沒帶就丟：get 缺 `agent` 時沿用 ls 的
+    // get 成功但回報已結束（ls 之後才退出）：跟 not_found 一樣不再算活，合併時也不留第一輪的列（F-11610edb8e）
+    if (isGone(got.terminal)) {
+      options.liveAddresses?.delete(terminal.address)
+      options.liveRows?.delete(terminal.address)
+      continue
+    }
+    // get 是這一輪最晚的讀取：tab／名稱／cwd 以它為準（get 缺的欄位沿用同一輪 ls 的）
+    options.liveRows?.set(terminal.address, {
+      ...options.liveRows.get(terminal.address),
+      ...livePaneFields(got.terminal, false),
+    })
+    // `hc ls` 已辨識的 agent 種類不能因為 `hc get` 沒帶或前景是原生版號（如 `2.1.310`）就丟
+    const mergedAgent = isClaudeExecutableArgv(got.terminal.foregroundArgv)
+      ? 'claude'
+      : got.terminal.agent && HC_AGENT_NAME_RE.test(got.terminal.agent)
+        ? got.terminal.agent
+        : isShellCommandWrapperArgv(got.terminal.foregroundArgv) &&
+            terminal.agent &&
+            HC_AGENT_NAME_RE.test(terminal.agent)
+          ? terminal.agent
+          : got.terminal.foregroundName && SHELLS.has(got.terminal.foregroundName)
+            ? got.terminal.foregroundName
+            : (got.terminal.agent ?? terminal.agent)
     const merged = {
       ...got.terminal,
-      agent: got.terminal.agent ?? terminal.agent,
+      agent: mergedAgent,
       address: terminal.address,
     }
     if (prefix) {
-      // 前景程式名勝過殘留的 status.app（OSC 7501 是最後一筆回報）：前景已是 claude 就是 claude，不留 agy／devin 的殘值
+      // 前景程式名／執行檔勝過殘留的 status.app（OSC 7501 是最後一筆回報）
       const identity: PeerProbeEntry['agent'] | undefined =
-        merged.foregroundName === 'claude' || merged.agent === 'claude'
+        isClaudeExecutableArgv(merged.foregroundArgv) ||
+        merged.foregroundName === 'claude' ||
+        merged.agent === 'claude'
           ? 'claude'
           : merged.agent === 'devin' || merged.agent === 'agy'
             ? merged.agent
             : undefined
       // peer 上沒回報狀態的非 agent terminal（shell 等）同本機一樣不列；有 agent 的列身分讀不到就整份判不出，NEVER 丟掉那一列。
-      if (!identity && !terminal.status && !merged.status) continue
+      // get 是這一輪最晚的讀取：它讀到的狀態勝過同輪較早的 ls——get 已是 status null 的 shell，就不因 ls 的 working 列成 agent（F-bb5ef6039f）
+      if (!identity && !(Object.hasOwn(got.terminal, 'status') ? merged.status : terminal.status))
+        continue
       if (identity) {
         const row = { ...agentJson(merged), agent: identity }
         if (!(identity === 'claude' && sessionOfTerminal(merged))) {
@@ -739,6 +927,9 @@ export function hcAgentRows(
         continue
       }
     }
+    // 本機路徑共用 hcIsLiveAgent：ls 看到 working、get 已是 status=null 且不再是活 agent（退回純 shell）不列成 agent；
+    // 前景仍是 Claude／Codex／Devin／agy／wrapper 內活 Claude 時保留，避免工作樹忙碌保護漏判。
+    if (!hcIsLiveAgent(merged) && Object.hasOwn(got.terminal, 'status') && !merged.status) continue
     rows.push(agentJson(merged))
   }
   if (machine && pending.length > 0) {

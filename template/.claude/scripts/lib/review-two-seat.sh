@@ -441,42 +441,71 @@ review_two_seat_write_receipt() {
     const verdictSha = (Number(exit) === 0 || (Number(exit) === 1 && bothVerdict)) && gV.trim() && mV.trim()
       ? crypto.createHash("sha256").update(gV + "\n---\n" + mV).digest("hex")
       : undefined
-    // 嵌入 changeset_coverage（path → 新增行前 120 字），讓 HQ review-gate.ts 不依賴 Claude transcript 也能驗收兩席覆蓋
+    // 嵌入 changeset_coverage（path → trim 後的完整新增行），對齊 HQ review-gate.ts v7 lineKey，不依賴 Claude transcript 也能驗收兩席覆蓋
     // null prototype：變更路徑可以叫 constructor／__proto__／toString，不能撞到 Object.prototype
     const cov = Object.create(null)
     const brief = readText(work + "/brief.md")
-    let inCs = false, cur = null
-    for (const l of brief.split("\n")) {
-      if (l === "===== BEGIN CHANGESET =====") { inCs = true; cur = null; continue }
-      if (l === "===== END CHANGESET =====") { inCs = false; cur = null; continue }
+    const isPlusHeader = (s) => s === "+++ /dev/null" || s.startsWith("+++ b/") || s.startsWith("+++ \"b/")
+    let inCs = false, inHunk = false, cur = null, fold = null
+    for (const raw of brief.split("\n")) {
+      let l = raw
+      if (inCs) {
+        const f = /^\[\[CLADE_FOLD:(START|CONT|END)\]\] ?(.*)$/s.exec(l)
+        if (f) {
+          fold = f[1] === "START" ? f[2] : (fold ?? "") + f[2]
+          if (f[1] !== "END") continue
+          l = fold
+          fold = null
+        } else {
+          fold = null
+        }
+      }
+      if (l === "===== BEGIN CHANGESET =====") { inCs = true; inHunk = false; cur = null; fold = null; continue }
+      if (l === "===== END CHANGESET =====") { inCs = false; inHunk = false; cur = null; fold = null; continue }
       if (!inCs) continue
-      const h = /^diff --git (?:"a\/.*"|a\/.+?) ("b\/.*"|b\/.+)$/.exec(l)
-      if (h) {
-        const p = h[1].startsWith("\"") ? h[1].slice(1, -1).slice(2) : h[1].slice(2)
-        cur = cov[p] || (cov[p] = [])
-      } else if (cur && l.startsWith("+") && !l.startsWith("+++")) {
-        const k = l.slice(1).trim().slice(0, 120)
+      if (l.startsWith("diff --git ")) {
+        inHunk = false
+        cur = null
+        const h = /^diff --git (?:"a\/.*"|a\/.+?) ("b\/.*"|b\/.+)$/s.exec(l)
+        if (h) {
+          const p = h[1].startsWith("\"") ? h[1].slice(1, -1).slice(2) : h[1].slice(2)
+          cur = cov[p] || (cov[p] = [])
+        }
+      } else if (cur && l.startsWith("@@ ")) {
+        inHunk = true
+      } else if (cur && l.startsWith("+") && (inHunk || !isPlusHeader(l))) {
+        const k = l.slice(1).trim()
         if (k) cur.push(k)
       }
     }
     const id = "two-seat-" + require("path").basename(work)
-    fs.mkdirSync(dir + "/review", { recursive: true })
-    fs.writeFileSync(dir + "/review/" + id + ".json", JSON.stringify({
-      version: 1, kind: "commit-0a-review-receipt/v1", carrier: "gpt-gemini-two-seat", reviewer_family: "gemini",
-      requested_model: model, requested_effort: "high", dispatch_id: id, table_row: "code-review-opus",
-      repo, branch: branch || undefined, pr_number: pr ? Number(pr) : null,
-      ...(head ? { head } : {}),
-      ...(round && /^\d+$/.test(round) ? { round: Number(round) } : {}),
-      ...(part ? { part } : {}),
-      ...(ledger ? { ledger } : {}),
-      ...(openedAt ? { opened_at: openedAt } : {}),
-      ...(partFiles ? { part_files: partFiles } : {}),
-      ...(filter ? { filter } : {}),
-      seats: { gemini: mSt, gpt: gSt },
-      ...(verdictSha ? { verdict_sha256: verdictSha } : {}),
-      ...(Object.keys(cov).length ? { changeset_coverage: cov } : {}),
-      exit_code: Number(exit), created_at: new Date().toISOString(),
-    }, null, 2) + "\n")
+    const revDir = dir + "/review"
+    fs.mkdirSync(revDir, { recursive: true, mode: 0o700 })
+    const outPath = revDir + "/" + id + ".json"
+    const tmpPath = outPath + ".tmp-" + process.pid + "-" + crypto.randomUUID()
+    try {
+      fs.writeFileSync(tmpPath, JSON.stringify({
+        version: 1, kind: "commit-0a-review-receipt/v1", carrier: "gpt-gemini-two-seat", reviewer_family: "gemini",
+        requested_model: model, requested_effort: "high", dispatch_id: id, table_row: "code-review-opus",
+        repo, branch: branch || undefined, pr_number: pr ? Number(pr) : null,
+        ...(head ? { head } : {}),
+        ...(round && /^\d+$/.test(round) ? { round: Number(round) } : {}),
+        ...(part ? { part } : {}),
+        ...(ledger ? { ledger } : {}),
+        ...(openedAt ? { opened_at: openedAt } : {}),
+        ...(partFiles ? { part_files: partFiles } : {}),
+        ...(filter ? { filter } : {}),
+        seats: { gemini: mSt, gpt: gSt },
+        ...(verdictSha ? { verdict_sha256: verdictSha } : {}),
+        ...(Object.keys(cov).length ? { changeset_coverage: cov } : {}),
+        exit_code: Number(exit), created_at: new Date().toISOString(),
+      }, null, 2) + "\n", { flag: "wx", mode: 0o600 })
+      fs.chmodSync(tmpPath, 0o600)
+      fs.renameSync(tmpPath, outPath)
+    } catch (e) {
+      if (e?.code !== "EEXIST") try { fs.rmSync(tmpPath, { force: true }) } catch {}
+      throw e
+    }
   ' "${CLADE_DISPATCH_STATE_DIR:-$HOME/.cache/clade/dispatch}" "$WORK_DIR" "$1" "$REPO_ROOT" "${PR_BRANCH:-}" "${PR_NUMBER:-}" "$REVIEW_TWO_SEAT_MODEL" "${REVIEW_ROUND_HEAD:-}" "${REVIEW_ROUND_N:-}" "${ROUND_PART:-1/1}" "${REVIEW_ROUND_LEDGER:-}" "${REVIEW_ROUND_OPENED_AT:-}" "${REVIEW_ROUND_PART_FILES:-}" "${REVIEW_ROUND_FILTER:-}" 2>/dev/null
 }
 

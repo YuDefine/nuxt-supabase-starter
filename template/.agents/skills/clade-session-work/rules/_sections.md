@@ -67,24 +67,24 @@ agent-routing.routing-table.md — Routing Table 的對照資料層——工作�
 12-25 前導 — Agent Routing — Routing Table（對照資料層）
 27-47 禁用（Charles 2026-09-24；GPT 全面退場 2026-09-29、0-A GPT 席例外 2026-11-21；Gemini 退場、Haiku 5.5 開放 2026-10-08；xAI 退場 2026-10-21；GPT／Gemini／Codex runtime 改受控載體 2026-11-21）
 49-76 管道與風險層級（Charles 2026-11-20 答 A，flow span `a34b3cb04f149833`）
-78-98 非 Claude 受控載體（Charles 2026-11-21 22:08／22:41，交辦 routing-table-multivendor-20261121）
-100-147 照列分工與 fallback chain（Charles 2026-11-22 02:28～02:34，交辦 multivendor-carriers-live-20261122）
-149-169 effort 與執行載體
-171-173 判不進任一列時
-175-197 主線 residency（誰當主線；Charles 2026-09-29）
-199-211 規劃列的 Fable 席（Charles 2026-11-14）
-213-226 Workflow 的 Sonnet `agent()`（2026-09-29）
-228-239 Haiku 5.5 的席位（Charles 2026-10-08；2026-10-29 加 `haiku-scanner`、`haiku-implementer`）
-241-252 E2E 綠準入（便宜／快席位承接的前提；Charles 2026-11-08）
-254-258 delegate-sub（原判 sonnet／haiku 等級的委派工作）
-260-270 Devin 載體（任意 Pi 列可選）
-272-278 Claude 帳號池（2026-10-04）
-280-282 改表時限（Charles 2026-11-25 10:54；帳本 s-3e360734）
-284-298 槓桿優先序與規約可實驗（Charles 2026-11-08）
-300-318 commit 0-A 雙審席位（Charles 2026-11-14／11-18／11-21）
-320-377 工作類別對照
-379-411 Pi 派工的 workspace capability
-413-425 0-A 無 Claude 暫行例外（Charles 2026-11-27）
+78-99 非 Claude 受控載體（Charles 2026-11-21 22:08／22:41，交辦 routing-table-multivendor-20261121）
+101-148 照列分工與 fallback chain（Charles 2026-11-22 02:28～02:34，交辦 multivendor-carriers-live-20261122）
+150-170 effort 與執行載體
+172-174 判不進任一列時
+176-198 主線 residency（誰當主線；Charles 2026-09-29）
+200-212 規劃列的 Fable 席（Charles 2026-11-14）
+214-227 Workflow 的 Sonnet `agent()`（2026-09-29）
+229-240 Haiku 5.5 的席位（Charles 2026-10-08；2026-10-29 加 `haiku-scanner`、`haiku-implementer`）
+242-253 E2E 綠準入（便宜／快席位承接的前提；Charles 2026-11-08）
+255-259 delegate-sub（原判 sonnet／haiku 等級的委派工作）
+261-271 Devin 載體（任意 Pi 列可選）
+273-279 Claude 帳號池（2026-10-04）
+281-283 改表時限（Charles 2026-11-25 10:54；帳本 s-3e360734）
+285-299 槓桿優先序與規約可實驗（Charles 2026-11-08）
+301-319 commit 0-A 雙審席位（Charles 2026-11-14／11-18／11-21）
+321-378 工作類別對照
+380-412 Pi 派工的 workspace capability
+414-426 0-A 無 Claude 暫行例外（Charles 2026-11-27）
 
 consumer-meta.md — 每個 consumer 自宣告 .claude/consumer-meta.json，描述 dev port / auth / database / deploy / verification 等 runtime 事實；clade 聚合成 registry/consumers-meta.json snapshot 供規則 / skill / audit 使用
 5-10 前導 — Consumer Meta（per-consumer 自宣告 + clade 聚合 snapshot）
