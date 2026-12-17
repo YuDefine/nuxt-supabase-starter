@@ -48,11 +48,7 @@ PM 定驗收標準、RD 落地系統；plan package（`specs/plans/<work-id>/`�
 1. **NEVER** 在 plan package 外寫 acceptance feature（迴歸錨點寫進 `specs/truth/features/**` 既有介面 feature 並註 `# 來源：work <work-id>`）。
 2. **NEVER** 混用舊 SDD 詞彙（`change`/`propose`/`archive`）。
 3. **NEVER** 讓 `/bdd` 或 `/implement` 補寫規格（缺口停下回交 `/dsl-refine`）；**NEVER** 在 `/implement` 未經同意前 commit。
-4. **NEVER** 直接改已結案 `spec.md` 或在 `/specify` 順手改 `specs/truth/contracts/openapi.yaml`（改寫 `truth-delta.md` 交 owner）。
-
-## Anti-pattern
-
-已結案工作要改 → 開新 work id；非 owner 想改 truth → 記 ADD/MODIFY/DELETE 進 `truth-delta.md` 交 owner skill。
+4. **NEVER** 直接改已結案 `spec.md`（開新 work id）或在 `/specify` 順手改 `specs/truth/contracts/openapi.yaml`（非 owner 想改 truth → 記 ADD/MODIFY/DELETE 進 `truth-delta.md` 交 owner skill）。
 
 ## clade lifecycle 適配與入口
 

@@ -35,23 +35,16 @@ Reference impl 檔案形狀 = `app/app.vue` + `app/plugins/page-loading.client.t
 
 ```ts
 // ✅ query loading：兩段都要（status 首載無資料、asyncStatus refetch 中）
-const { data, status, asyncStatus } = useFooListQuery(params)
 const isLoading = computed(() => status.value === 'pending' || asyncStatus.value === 'loading')
 
 // ✅ mutation loading：一律 asyncStatus / isLoading；SHOULD 不解構 mutation 物件（可讀 + 可 grep）
-const deleteMutation = useDeleteFooMutation()
-const deleting = computed(() => deleteMutation.asyncStatus.value === 'loading')
-//   或 template 直接：:loading="deleteMutation.isLoading.value"
+const deleting = computed(() => deleteMutation.asyncStatus.value === 'loading') // 或 :loading="deleteMutation.isLoading.value"
 
-// ✅ status 仍可用於成功 / 失敗判斷（watch 或 onSuccess/onError），那才是它的用途
-watch(() => acceptMutation.status.value, (s) => { if (s === 'success') toast.success('已核准') })
-```
-
-```ts
 // ❌ mutation loading 用 status === 'pending'：mount 後恆為 true → 永久 spinner
-const { mutate: accept, status: acceptStatus } = useAcceptMutation(id)
-const acceptLoading = computed(() => acceptStatus.value === 'pending')  // BUG
+const acceptLoading = computed(() => acceptStatus.value === 'pending') // BUG
 ```
+
+`status` 仍可用於成功／失敗判斷（`watch` 或 `onSuccess`／`onError`），那才是它的用途。
 
 > ⚠️ **不要反向誤修**：query 的 `status === 'pending'` 是**對的**（首載無資料就是要顯示 loading）。只禁 **mutation** 的 `status === 'pending'`。
 
@@ -65,11 +58,9 @@ const acceptLoading = computed(() => acceptStatus.value === 'pending')  // BUG
 
 ## Tier 2.5 Mechanical Enforcement（4 層，對齊 nuxt-ui-native-picker-ban）
 
-| 層 | scope | 行為 |
-| --- | --- | --- |
-| impl-time rule（本檔） | 當次 session 寫的 `.vue` | agent 自查 |
-| pre-commit gate | staged `.vue` | **blocking**（`vendor/scripts/pre-commit/checks/mutation-loading.sh`） |
-| pre-push gate | 全 repo `.vue` | **warn-only**（歷史命中多；某 consumer 清到 0 後可在自家 `pre-push/runner.sh` 改 blocking） |
-| review 層 | PR diff | `clade-review-rules.md` § Pinia Colada mutation loading |
+- impl-time rule（本檔）：當次 session 寫的 `.vue`，agent 自查
+- pre-commit gate：staged `.vue`，**blocking**（`vendor/scripts/pre-commit/checks/mutation-loading.sh`）
+- pre-push gate：全 repo `.vue`，**warn-only**（歷史命中多；某 consumer 清到 0 後可在自家 `pre-push/runner.sh` 改 blocking）
+- review 層：PR diff，`clade-review-rules.md` § Pinia Colada mutation loading
 
 兩個 gate 共用偵測器 `vendor/scripts/checks/mutation-loading-detect.ts`（支援跨行 destructuring；只認 alias 來自 `use*Mutation()` 或物件名帶 `Mutation` 的 `status === 'pending'`，query 不誤報）。跨 consumer 盤點：`scripts/audit-pinia-mutation-loading.ts`。

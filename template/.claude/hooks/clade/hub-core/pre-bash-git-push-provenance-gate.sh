@@ -41,9 +41,11 @@ esac
 #      remote and refspecs are judged exactly), git stash push, git help, a -m/--message/-F value of
 #      commit / stash / tag / merge / notes, or stdin data of a git command. Any other "push" — bash -c '…',
 #      eval, an alias in -c, echo, a script name — makes the command UNCERTAIN: that text may run as a push.
-#   UNCERTAIN means: in every candidate dir, judge HEAD, local main/master and every local branch the command
-#   names as if pushed to main and master. Exact mode judges only refspecs whose destination may be main/master
-#   (forms this hook does not read — @{…}, {a,b}, globs — count as main; HEAD, @ and heads/ are resolved).
+#   UNCERTAIN means: in every candidate dir, judge HEAD, local main/master, every local branch the command names
+#   and every commit it names (remote-tracking ref, tag, SHA) as if pushed to main and master. Exact mode judges
+#   only refspecs whose destination may be main/master (HEAD, @ and heads/ are resolved; {a,b} is brace-expanded;
+#   a glob source is expanded over the refs it matches, destination mapped; what cannot be read counts as main
+#   or falls back to the UNCERTAIN set). A bare push judges remote.origin.push's refspecs when set.
 # Candidate dirs = the hook's start dir, plus every statically resolvable target of cd / pushd / git -C /
 # --git-dir / --work-tree / GIT_DIR= / GIT_WORK_TREE= anywhere in the command; each push is judged in each.
 # Bash 3.2 (macOS) compatible: no associative arrays, no mapfile, no case-conversion expansion.
@@ -166,12 +168,18 @@ lex_commands() {
 # resolve_dir <base> <target>: absolute dir for <target> relative to <base>; prints nothing when it cannot be
 # resolved statically (variables, command substitution, cd -, nonexistent).
 resolve_dir() {
-  local base=$1 t=$2 cand
+  local base=$1 t=$2 cand vname
   case "$t" in
     '$HOME'|'${HOME}') t="~" ;;
     '$HOME/'*) t="~/${t#'$HOME/'}" ;;
     '${HOME}/'*) t="~/${t#'${HOME}/'}" ;;
   esac
+  # A variable the hook's own environment defines is read, so cd "$REPO" / git -C "${REPO}/x" still names a dir;
+  # one it does not know (set only inside the command, or a $(…)) stays unresolved and drops out.
+  if [[ "$t" =~ ^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?(/.*)?$ ]]; then
+    vname=${BASH_REMATCH[1]}
+    if [ -n "${!vname-}" ]; then t="${!vname}${BASH_REMATCH[2]-}"; fi
+  fi
   case "$t" in
     ''|-) return 0 ;;
     '~') cand=${HOME:-} ;;
@@ -355,24 +363,257 @@ dst_may_be_main() {
   return 1
 }
 
+# SCAN_TEXT: the text UNCERTAIN mode reads ref names and globs from — the command, plus any refspec handle_spec
+# could not read (a nested-brace remote.origin.push value never appears in the command).
+SCAN_TEXT=$command
+
+# scan_tokens: the words of SCAN_TEXT as bash hands them to git. Quote and backslash characters are deleted first, so
+# adjacent pieces ('upstream/'bad) rejoin into one word instead of being cut at the quote; what is left is split only
+# where the shell splits (whitespace and the metacharacters ; & | ( ) < > and a backtick), never on ref-name punctuation:
+# git allows #, =, %, !, +, @, , and non-ASCII bytes in a ref, so "fix/#12:main" stays one word.
+scan_tokens() {
+  printf '%s' "$SCAN_TEXT" | tr -d '\\"'"'" | tr ' \t;&|()<>`' '\n' | grep -v '^$' || true
+}
+
+# NAMED: every ref-like word SCAN_TEXT names, computed on first use. Each scan token is brace-expanded (the piece split
+# on "{},:+" only when the braces cannot be read), cut at ":" into refspec halves, and a half holding "@{" (@{-1}, @{u},
+# main@{1}) is kept whole for rev-parse; every half is also kept whole, then split on characters outside the plain
+# ref-name set (so --opt=ref and the like still yield the ref).
+NAMED=""
+NAMED_SET=0
+named_words() {
+  if [ "$NAMED_SET" -eq 0 ]; then
+    local tok exp part
+    NAMED=$(
+      while IFS= read -r tok; do
+        case "$tok" in
+          *'{'*|*'}'*) exp=$(expand_braces "$tok") || exp=$(printf '%s' "$tok" | tr '{},' '\n') ;;
+          *) exp=$tok ;;
+        esac
+        while IFS= read -r part; do
+          part=${part#+}
+          printf '%s\n' "$part"
+          printf '%s\n' "$part" | tr -c 'A-Za-z0-9._/-' '\n'
+        done < <(printf '%s\n' "$exp" | tr ':' '\n')
+      done < <(scan_tokens) | sed 's#^refs/heads/##' | grep -v '^$' | sort -u || true)
+    NAMED_SET=1
+  fi
+}
+
+# glob_variants <src>: the full ref patterns a refspec source could mean (git DWIMs a short name under refs/{heads,tags,remotes}).
+glob_variants() {
+  local src=$1
+  case "$src" in
+    refs/*) printf '%s\n' "$src" ;;
+    *) printf '%s\n' "$src" "refs/heads/$src" "refs/tags/$src" "refs/remotes/$src" ;;
+  esac
+}
+
+# glob_refs <dir> <pattern>: "<refname> <sha>" for every ref a push refspec glob matches. for-each-ref patterns are
+# path-anchored (its "*" stops at "/"), a refspec's "*" crosses "/": list from the literal directory the pattern starts
+# with, then filter with case, whose "*" crosses "/". Returns 1 when the refs cannot be listed.
+glob_refs() {
+  local dir=$1 p=$2 prefix base="" all ref sha
+  prefix=${p%%[*?[]*}
+  case "$prefix" in */*) base=${prefix%/*} ;; esac
+  if [ -n "$base" ]; then
+    all=$(git -C "$dir" for-each-ref --format='%(refname) %(objectname)' "$base" 2>/dev/null) || return 1
+  else
+    all=$(git -C "$dir" for-each-ref --format='%(refname) %(objectname)' 2>/dev/null) || return 1
+  fi
+  while read -r ref sha; do
+    [ -n "$ref" ] || continue
+    # shellcheck disable=SC2254  # $p is meant to be a pattern
+    case "$ref" in $p) printf '%s %s\n' "$ref" "$sha" ;; esac
+  done <<<"$all"
+  return 0
+}
+
+# glob_commits <dir>: the commits of every ref a glob in SCAN_TEXT could push. A glob piece counts when it holds a "/" or
+# sits in a refspec (token with ":"), so `ls *` is not read as a refspec. Destination pieces of brace words are read too (wide).
+glob_commits() {
+  local dir=$1 tok piece pieces p ref sha
+  while IFS= read -r tok; do
+    case "$tok" in *'*'*|*'?'*|*'['*) ;; *) continue ;; esac
+    case "$tok" in
+      *'{'*|*'}'*)
+        # the word bash hands to git: expand the braces, then each result's source half; unreadable braces → every piece
+        if pieces=$(expand_braces "$tok"); then
+          pieces=$(printf '%s\n' "$pieces" | sed 's/^+//; s/:.*//')
+        else
+          pieces=$(printf '%s' "$tok" | tr '{},:+' '\n')
+        fi ;;
+      *) piece=${tok#+}; pieces=${piece%%:*} ;;
+    esac
+    while IFS= read -r piece; do
+      case "$piece" in *'*'*|*'?'*|*'['*) ;; *) continue ;; esac
+      case "$piece" in */*) ;; *) case "$tok" in *:*) ;; *) continue ;; esac ;; esac
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        while read -r ref sha; do
+          [ -n "$sha" ] && printf '%s\n' "$sha"
+        done < <(glob_refs "$dir" "$p" || true)
+      done < <(glob_variants "$piece")
+    done <<<"$pieces"
+  done < <(scan_tokens)
+  return 0
+}
+
+# add_uncertain_targets <dir>: judge as a push to main/master everything the command could be pushing from <dir>:
+# HEAD, local main/master, every local branch the command names, every other commit the command names —
+# remote-tracking refs, tags, SHAs (a word that resolves to a commit; pure-hex words under 7 chars are prose) —
+# and every ref a glob it holds matches.
+add_uncertain_targets() {
+  local dir=$1 branches tips named_hits named_commits b tip
+  named_words
+  branches=$(git -C "$dir" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null || true)
+  tips="HEAD"
+  if [ -n "$branches" ]; then
+    named_hits=$( { printf 'main\nmaster\n'; printf '%s\n' "$NAMED"; } | grep -xF -f <(printf '%s\n' "$branches") | sort -u || true)
+    while IFS= read -r b; do
+      [ -n "$b" ] && tips="$tips"$'\n'"refs/heads/$b"
+    done <<<"$named_hits"
+  fi
+  named_commits=$(printf '%s\n' "$NAMED" \
+    | awk 'length($0) > 0 && !($0 ~ /^[0-9a-f]+$/ && length($0) < 7) { print $0 "^{commit}" }' \
+    | git -C "$dir" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null \
+    | awk '$2 == "commit" { print $1 }' | sort -u || true)
+  while IFS= read -r b; do
+    [ -n "$b" ] && tips="$tips"$'\n'"$b"
+  done <<<"$named_commits"
+  named_commits=$(glob_commits "$dir" | sort -u || true)
+  while IFS= read -r b; do
+    [ -n "$b" ] && tips="$tips"$'\n'"$b"
+  done <<<"$named_commits"
+  while IFS= read -r tip; do
+    [ -n "$tip" ] || continue
+    add_target "$dir" main "$tip"
+    add_target "$dir" master "$tip"
+  done <<<"$tips"
+  return 0
+}
+
+# expand_braces <word>: the bash brace expansion of <word>, one result per line (nested groups included). Returns 1 when it
+# cannot be read (ranges, an unbalanced brace, more than 64 results): the caller then judges the wide set. Call it inside
+# $(...) so BRACE_N starts at 0 for each word.
+BRACE_N=0
+expand_braces() {
+  local w=$1 n i j c d depth=0 start=-1 end=-1 body pre post item cur out
+  local -a items=()
+  case "$w" in *'{'*|*'}'*) ;; *) printf '%s\n' "$w"; return 0 ;; esac
+  n=${#w}
+  for ((i = 0; i < n; i++)); do
+    c=${w:i:1}
+    if [ "$c" = "{" ]; then
+      [ "$depth" -gt 0 ] || start=$i
+      depth=$((depth + 1))
+    elif [ "$c" = "}" ]; then
+      [ "$depth" -gt 0 ] || return 1
+      depth=$((depth - 1))
+      if [ "$depth" -eq 0 ]; then end=$i; break; fi
+    fi
+  done
+  [ "$start" -ge 0 ] && [ "$end" -ge 0 ] || return 1
+  body=${w:$((start + 1)):$((end - start - 1))}
+  pre=${w:0:start}
+  post=${w:$((end + 1))}
+  case "$body" in *'..'*) return 1 ;; esac
+  # split the body on its top-level commas
+  cur=""; d=0
+  for ((j = 0; j < ${#body}; j++)); do
+    c=${body:j:1}
+    case "$c" in '{') d=$((d + 1)) ;; '}') d=$((d - 1)) ;; esac
+    if [ "$c" = "," ] && [ "$d" -eq 0 ]; then items+=("$cur"); cur=""; else cur+=$c; fi
+  done
+  items+=("$cur")
+  if [ ${#items[@]} -eq 1 ]; then
+    # {x} without a comma stays literal (so does @{-1}); a group nested inside it is not read
+    case "$body" in *'{'*) return 1 ;; esac
+    out=$(expand_braces "$post") || return 1
+    while IFS= read -r item; do printf '%s\n' "${pre}{${body}}${item}"; done <<<"$out"
+    return 0
+  fi
+  for item in "${items[@]}"; do
+    BRACE_N=$((BRACE_N + 1))
+    [ "$BRACE_N" -le 64 ] || return 1
+    expand_braces "${pre}${item}${post}" || return 1
+  done
+  return 0
+}
+
+# add_glob_targets <dir> <cur> <src> <dst>: a glob source (refs/heads/*:refs/heads/*) pushes every ref it matches;
+# judge each matched ref whose destination may be main/master. Cannot list refs → judge the wide set.
+add_glob_targets() {
+  local dir=$1 cur=$2 src=$3 dst=$4 p variants refs ref sha d prefix suffix cap b
+  variants=$(glob_variants "$src")
+  while IFS= read -r p; do
+    if ! refs=$(glob_refs "$dir" "$p"); then
+      add_uncertain_targets "$dir"
+      return 0
+    fi
+    while read -r ref sha; do
+      [ -n "$ref" ] || continue
+      d=$dst
+      case "$dst" in
+        *'*'*)
+          case "$p" in
+            *'*'*'*'*|*'?'*|*'['*) ;;   # capture not computable: d keeps the "*" and counts as main
+            *)
+              prefix=${p%%'*'*}; suffix=${p#*'*'}
+              cap=${ref#"$prefix"}; cap=${cap%"$suffix"}
+              d="${dst%%'*'*}${cap}${dst#*'*'}" ;;
+          esac ;;
+      esac
+      dst_may_be_main "$d" "$cur" || continue
+      for b in main master; do add_target "$dir" "$b" "$sha"; done
+    done <<<"$refs"
+  done <<<"$variants"
+  return 0
+}
+
+# handle_spec <dir> <cur> <refspec>: judge one refspec as written on the command line or in remote.origin.push.
+handle_spec() {
+  local dir=$1 cur=$2 raw=$3 expanded spec src dst tip src_sha b
+  if ! expanded=$(expand_braces "$raw"); then
+    SCAN_TEXT="$SCAN_TEXT $raw"; NAMED_SET=0
+    add_uncertain_targets "$dir"
+    return 0
+  fi
+  while IFS= read -r spec; do
+    [ -n "$spec" ] || continue
+    spec=${spec#+}
+    case "$spec" in
+      :)   # bare ':' (or '+:') is "push matching branches", main included — not a deletion
+        for b in main master; do add_target "$dir" "$b" "refs/heads/$b"; done
+        continue ;;
+      :*) continue ;;   # deletion
+    esac
+    case "$spec" in
+      *:*) src=${spec%%:*}; dst=${spec#*:} ;;
+      *) src=$spec; dst=$spec ;;
+    esac
+    [ -n "$dst" ] || dst=$src
+    case "$src" in
+      *'*'*|*'?'*|*'['*) add_glob_targets "$dir" "$cur" "$src" "$dst"; continue ;;
+    esac
+    dst_may_be_main "$dst" "$cur" || continue
+    tip="HEAD"
+    case "$src" in
+      HEAD|@) ;;
+      *)
+        if src_sha=$(git -C "$dir" rev-parse --verify --quiet "${src}^{commit}" 2>/dev/null) && [ -n "$src_sha" ]; then
+          tip=$src_sha
+        fi ;;
+    esac
+    for b in main master; do add_target "$dir" "$b" "$tip"; done
+  done <<<"$expanded"
+  return 0
+}
+
 if [ "$UNCERTAIN" -eq 1 ]; then
-  # Judge as a push to main/master: HEAD, local main/master, and every local branch the command names.
-  NAMED=$(printf '%s' "$command" | tr -c 'A-Za-z0-9._/-' '\n' | sed 's#^refs/heads/##' | grep -v '^$' | sort -u || true)
   while IFS= read -r dir; do
     [ -n "$dir" ] || continue
-    branches=$(git -C "$dir" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null || true)
-    tips="HEAD"
-    if [ -n "$branches" ]; then
-      named_hits=$( { printf 'main\nmaster\n'; printf '%s\n' "$NAMED"; } | grep -xF -f <(printf '%s\n' "$branches") | sort -u || true)
-      while IFS= read -r b; do
-        [ -n "$b" ] && tips="$tips"$'\n'"refs/heads/$b"
-      done <<<"$named_hits"
-    fi
-    while IFS= read -r tip; do
-      [ -n "$tip" ] || continue
-      add_target "$dir" main "$tip"
-      add_target "$dir" master "$tip"
-    done <<<"$tips"
+    add_uncertain_targets "$dir"
   done <<<"$DIRS"
 else
   # Exact: every parsed push × every candidate dir → protected updates.
@@ -390,38 +631,31 @@ else
       current_branch=$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
       if [ ${#parts[@]} -gt 1 ]; then
         for spec in "${parts[@]:1}"; do
-          spec=${spec#+}
-          case "$spec" in
-            :*) continue ;;   # deletion
-            *:*) src=${spec%%:*}; dst=${spec#*:} ;;
-            *) src=$spec; dst=$spec ;;
-          esac
-          [ -n "$dst" ] || dst=$src
-          dst_may_be_main "$dst" "$current_branch" || continue
-          tip="HEAD"
-          case "$src" in
-            HEAD|@) ;;
-            *)
-              if src_sha=$(git -C "$dir" rev-parse --verify --quiet "${src}^{commit}" 2>/dev/null) && [ -n "$src_sha" ]; then
-                tip=$src_sha
-              fi ;;
-          esac
-          for b in main master; do add_target "$dir" "$b" "$tip"; done
+          handle_spec "$dir" "$current_branch" "$spec"
         done
       else
-        # Bare push follows push.default / branch config: judge when the branch is main/master, tracks
-        # main/master, or origin carries its own push refspecs.
+        # Bare push: remote.origin.push refspecs win over push.default; else it follows push.default / branch config.
         r=$remote
         [ -n "$r" ] || r=$(git -C "$dir" config --get "branch.${current_branch}.remote" 2>/dev/null || echo "")
         [ -n "$r" ] || r=origin
         case "$r" in origin|*/*|*:*) ;; *) continue ;; esac
-        merge=$(git -C "$dir" config --get "branch.${current_branch}.merge" 2>/dev/null || echo "")
         push_cfg=$(git -C "$dir" config --get-all "remote.origin.push" 2>/dev/null || echo "")
-        case "$current_branch|$merge" in
-          main\|*|master\|*|*\|refs/heads/main|*\|refs/heads/master) ;;
-          *) [ -n "$push_cfg" ] || continue ;;
-        esac
-        for b in main master; do add_target "$dir" "$b" "HEAD"; done
+        if [ -n "$push_cfg" ]; then
+          while IFS= read -r cfg_spec; do
+            [ -n "$cfg_spec" ] || continue
+            handle_spec "$dir" "$current_branch" "$cfg_spec"
+          done <<<"$push_cfg"
+        else
+          merge=$(git -C "$dir" config --get "branch.${current_branch}.merge" 2>/dev/null || echo "")
+          push_default=$(git -C "$dir" config --get "push.default" 2>/dev/null || echo "")
+          case "$current_branch|$merge" in
+            main\|*|master\|*|*\|refs/heads/main|*\|refs/heads/master)
+              for b in main master; do add_target "$dir" "$b" "HEAD"; done ;;
+          esac
+          if [ "$push_default" = "matching" ]; then
+            for b in main master; do add_target "$dir" "$b" "refs/heads/$b"; done
+          fi
+        fi
       fi
     done <<<"$DIRS"
   done

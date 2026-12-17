@@ -16,17 +16,7 @@ paths: ['specs/plans/**/tasks.md', 'specs/plans/**/design.md', '.claude/agents/*
 
 所有 Pi 席位一律經 `vendor/scripts/pi-dispatch.ts`（禁用 tier 由 dispatcher exit 1 攔截，見 [[agent-routing.routing-table]] § 禁用）。**NEVER** 以直接 `codex exec`／`codex review` 或 `codex:rescue`／`codex:setup`／`codex:codex-rescue` 替代，**禁止**叫使用者切 CLI 或純文字 handoff。
 
-流程：
-1. 長 prompt 寫 `/tmp/pi-<topic>-<slug>-prompt.md`，背景執行：
-   ```bash
-   node ~/offline/clade/vendor/scripts/pi-dispatch.ts \
-     --brief /tmp/pi-<topic>-<slug>-prompt.md --cwd <cwd> --label <topic>-<slug> \
-     --model <pi-model> --effort <TIER_EFFORT> --route <routing-table|claude-delegate-sub|fallback-chain|manual> \
-     --tier-basis <table-row|delegate-sub|quota-fallback|manual> [--table-row <row>] [--retry-of <label>] [--task-role <planning|decision|review>]
-   ```
-   `--model`／`--effort` 必依 [[agent-routing.routing-table]] 首跳與 `TIER_EFFORT`；配額／runtime 不可用依 `next_step` 走鏈尾。
-2. 立刻回報 bash job ID 並啟動 § 監看排程（notification-only＋單一 1200–1800s 安全網，禁短輪詢與 subagent 薄中介）。
-3. 收到 `<task-notification> status=completed` → `BashOutput` 讀 stdout → 先跑 [[agent-routing.pi-input-intercept]] § 問題偵測 → 整理回報；**NEVER** 沉默等使用者問進度。
+流程：長 prompt 寫 `/tmp/pi-<topic>-<slug>-prompt.md`，背景執行 `node ~/offline/clade/vendor/scripts/pi-dispatch.ts --brief <prompt> --cwd <cwd> --label <topic>-<slug> --model <pi-model> --effort <TIER_EFFORT> --route <routing-table|claude-delegate-sub|fallback-chain|manual> --tier-basis <table-row|delegate-sub|quota-fallback|manual> [--table-row <row>] [--retry-of <label>] [--task-role <planning|decision|review>]`（`--model`／`--effort` 依 [[agent-routing.routing-table]] 首跳與 `TIER_EFFORT`；配額／runtime 不可用依 `next_step` 走鏈尾）→ 立刻回報 bash job ID 並啟動本檔「監看排程」節（notification-only＋單一 1200–1800s 安全網，禁短輪詢與 subagent 薄中介）→ 收到 `<task-notification> status=completed` 後 `BashOutput` 讀 stdout，先跑 [[agent-routing.pi-input-intercept]] § 問題偵測再整理回報；**NEVER** 沉默等使用者問進度。
 
 External web retrieval：`<topic>`=`external-web`、`<cwd>`=`/tmp`、純讀（現況空鏈：單一來源主線直接做，多條獨立路徑可派 `dispatch-fallback`）。
 
@@ -121,13 +111,7 @@ completed 顯示阻塞或 failed／cancelled 時：attended 用 `structured user
 - 預設安全網 `1200`–`1800`s（prompt 為 canonical inert control message；仍 running 以同間隔重排）。
 - **180s 窮舉例外**：`commit` gate 0-A.1 Pi review、`version-upgrade` Phase C low-risk review（並行軸銜接；仍用 inert prompt 不讀 output）。
 - 禁止 `< 60`s；**上限 `3300`s**（兼負 [[agent-routing]] § 主線靜默上限 cache-keepalive，不另排第二 wakeup）。`reason` 具名描述對象，不把原任務內容複製進 prompt。
-
-### 與「不要把工作往後放」禁令的關係
-
-`native wakeup scheduler` 用於背景 job 遺失通知兜底與收尾，屬主動監看而非把當下可做工作延後，兩者不衝突。
-
-### 監看期間的紀律
-
+- `native wakeup scheduler` 屬主動監看（背景 job 遺失通知兜底與收尾），不違反「不要把工作往後放」。
 - **NEVER** 在 wakeup control turn 做探索或原任務；**NEVER** 未經 `structured user-input surface` 自殺／重派；收到 `<task-notification>` 或收割完成後 **MUST** 停 wakeup。
 
 ## Orchestration Residency — 機械 Enforcement（residency-classify）
@@ -180,10 +164,6 @@ Controlled execution 在未綁定 Herdr owner 且無停止 completion receipt �
 - `blockers` 有新項 → 立刻 `structured user-input surface` 升級。
 - 含 `UNCERTAIN(time-budget-exhausted)` → 整理 partial 結果回報。
 
-### 與 Pi Watch Protocol 的差別
-
-Pi Watch 靠 completion notification＋1200–1800s `native wakeup scheduler`；Verify Watch 靠讀 `progress.json`＋`SendMessage`（長時間無他事才可 `native wakeup scheduler(900)`），60 min hard budget＋45 min stale 介入。
-
 ### 必禁事項
 
 派 verify mode 必啟動 Watch Protocol；不未經 `structured user-input surface` 取消（除已宣告 `time-budget-exhausted`）；brief 不缺 Hard budget／Checkpoint／Fail-fast／單 call ≤ 1 語義動作，也不在範例串多個 `agent-browser` 命令。
@@ -201,7 +181,6 @@ Pi Watch 靠 completion notification＋1200–1800s `native wakeup scheduler`；
 - **現況鏈尾（`chainTerminal()`）**：`mechanical-fanout`、`read-heavy-scan` → `haiku-scanner`（Claude Haiku 5.5（effort: medium），不可用時 `dispatch-fallback`）；`web-search`、`notion-ops`、`screenshot-review-verify`、`copywriting-draft` 與 readonly `delegate-sub` → `dispatch-fallback`（Claude Opus 5.5（effort: low））；mutation `delegate-sub` → `sonnet-implementer`（Claude Sonnet 5.5（effort: high））；`version-upgrade-research`、`code-locate`（首跳 `haiku-locator`）→ 主線。**NEVER** 回 blocker 當鏈尾或改派禁用 model。
 - `workspace_access` 由 table row 推導、manual 顯式宣告或 `--retry-of` 繼承；任何改檔／commit 呼叫者必宣告 `mutation`。
 - 降 effort 不是降級鏈一步（配額按 model 記）。`delegate-sub` 品質失敗（exit 2）走 `fallback --reason delegate-quality-escalation` 升 `sonnet-implementer`，仍不合格由主線接手。
-- grok 跳恢復時由 dispatcher 機械驗 `PRECONDITIONS_VERIFIED:`（缺則改判 exit 2）。
 - 鏈尾落主線時 session 結尾必報因配額耗盡由主線執行的件數與 reset 資訊。
 
 ## Dispatch 資料邊界（全文）
@@ -222,9 +201,6 @@ Pi Watch 靠 completion notification＋1200–1800s `native wakeup scheduler`；
 | 完整 log／DB dump／request body | 取樣＋遮蔽片段 |
 
 判準為資料是否離開本 session 進另一 runtime，判不出就不帶。
-
-### 為什麼這條沒有機械網子接
-
 `vendor/signals/redact.ts` 只攔 signal payload，本節是 dispatch prompt 唯一防線。
 
 ## Watch 行為禁令（全文）
@@ -239,9 +215,7 @@ Pi Watch 靠 completion notification＋1200–1800s `native wakeup scheduler`；
 - 收 `verify:ui` evidence 唯一入口為 `/review screenshot` 直派 `screenshot-review-verify` 載體（`dispatch-fallback`），**NEVER** 派 general-purpose／worktree 自跑 playwright／agent-browser。
 - Pi 由該層編排者在自家 sandbox 直接 Bash background 派出並自跑 § 監看排程（編排者外零探針，見 § 跨 sandbox 可見度約束 v2）。**本列的範圍只及 `wt` 建立（或接續）隔離環境並在樹內續跑 next-skill 的 worktree subagent**，**NEVER** 外推成「任意 native delegation subagent 都可以派 pi」。
 
-## 配額與 residency 的下推
-
-### 最小 dispatch 門檻（避免瑣碎 override）
+## 最小 dispatch 門檻（避免瑣碎 override）
 
 codex-primary verdict 且 `git diff --stat` ≤2 files、預估 ≤20 行、不涉 migration／auth／RLS／permission → 原執行者直接做（residency-classify 仍記 `trivial-threshold`）。Claude Code effective-model 邊界見 [[agent-routing]] § Runtime residency and native transport。
 
@@ -254,7 +228,3 @@ codex-primary verdict 且 `git diff --stat` ≤2 files、預估 ≤20 行、不�
 ## Herdr transport 邊界
 
 邊界、pane 拓樸與失敗處置統一見 [[session-tasks.operations]] § Herdr session transport（本檔不複述）。
-
-## 串行鏈的既有實例
-
-> [[agent-routing.dispatch-execution]] § 派多少 除防「拆給 N 個 worker」（`handoff/rules/relay接力判準.md` §0、`session-tasks.operations.md` § 派幾個 pane、`durable-brief撰寫判準.md` § 2）外，另防「切成 worker ＋ 主線自己」。

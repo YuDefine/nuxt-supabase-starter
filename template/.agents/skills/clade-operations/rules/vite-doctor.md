@@ -12,17 +12,7 @@ vite-doctor 掃描 Nuxt/Vue/Vite/Nitro 專案，在 review 前偵測 hydration�
 ## MUST
 
 1. **devDependency 必裝**：`pnpm add -D vite-doctor`（`/commit` 0-C gate 會偵測 `scripts.doctor` 是否存在，**缺裝直接 block commit**，不是跳過）
-2. **Nuxt consumer 必啟用 module**：在 `nuxt.config.ts` 加入 `vite-doctor/nuxt`，使用 clade 共用 preset：
-
-   ```typescript
-   import { doctorRules } from './vendor/doctor-shared/preset'
-
-   export default defineNuxtConfig({
-     modules: [
-       ['vite-doctor/nuxt', { config: { rules: doctorRules } }],
-     ],
-   })
-   ```
+2. **Nuxt consumer 必啟用 module**：在 `nuxt.config.ts` 的 `modules` 加入 `['vite-doctor/nuxt', { config: { rules: doctorRules } }]`，`doctorRules` 取自 clade 共用 preset `./vendor/doctor-shared/preset`。
 
    import **NEVER 帶 `.ts` 副檔名** —— `nuxt.config.ts` 在 `nuxt typecheck` 的 program 內，
    帶副檔名在 Nuxt 4.4.x 是 `TS5097`，會擋死**所有** push（見 `rules/core/code-style.md`
@@ -44,29 +34,13 @@ vite-doctor 掃描 Nuxt/Vue/Vite/Nitro 專案，在 review 前偵測 hydration�
 4. **覆寫規則**須有理由：per-consumer override 只用於確實不適用的規則（如不使用 `@nuxt/ui` 時關閉 `nuxt/ui/*`）
 5. **版本 fleet 統一鎖精確 `0.1.0`**：`devDependencies.vite-doctor` 寫 `"0.1.0"`，不帶 `^`／`~`。規則 id、診斷代碼與 JSON 形狀隨版本變動，各 consumer 版本不一就會「這邊綠、那邊紅」；升版由 clade 統一改 preset 並散播，NEVER 單一 consumer 自升
 6. **NUXT0037 遇到專案自己的 server guard helper → 登記到該規則的 `guards` 選項，NEVER suppress／關規則**：先確認 handler 真的呼叫了 guard（或有 server middleware 擋住），Doctor 只是跟不進專案自己的函式。登記在 consumer 根目錄 `doctor.config.ts`，值是 `[severity, { guards: [...函式名稱] }]`（選項名稱與格式見 `node_modules/vite-doctor/dist/no-route-middleware-api-security-*.mjs` 的 `ctx.options?.guards`）：
-
-   ```typescript
-   import { doctorCliConfig, doctorRules } from './vendor/doctor-shared/preset'
-
-   export default {
-     ...doctorCliConfig,
-     rules: {
-       ...doctorRules,
-       'nuxt/middleware/no-route-middleware-api-security': ['error', { guards: ['requireAdmin'] }],
-     },
-   }
-   ```
+   例：`rules: { ...doctorRules, 'nuxt/middleware/no-route-middleware-api-security': ['error', { guards: ['requireAdmin'] }] }`（`...doctorCliConfig` 展開在前）。
 
    `guards` 只收函式名稱字串；severity 沿用 preset 的 `error`。handler 真的沒有保護是安全漏洞，要修授權，不是登記 guard。
 
 ## CLI
 
-```bash
-pnpm run doctor                        # 全掃 + CI gate（run 必要；裸 pnpm doctor 撞 pnpm 內建子命令）
-pnpm run doctor --changed              # 只掃改動檔
-pnpm run doctor --fix                  # 自動修 safe fixes
-pnpm run doctor --rules "nuxt/hydration/*"  # 只跑特定規則
-```
+`pnpm run doctor` 全掃＋CI gate（`run` 必要；裸 `pnpm doctor` 撞 pnpm 內建子命令）；旗標：`--changed`（只掃改動檔）、`--fix`（safe fixes）、`--rules "nuxt/hydration/*"`（特定規則）。
 
 初始化的 `scripts.doctor` 使用 `node vendor/doctor-shared/run.mjs`。入口讀本專案已安裝
 CLI 的 help，選擇舊版 `scan` 或新版 positional path，保留 `--max-warnings 0` 與附加參數。

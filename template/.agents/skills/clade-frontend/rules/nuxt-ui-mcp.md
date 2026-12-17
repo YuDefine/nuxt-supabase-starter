@@ -52,9 +52,8 @@ Query 來源：nuxt-ui-remote `search-components: select`, `get-component: UComm
 | --- | --- | --- | --- |
 | A | `USelect` | 選項 < 20、純點選 | 無搜尋、長清單難用 |
 | B | `UInput` + `UCommandPalette` | 選項多、需搜尋與鍵盤操作 | 首次使用者不知道可以打字 |
-| C | `UModal` + `UTable` | 需要同時看多欄資訊再選 | 開關 modal 打斷流程 |
 
-選擇：**B**（使用者選定）。刀具編號有數百筆且使用者記得部分編號，搜尋是主要入口。
+選擇：**B**（使用者選定）——刀具編號有數百筆且使用者記得部分編號，搜尋是主要入口。淘汰：A 選項數量撐不住。
 淘汰：A 選項數量撐不住；C 的資訊量在這個欄位用不到。
 ```
 
@@ -67,8 +66,6 @@ Query 來源：nuxt-ui-remote `search-components: select`, `get-component: UComm
 - 決策紀錄：plan 的 `selection_row` 與欄位值；同時寫進 `design-review.md` 的 `## 元件選型` 段，每筆一行 `- <surface> family=… selection_row=<列 id>｜band=<列 id>｜no-row｜override=<條目> fields=k=v,…`（`cli.ts summary` 依這四種記號彙總）。靜態可判列另有只印不擋的 `cli.ts lint <dir>`。
 
 **選定之前**可對候選跑 impeccable `critique`（persona 與認知負擔評估），不要等實作完。
-
-**為什麼先查表**：2026-11-18 Charles 對「命中有出處的列可否直接照表選」答「照表選」（span 29f1194190cfcf14）。舊規則要求每個 UI surface 都列候選讓使用者挑，78 個 plan 目錄裡留下 0 份紀錄，等於沒在執行；把「代選」限縮到表沒有依據的情境，才守得住。實作後才發現另一個組合更好，代價是整段重做，所以候選比較與查表都在 plan 階段做。
 
 ## impeccable 在 Nuxt UI 專案（token 對照、落點、live）
 

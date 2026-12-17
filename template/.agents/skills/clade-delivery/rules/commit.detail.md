@@ -106,11 +106,7 @@ Commit 後必對當下捕捉的 `$SHA` 跑 `git show --stat "$SHA" | tail -3`：
 
 ### 推 default branch 前 MUST 列舉並宣告 ahead 範圍（pre-push ahead-ownership gate）
 
-推 default branch 且有 ahead commit 時，`vendor/scripts/pre-push/checks/ahead-ownership.sh` 要求先逐筆列舉再帶雜湊重推：
-```bash
-git log --oneline origin/<default>..<tip>
-CLADE_PUSH_MAIN_AHEAD="$(git rev-list origin/<default>..<tip> | git hash-object --stdin)" git push origin <local>:<default>
-```
+推 default branch 且有 ahead commit 時，`vendor/scripts/pre-push/checks/ahead-ownership.sh` 要求先逐筆列舉（`git log --oneline origin/<default>..<tip>`）再帶 `CLADE_PUSH_MAIN_AHEAD`（ahead 清單的 `git hash-object` 雜湊）重推；擋下時輸出具體指令。
 清單含非本 session commit 時 **NEVER** 代推（先查歸屬）；remote 前移或 tip 換過須重新 fetch 列舉。`CLADE_PROPAGATE` 與 `CLADE_ALLOW_MAIN_COMMIT` 豁免。
 
 ## 程式化區段編輯的定界（hard rule）
@@ -169,12 +165,7 @@ CLADE_PUSH_MAIN_AHEAD="$(git rev-list origin/<default>..<tip> | git hash-object 
 
 ## Tag 位置（release hard gate）
 
-每個 release tag 必打在與 `origin/<default branch>` 同步的 commit：
-```bash
-git fetch origin main && git merge --ff-only origin/main
-git rev-list --left-right --count origin/main...HEAD   # 必須回 `0	0`（左=落後、右=超前）
-git tag v<x.y.z> && git push origin v<x.y.z>
-```
+每個 release tag 必打在與 `origin/<default branch>` 同步的 commit（`git fetch origin main && git merge --ff-only origin/main`，`git rev-list --left-right --count origin/main...HEAD` 須回 `0	0`，再 `git tag`／push）。
 
 ### 機械 gate 與它的邊界
 
@@ -183,7 +174,3 @@ git tag v<x.y.z> && git push origin v<x.y.z>
 ### CI 紅在 tag-triggered run 時，第一件事
 
 先跑 `git fetch origin main --tags && git rev-list --count <tag>..origin/main` 排除 tag 落後，再看 test（詳見 [[pitfall-tag-cut-from-stale-commit]]）。
-
-## 搭配
-
-當前 runtime 投影的 commit skill 定義 procedure；本規則定義政策、閘門與強制入口。

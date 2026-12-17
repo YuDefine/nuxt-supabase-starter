@@ -11,10 +11,6 @@ paths: ['drizzle.config.ts', 'packages/*/drizzle.config.ts', 'app/**/*.ts', 'pac
 
 瀏覽器 `useSupabaseClient()` 向 PostgREST 傳的是 **Supabase Auth JWT**，非 Cookie Session。未用 Supabase Auth（改用 `nuxt-auth-utils`／Better Auth）時，client 直連永遠落成 `anon` role，造成混合 auth 狀態與靜默 401。
 
-## Trigger
-
-選／換 auth 策略、新增 client `useSupabaseClient().from(...)`、新增含 `TO authenticated` RLS policy 的 migration、決定新表 client 存取方式。
-
 ## MUST
 
 1. **換 auth 策略時全面 audit `app/` 的 `useSupabaseClient()`**：逐一改走 server API（`$fetch`/`useFetch`）、確認純 Storage（獨立 bucket policy）、或確認仍有 Supabase Auth JWT。
@@ -99,7 +95,3 @@ Nitro `/api/v1/*` 為預設後端；僅在有紀錄證明以下任一成立時�
 
 - 授權在 handler 層的 consumer，每支 `server/api/**` 寫入 handler（`.post`/`.put`/`.patch`/`.delete`）**MUST** 呼叫 canonical `require*` guard（刻意公開者須列 `SECURITY.md`，[[security-policy]]）。
 - 新增／改寫 guard 或 review 授權 PR 時，用 `rg` 檢查：① 無 `require[A-Z]\w*\(` 的寫入 handler；② `server/utils` 匯出的 `require*` 在 `server/api` 呼叫數為 0（monorepo 換 `packages/*/server/`）——有漏列 Major。
-
-## 相關規則
-
-- [[rls-policy]]、evlog `rules/modules/capabilities/evlog/evlog-adoption.md`、`rules/modules/auth/{supabase-self-hosted,better-auth,nuxt-auth-utils}/`

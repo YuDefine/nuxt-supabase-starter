@@ -9,7 +9,7 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "10c0b0f843a572a338c4f40e993d5811d40aa1d0ee5309eecae5aa6f077d2696"
       }
     },
@@ -21,7 +21,7 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/lib/review-common.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "8cb985f2023c13764538719ab821119e85311a23a7d33dc7921a6aa0a000069b"
       }
     },
@@ -33,7 +33,7 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "10c0b0f843a572a338c4f40e993d5811d40aa1d0ee5309eecae5aa6f077d2696"
       }
     },
@@ -45,8 +45,24 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/lib/review-common.sh",
-        "clade_version": "1.13.120",
+        "clade_version": "1.13.121",
         "sha256": "8cb985f2023c13764538719ab821119e85311a23a7d33dc7921a6aa0a000069b"
+      }
+    },
+    {
+      "id": "impeccable-upstream-c3ea1c79",
+      "paths": [
+        "template/.claude/skills/impeccable/scripts/detector/detect-antipatterns-browser.js",
+        "template/.claude/skills/impeccable/scripts/detector/rules/checks.mjs",
+        "template/.claude/skills/impeccable/scripts/live-browser.js"
+      ],
+      "evidence": {
+        "kind": "regenerate",
+        "command": [
+          "bash",
+          "-c",
+          "# Pre-declared on main before PR #83 restores physical dir template/.claude/skills/impeccable/ at pbakaus/impeccable@c3ea1c79 (oa-batches reads .clade/generated-files.json from base origin/main only; root .claude/skills/impeccable is v4.0.4 and intentionally excluded).\nset -euo pipefail; ref=c3ea1c79f53a6702db581e81c45c599aeb5e25e6; base=https://raw.githubusercontent.com/pbakaus/impeccable/$ref/.agents/skills/impeccable/scripts; dest=template/.claude/skills/impeccable/scripts; for p in detector/detect-antipatterns-browser.js detector/rules/checks.mjs live-browser.js; do curl -q -fsSL --retry 3 --max-time 120 --create-dirs \"$base/$p\" -o \"$dest/$p\"; done"
+        ]
       }
     }
   ]

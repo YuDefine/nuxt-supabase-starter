@@ -48,12 +48,7 @@ Dev-login routes are local/test-only auth bypasses for screenshot automation, E2
 | `hub-auth-supabase-self-hosted` | `/auth/_dev-login` | GET | May keep legacy `/auth/__test-login` when Playwright already depends on it. |
 | `hub-auth-supabase` | `/auth/_dev-login` | GET | Uses managed Supabase service role and project profile/claims sync.（planned，plugin 未建） |
 
-## Decision Reference
+## 參考
 
-完整 canonical decision matrix（route path / method / guard / params / DB mode / audit / naming / open redirect）+
-per-variant TypeScript skeletons + per-consumer migration plan：見 clade `docs/conventions/dev-login-canonical-design.md`。
-
-## Screenshot Integration
-
-- See `screenshot-strategy.md` for screenshot tool selection and artifact naming.
-- The `screenshot-review` agent knows the canonical GET and POST dev-login patterns. Keep agent prompt examples in sync when adding a new auth variant.
+- canonical decision matrix 與 per-variant skeleton：clade `docs/conventions/dev-login-canonical-design.md`。
+- 截圖工具選擇見 `screenshot-strategy.md`；`screenshot-review` agent 內含 canonical GET／POST dev-login 範例，新增 auth variant 時 MUST 同步更新。

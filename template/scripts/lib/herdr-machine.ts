@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { availableParallelism, homedir, loadavg } from 'node:os'
 import { join, resolve } from 'node:path'
 import { isRecord, parseJson } from './json-unknown.ts'
+import { readAwayMachines } from './peer-away.ts'
 import {
   cpuBusyBetween,
   cpuUsePerCore,
@@ -420,12 +421,28 @@ export function peerConfigDriftNote(
   if (env.CLADE_HERDR_PEERS !== undefined) return null
   const labels = registryNodeLabels(registryPath)
   if (!labels?.includes(machine)) return null
+  // 外出（HQ away 登記簿最後一列 out）的機器是被刻意排出 peers 的，不是漂移（dev-node 的預期名單同一判法）。
+  // 放在 registry 判斷之後：consumer 沒有 registry 時不會去讀登記簿。
+  if (readAwayMachines(env).has(machine)) return null
+  // registry 標 `dispatch_excluded` 的節點可被刻意移出 herdr-peers（容忍細節見 scripts/lib/herdr-peers-tolerance.ts；
+  // 這裡只看標記、不驗清單其餘部分）；叫人 bootstrap 反而會把它寫回去，所以這條提示不報。
+  if (registryNodeDispatchExcluded(registryPath, machine)) return null
   const self = localMachineLabel(env) ?? '<本機 label>'
   return `peers 設定漂移：registry 有 ${machine}、本機 herdr-peers 沒列（不是 ${machine} 掛了）→ node scripts/dev-node.ts bootstrap ${self} 重推 herdr-peers`
 }
 
 function defaultDevNodesRegistryPath(): string {
   return resolve(import.meta.dirname, '../../../registry/dev-nodes.json')
+}
+
+function registryNodeDispatchExcluded(path: string, machine: string): boolean {
+  try {
+    const doc = parseJson(readFileSync(path, 'utf8'))
+    if (!isRecord(doc) || !Array.isArray(doc.nodes)) return false
+    return doc.nodes.some((n) => isRecord(n) && n.label === machine && Boolean(n.dispatch_excluded))
+  } catch {
+    return false
+  }
 }
 
 function registryNodeLabels(path: string): string[] | null {
@@ -451,6 +468,8 @@ export function sshRun(
     now?: number
     /** 輪詢用的 peer 查詢帶 true：共用 master 連線（`peerSshOptions`）。 */
     control?: boolean
+    /** stdout／stderr 上限（bytes）；預設 8 MiB。 */
+    maxBuffer?: number
   } = {},
 ): SshResult {
   const env = options.env ?? process.env
@@ -467,7 +486,7 @@ export function sshRun(
       encoding: 'utf8',
       input: options.input ?? '',
       timeout: options.timeout ?? 30_000,
-      maxBuffer: 8 * 1024 * 1024,
+      maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
       env,
     },
   )

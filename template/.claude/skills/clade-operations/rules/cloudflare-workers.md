@@ -61,10 +61,6 @@ D1/R2/KV binding 由 `void.config.ts`＋`void.lock.json` 宣告（prod ID 由 vo
 - **MUST** deploy 走 `pnpm run void:deploy` 並以 `env:` 注入 `CLOUDFLARE_API_TOKEN`／`CLOUDFLARE_ACCOUNT_ID`（範本見 `vendor/snippets/cloudflare-workers/self-hosted-runner-ci.workflow.yml.template` 與 `/yudefine-deploy`）。
 - **MUST** runtime app secret SoT = GitHub repo secret，deploy 前寫暫存 dotenv 後 `void secret sync <dotenv>`（規則照 [[secrets]]；**NEVER** 手動逐筆推）。
 
-### § 7.3 — Fleet 現況
-
-以 `scripts/audit-wrangler-config.ts` 輸出為準。
-
 ## § 8 — Cloudflare 操作工具：void 優先，`cf` 補位（hard rule）
 
 **MUST** 依序：① `void`（見 `node_modules/void/skills/void/SKILL.md`）→ ② 官方 `cf` CLI（見 `cf-cli` skill 與 `cf cli search`）→ ③ HTTP API（`fetch`／cf 未覆蓋端點，註明「cf 未覆蓋」）。**NEVER** 用 wrangler 或 Cloudflare Developer Platform MCP。

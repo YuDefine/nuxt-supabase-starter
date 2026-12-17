@@ -42,24 +42,7 @@ audit_logs 是 **D-pattern canonical truth**（DB row 是 source of truth；evlo
 
 ## Audit helper 接口
 
-每個 consumer **MUST** 用 `server/utils/audit.ts` 統一 helper（vendor template 在 clade `vendor/snippets/audit-pattern/helper.ts`）：
-
-```ts
-const result = await audit(event, {
-  tenantId,
-  actorId: user.id,
-  action: 'data.export',
-  targetType: 'report',
-  targetId: reportId,
-  outcome: 'success',
-  reason: 'user_requested_export',
-  businessKeys: { format: 'csv', rowCount },
-})
-
-log.audit({ action: 'data.export', auditEventId: result.auditEventId })
-```
-
-拒絕路徑用 `auditDeny()`。
+每個 consumer **MUST** 用 `server/utils/audit.ts` 統一 helper（vendor template 在 clade `vendor/snippets/audit-pattern/helper.ts`）。呼叫 `audit(event, { tenantId, actorId, action, targetType, targetId, outcome, reason, businessKeys })` 取 `result.auditEventId`，再 `log.audit({ action, auditEventId })`；拒絕路徑用 `auditDeny()`。
 
 ## 高風險 mutation atomicity
 
@@ -75,19 +58,7 @@ log.audit({ action: 'data.export', auditEventId: result.auditEventId })
 
 ## Audit chain verifier
 
-CI / scheduled task **MUST** 跑 chain verifier query 驗證 0 row：
-
-```sql
-WITH ordered AS (
-  SELECT tenant_id, event_id, prev_hash, hash,
-         lag(hash) OVER (PARTITION BY tenant_id ORDER BY created_at, event_id) AS expected_prev
-  FROM public.audit_logs
-)
-SELECT *
-FROM ordered
-WHERE prev_hash IS DISTINCT FROM expected_prev
-  AND prev_hash IS NOT NULL;
-```
+CI / scheduled task **MUST** 跑 chain verifier query（以 `lag(hash) OVER (PARTITION BY tenant_id ORDER BY created_at, event_id)` 比對 `prev_hash`，非 NULL 且不等者 MUST 為 0 row；範本在 `vendor/snippets/audit-pattern/migration.sql`）。
 
 ## evlog signed chain overlay（O1，optional）
 

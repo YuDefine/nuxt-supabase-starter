@@ -9,10 +9,6 @@ paths: ['.clade/rules/**/*.md', '.claude/rules/**/*.md', '.claude/skills/**/*.md
 
 # Rule Authoring（規約措辭工程）
 
-## Canonical source and native delivery boundary
-
-Central rules are authored in `rules/**/*.md`; consumer-local rules are authored in `.clade/rules/**/*.md`. Each selected rule is packaged into one semantically named native skill under `.claude/skills/clade-*`, or `.agents/skills/clade-*`: `SKILL.md` carries discovery metadata plus one conditional READ line per rule (from its `paths:` or `moment:`), `rules/_index.md` carries the full scope table, and `rules/**/*.md` carries complete bodies. These are generated delivery surfaces, so editing them never changes the canonical source. Rule delivery must not install an automatic injection hook or a single catch-all rule skill; a shared rule keeps its obligation in the common source and records target-specific mechanics in the matching adapter fragment.
-
 操作 SOP 與模板見 `vendor/snippets/rule-authoring/`。
 
 ## 新規則先問能不能寫成檢查（MUST，在分類失敗型態之前）
@@ -59,7 +55,7 @@ Central rules are authored in `rules/**/*.md`; consumer-local rules are authored
 2. **Rationalization table**（藉口必取自真實語料，不虛構假想藉口）。
 3. **Red Flags**（違規前兆句式）。
 
-既有未標 `model＋日期` 的三件套於下次改動或換 model 時重跑對照組（n=5 全過即依 § routing table 變更後的對照組重跑 § 5 解開）。
+既有未標 `model＋日期` 的三件套於下次改動或換 model 時重跑對照組（n=5 全過即依 § routing table 變更後的對照組重跑 § 3 解開）。
 **可選第四件（completion checkbox＋證據 gate）**：限 (1) 完成宣告高違規且 (2) 有外部可取事實可查才加；**(2) 不成立就不要加**（[[checker-subagent]] § 為什麼）。
 
 ## 發佈前驗證
@@ -70,12 +66,10 @@ Central rules are authored in `rules/**/*.md`; consumer-local rules are authored
 
 ## routing table 變更後的對照組重跑（固定 SOP）
 
-1. **觸發**：routing table 載體欄或 `pi-routing-policy.ts` model／effort 變更合入 main 後，`scripts/main-sync.ts` 呼 `vendor/scripts/rule-rerun-trigger.ts` 開 `rule-control-rerun-<key7>`（失敗留 `.clade/rule-rerun-pending` 重試，跨機 `flow where` 去重）。
-2. **範圍**：三件套規約 ∪ pressure scenario 規約。
-3. **固定參數**（`vendor/scripts/lib/rule-control-params.ts`，不臨場改）：解開門檻 `n=5`（失敗 1 次即停保留，5 全過才解開）、長任務多輪完整專案上下文、`behavior-outcome` 實跑評分、對照組讀 `~/offline`/`~/.agents` 須為 0 次。
-4. **隔離**：走 `vendor/scripts/agent-experiment-runner.ts run`（bwrap 隔離，跑前 `probe` 驗過，bwrap 缺席 exit 3 不退無隔離）。
-5. **判定與寫回**：`judgeControlResult(n, passes)` 達 `release` 則解開（被引用錨點留標題，安全／授權類壓一行），寫回 `model＋日期` 並開 PR 走 0-A。
-6. **復發哨兵**：解開同 PR 附機械偵測，掛 `vendor/scripts/rule-recurrence-sentinel.ts`（`registry/rule-recurrence/clauses.json`），一次復發自動開 PR 還原並鎖到下次換 model。
+1. **觸發**：routing table 載體欄或 `pi-routing-policy.ts` model／effort 變更合入 main 後，`scripts/main-sync.ts` 呼 `vendor/scripts/rule-rerun-trigger.ts` 開 `rule-control-rerun-<key7>`。
+2. **範圍與參數**：三件套規約 ∪ pressure scenario 規約；固定參數在 `vendor/scripts/lib/rule-control-params.ts`（不臨場改；解開門檻 `n=5`，失敗 1 次即停保留，對照組讀 `~/offline`/`~/.agents` 須為 0 次）；走 `vendor/scripts/agent-experiment-runner.ts run`（bwrap 隔離，缺席 exit 3 不退無隔離）。
+3. **判定與寫回**：`judgeControlResult(n, passes)` 達 `release` 則解開（被引用錨點留標題，安全／授權類壓一行），寫回 `model＋日期` 並開 PR 走 0-A。
+4. **復發哨兵**：解開同 PR 附機械偵測，掛 `vendor/scripts/rule-recurrence-sentinel.ts`（`registry/rule-recurrence/clauses.json`），一次復發自動開 PR 還原並鎖到下次換 model。
 
 ## load-bearing 句登記（改寫既有規約時 MUST 查）
 

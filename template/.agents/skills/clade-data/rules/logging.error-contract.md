@@ -17,21 +17,16 @@ paths:
 
 > [[logging]] 的下推全文，管 server handler 錯誤寫法。
 
-## log.error 使用時機
+## log.error 使用規則
 
-**只記錄非預期系統異常（5xx、非預期 DB error）**，不記預期業務狀態（404 `PGRST116`、422）。
+- **只記錄非預期系統異常**（5xx、非預期 DB error），不記預期業務狀態（404 `PGRST116`、422）。
+- 每個錯誤路徑只呼叫一次 `log.error`（防重複告警）。
+- 參數必須非 null：先判真值再呼叫 `toError`（如 `if (fetchError.value) log.error(toError(fetchError.value))`），避免 `toError(null)` 記成假錯誤。
+- `handleDbError(error)` **returns** 不 throw，呼叫端 **MUST** 自行 `throw createError(...)`，不可吞錯。
 
 ## log.error 的 Error 轉換（toError）
 
 `log.error()` 要 `Error`，**NEVER** 用 `as Error`（違反 `typescript/no-unsafe-type-assertion`）。**MUST** 用 `toError(unknown): Error`（放在 `shared/utils/to-error.ts` 使 Nitro 與 app 端共用 auto-import；snippet 來源 `vendor/snippets/audit-pattern/to-error.ts`）：`Error` 直接回傳、`string` 包 `new Error`、含字串 `message` 物件 `Object.assign(new Error(v.message, { cause: v }), v)`、其餘用 `JSON.stringify` fallback `String`／`Object.prototype.toString.call`（**NEVER** 直接 `String(value)`）。
-
-## log.error 只呼叫一次
-
-每個錯誤路徑只呼叫一次 `log.error`（防重複告警）。
-
-## handleDbError 注意事項
-
-`handleDbError(error)` **returns** 不 throw，呼叫端 **MUST** 自行 `throw createError(...)`，不可吞錯。
 
 ## createError 必帶 why（structured error 必填欄位）
 
@@ -47,17 +42,7 @@ paths:
 | `fix` / `code` | ⬜ 建議 | 下一步修法 / 機器可讀錯誤代號 |
 | `link` / `internal` | ⬜ 選用 | runbook URL / debug-only metadata |
 
-### `internal` 機制
-
-`internal` 欄位只進 evlog wide event，**不**序列化進 HTTP response；放敏感／內部 metadata（upstream request id、actor id）。
-
-### `code` 欄位
-
-全大寫 underscore（如 `AUDIT_HASH_DRIFT`、`UNIQUE_VIOLATION`），不含 status code，跨 endpoint 共用。
-
-## log.error 參數必須非 null
-
-先判真值再呼叫 `toError`（如 `if (fetchError.value) log.error(toError(fetchError.value))`），避免 `toError(null)` 記成假錯誤。
+`internal` 欄位只進 evlog wide event，**不**序列化進 HTTP response；放敏感／內部 metadata（upstream request id、actor id）。`code` 全大寫 underscore（如 `AUDIT_HASH_DRIFT`、`UNIQUE_VIOLATION`），不含 status code，跨 endpoint 共用。
 
 ## 搜尋字串消毒
 
