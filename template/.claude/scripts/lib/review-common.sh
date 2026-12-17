@@ -1443,7 +1443,7 @@ review_rounds_guarded() {
   return "$rc"
 }
 
-# review_rounds <plan|open|cover|record|confirm|primary-abandon|passed|carry-over|file-carry|show|count|recount|grant|revoke-grant|reopen|findings|adjudicate|design-ruling|needs-ruling-replay|coverage|final|unrecord|abandon> [--flag value ...] → stdout JSON（exit 0），用法錯誤 exit 2
+# review_rounds <plan|open|cover|record|confirm|primary-abandon|passed|carry-over|file-carry|show|count|recount|grant|revoke-grant|reopen|findings|adjudicate|design-ruling|needs-ruling-replay|coverage|final|unrecord|abandon|repair-missing> [--flag value ...] → stdout JSON（exit 0），用法錯誤 exit 2
 review_rounds() {
   # grant 簽核已退場（輪數上限為硬擋）：不寫 ledger、exit 0；既有 ledger 的 grants 紀錄照讀不刪（稽核）。
   case "${1:-}" in
@@ -1537,7 +1537,7 @@ review_rounds_node() {
 IFS= read -r -d '' REVIEW_ROUNDS_JS <<'JS' || true
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -1749,10 +1749,18 @@ function isEchoStubWithoutVerdictPath(round) {
   if (hasEvidence) return false
   return heldOpen(round).filter((h) => h.severity !== 'minor').length === 0
 }
+// 輪檔缺失經 `rounds repair-missing` 標記失效的輪：留作稽核，不計入通過輪／計數輪／連續擋關，也不阻擋 plan。
+function isInvalidatedRound(round) {
+  return Boolean(round && round.invalidated && typeof round.invalidated === 'object')
+}
+// 批次身分：失效批被同輪重開時，只有那一批換新的 opened_at（slot.opened_at）；整輪 opened_at 不動，同輪其他批已派出的 reviewer 持原值仍有效。
+function batchOpenedAt(round, slot) {
+  return slot?.opened_at ?? round?.opened_at ?? null
+}
 function blockedStreak(rounds) {
   let n = 0
   for (const r of [...rounds].reverse()) {
-    if (r.kind === 'base-check') continue
+    if (r.kind === 'base-check' || isInvalidatedRound(r)) continue
     const st = roundState(r)
     if (st.passed) break
     if (isEchoStubWithoutVerdictPath(r)) continue
@@ -1968,6 +1976,7 @@ function deriveHeldAdjudications(ledger) {
       pool.sort((x, y) => x.n - y.n)
       const peers = allPeerBlocking(ledger, pr || null).filter((b) => String(b.pr ?? '') === pr)
       for (const r of pool) {
+        if (isInvalidatedRound(r)) continue
         normalizeDowngradedHeld(pool, r, r.findings_held ?? [], peers)
         markHeldAdjudicated(pool, r, r.findings_held ?? [], { derived: true }, peers)
         clearPlaceholders(r.findings_held ?? [], peers, pool)
@@ -1979,7 +1988,7 @@ function deriveHeldAdjudications(ledger) {
 }
 function syncHeldCleared(ledger) {
   for (const r of ledger.rounds ?? []) {
-    if (!mineRound(ledger, r)) continue
+    if (!mineRound(ledger, r) || isInvalidatedRound(r)) continue
     for (const p of Object.values(r.parts ?? {})) {
       if (p?.status !== 'verdict' || !Array.isArray(p.entries)) continue
       const u = heldClearUnion(r, p.entries)
@@ -2348,6 +2357,8 @@ function slotView(slot) {
 // settleSlot：由 entries 重算槽位並對齊 peer_blocking。須在 withLock 內呼叫。
 function settleSlot(ledger, round, part) {
   const slot = round.parts[part]
+  // 輪檔缺失修復（rounds repair-missing）標失效的輪／批：不重建槽位，NEVER 讓重放或補記把 status 又改回 verdict。
+  if (isInvalidatedRound(round) || slot?.status === 'invalidated') return
   const entries = slotEntries(slot).map((e) => ({ ...e }))
   // 席位狀態（slot.seats）不是 entries 的推導視圖，重建 next 時 MUST 帶回；唯一例外：gpt 的 verdict entry 全被撤掉（unrecord）時，
   // seats.gpt 的 verdict 狀態跟著清掉，NEVER 留著「GPT 已記」卻沒有 entry 的空狀態。
@@ -2368,7 +2379,7 @@ function settleSlot(ledger, round, part) {
   }
   const win = slotView({ entries })
   const legacySuperseded = slot.superseded_base ?? (Array.isArray(slot.entries) ? [] : slot.superseded ?? [])
-  const next = { status: 'prepared', at: now, ...(slot.files ? { files: slot.files } : {}), ...(slot.supplied_findings ? { supplied_findings: slot.supplied_findings } : {}),
+  const next = { status: 'prepared', at: now, ...(slot.opened_at ? { opened_at: slot.opened_at } : {}), ...(slot.files ? { files: slot.files } : {}), ...(slot.supplied_findings ? { supplied_findings: slot.supplied_findings } : {}),
     ...(seats ? { seats } : {}), ...(slot.primary_pending ? { primary_pending: slot.primary_pending } : {}),
     // unrecord 撤掉的 writer 墓碑（跨機合併據此不把對端撤銷前的舊副本補回來）：槽位重建時照帶。
     ...(slot.revoked_writers?.length ? { revoked_writers: slot.revoked_writers } : {}) }
@@ -2533,6 +2544,10 @@ function adjudicatedFixed(round, slot) {
 function roundState(round) {
   // home 的兩席輪佔位記錄（oa-batches.ts twoSeatStub，home_only）：本機看不到它的 verdict——沒有 verdict、不算收齊、NEVER 通過；
   // blocking 照它帶的計數（讀不懂就當 1，fail-closed），headBlocking 據此擋同 head。
+  // 失效輪先判：失效的佔位（home_only）也不再回報佔位自帶的阻擋數。
+  if (isInvalidatedRound(round)) {
+    return { hasVerdict: false, complete: false, blocking: 0, raw_blocking: 0, adjudicated: 0, held_blocking: 0, held_adjudicated: 0, partial: false, invalidated: true, passed: false }
+  }
   if (round.home_only === true) {
     const b = Number.isInteger(round.blocking) && round.blocking >= 0 ? round.blocking : 1
     return { hasVerdict: false, complete: false, blocking: b, raw_blocking: b, adjudicated: 0, held_blocking: 0, held_adjudicated: 0, partial: false, home_only: true, passed: false }
@@ -2766,7 +2781,7 @@ function originalLinesOf(rounds, cur) {
 // 讀端（supersededByNewBase：再加收齊、不帶篩選）與寫端（record 拒收晚到 verdict）共用這個述詞，兩端判準不分岔。
 function carriedAwayRounds(ledger, r) {
   if (!r.base) return []
-  return scoped(ledger).filter((r2) => r2 !== r && r2.n > r.n && r2.head === r.head && String(r2.pr ?? '') === String(r.pr ?? '')
+  return scoped(ledger).filter((r2) => r2 !== r && !isInvalidatedRound(r2) && r2.n > r.n && r2.head === r.head && String(r2.pr ?? '') === String(r.pr ?? '')
     && r2.base && r2.base !== r.base
     && (r2.findings_from === r.n || (r2.findings_also_rounds ?? []).includes(r.n)))
 }
@@ -3503,7 +3518,7 @@ const scopeList = (s) => [...new Set([...s.pr, ...s.refs, ...(s.drift ?? []), ..
 // 上限比的是「計數輪」數：base-check 輪有輪號、留在 ledger，但不吃上限。
 // 上限照同張 PR 累計：舊 ledger 的 round.recount 標記不重設起點。
 function countedRounds(rounds) {
-  return rounds.filter((r) => r.kind !== 'base-check').length
+  return rounds.filter((r) => r.kind !== 'base-check' && !isInvalidatedRound(r)).length
 }
 
 // 這一輪在計數輪裡排第幾（base-check 輪有輪號但不計）：brief 與 wrapper 開頭印這個，免得出現「第 7 輪／上限 5」。
@@ -3643,7 +3658,7 @@ function inheritedFullAt(rounds, r, head) {
 }
 function computeInherited(rounds, r, head) {
   const no = (why) => ({ ok: false, why })
-  const later = rounds.filter((w) => w.n > r.n)
+  const later = rounds.filter((w) => w.n > r.n && !isInvalidatedRound(w))
   const v = later.at(-1)
   if (!v) return no('之後沒有輪審過修補')
   if (!roundState(v).passed) return no(`最後一輪 round ${v.n} 沒有 0C/0M 通過`)
@@ -3777,7 +3792,16 @@ function fetchExtensionCommits(rounds, head, required) {
 // 已有兩個完整審查通過輪（verify、base-check、無可審檔的輪不算）、或本 head 的輪還沒通過時照一般判定。
 // 翻轉輪（gptScopeFlipped：判低風險時通過、現在重判為 GPT 席範圍內）沒有 GPT 席證據，不當任何 head 的通過輪。
 function passingRounds(rounds, head) {
-  return rounds.filter((r) => roundState(r).passed && (r.head === head || (r.covered_heads ?? []).includes(head)) && !gptScopeFlipped(r) && !coverFlipped(rounds, r, head))
+  return rounds.filter((r) => roundState(r).passed && (r.head === head || (r.covered_heads ?? []).includes(head)) && !gptScopeFlipped(r) && !coverFlipped(rounds, r, head) && !coverGrantVoided(rounds, r, head))
+}
+// covered_heads 是 base-check 輪通過時寫進通過輪的延伸證據。那張 base-check 輪後來被 rounds repair-missing 作廢（整輪失效，或缺檔批使它不再通過）、
+// 而這個 head 沒有另一張有效通過的 base-check 輪時，covered_heads 這筆延伸不算證據：用「讀」判定，不靠 repair 當下改寫——
+// 對端 ledger 合併（oa-batches mergeLedger）對 covered_heads 取聯集，撤回的條目會被舊副本帶回。
+function coverGrantVoided(rounds, r, head) {
+  if (r.head === head) return false
+  const bcs = rounds.filter((w) => w.kind === 'base-check' && w.head === head)
+  if (!bcs.some((w) => isInvalidatedRound(w) || (w.partial_invalidated && !roundState(w).passed))) return false
+  return !bcs.some((w) => !isInvalidatedRound(w) && roundState(w).passed)
 }
 // covered_heads 由 base-check 輪通過時寫入（covers_on_pass）：延伸到別的 head 的證據是那一輪（只審交會檔）。
 // 那一輪判低風險、現在 head 重判為 GPT 席範圍內＝延伸段只有 Claude 席審過，被延伸的輪即使自己有 GPT 席也不當這個 head 的通過輪。
@@ -3797,7 +3821,7 @@ function reopensForPr(ledger) {
 // - reopen 請求 q 尚未被認領：所有 r.n <= q.at_round 且未認領 q 的輪算作廢。
 function invalidatedByReopen(ledger, rounds, r) {
   for (const q of reopensForPr(ledger)) {
-    const claimer = rounds.find((x) => x.full_reopen?.requested_at === q.requested_at)
+    const claimer = rounds.find((x) => x.full_reopen?.requested_at === q.requested_at && !isInvalidatedRound(x))
     if (claimer) {
       if (r.n < claimer.n || (r.n <= q.at_round && r !== claimer)) return q
     } else {
@@ -3811,7 +3835,7 @@ function invalidatedByReopen(ledger, rounds, r) {
 // - 'in-flight' ：已被完整輪 claimer 認領，但從 claimer 起（含其後的修補 verify 鏈）尚無未作廢的非篩選、非 no_reviewable 0C/0M 通過輪（decide 照常完成 claimer 或跑 verify；passed／carry-over 拒放行）
 // - 'fulfilled' ：claimer 本身或其後的非篩選、非 no_reviewable 輪已 0C/0M 通過且未被更晚 reopen 作廢（該筆請求已兌現）
 function reopenStatus(ledger, rounds, q) {
-  const claimer = rounds.find((x) => x.full_reopen?.requested_at === q.requested_at) ?? null
+  const claimer = rounds.find((x) => x.full_reopen?.requested_at === q.requested_at && !isInvalidatedRound(x)) ?? null
   if (!claimer) return { status: 'pending', q, claimer: null }
   const fulfilled = rounds.some((r) =>
     r.n >= claimer.n && !r.filter && !r.no_reviewable && roundState(r).passed && !invalidatedByReopen(ledger, rounds, r),
@@ -3897,10 +3921,12 @@ function mustCarry(state) {
   return state.blocking + (state.pending_verification ?? 0)
 }
 function reopenBlocking(rounds) {
-  const last = rounds.at(-1)
+  const active = rounds.filter((r) => !isInvalidatedRound(r))
+  if (!active.length) return { round: rounds.at(-1) ?? null, blocking: 0 }
+  const last = active.at(-1)
   const state = roundState(last)
-  if (consumed(state) || rounds.length < 2) return { round: last, blocking: mustCarry(state) }
-  const prev = rounds.at(-2)
+  if (consumed(state) || active.length < 2) return { round: last, blocking: mustCarry(state) }
+  const prev = active.at(-2)
   const pb = mustCarry(roundState(prev))
   return pb > 0 ? { round: prev, blocking: pb } : { round: last, blocking: mustCarry(state) }
 }
@@ -3925,8 +3951,8 @@ function fullReopenDecision(ledger, d) {
   }
   if (FILTER)
     return { ...d, action: 'blocked', round: last.n, blocking: 0, reason: `本 head 有待開的明示完整輪（by ${q.by}），帶 --include／--exclude 只是部分審查：不帶篩選重跑 prepare` }
-  // 沒用掉的輪（沒收齊、無可審檔、同 head 的篩選輪）同輪號重開，不多耗輪數；其餘開新輪號。
-  const restart = !consumed(state) || (state.passed && Boolean(last.no_reviewable)) || (last.head === d.head && Boolean(last.filter) && fixedOfRound(last) === 0)
+  // 沒用掉的輪（沒收齊、無可審檔、同 head 的篩選輪）同輪號重開，不多耗輪數；其餘（含失效輪）開新輪號。
+  const restart = !isInvalidatedRound(last) && (!consumed(state) || (state.passed && Boolean(last.no_reviewable)) || (last.head === d.head && Boolean(last.filter) && fixedOfRound(last) === 0))
   const n = restart ? last.n : last.n + 1
   const counted = countedRounds(restart ? rounds.slice(0, -1) : rounds) + 1
   return { max_rounds: MAX_ROUNDS, part: d.part, head: d.head, filter: d.filter, action: 'review', round: n, kind: 'independent',
@@ -3943,7 +3969,7 @@ function pendingCap3Receipt(ledger, head) {
   if (!PR_NO) return null
   const rounds = scoped(ledger)
   return cap3ReceiptsForPr(ledger).find((q) =>
-    q.head === head && !rounds.some((r) => r.cap3_receipt && (r.head === head || r.cap3_receipt.requested_at === q.requested_at)),
+    q.head === head && !rounds.some((r) => !isInvalidatedRound(r) && r.cap3_receipt && (r.head === head || r.cap3_receipt.requested_at === q.requested_at)),
   ) ?? null
 }
 function cap3ReceiptDecision(ledger, d) {
@@ -3961,7 +3987,7 @@ function cap3ReceiptDecision(ledger, d) {
   if (last && fixedHere)
     return { ...d, action: 'blocked', round: last.n,
       reason: '此 head 有標為 fixed 的 finding，請在修補後的新 head 重審' }
-  const restart = Boolean(last && (last.home_only === true ? isEmptyHomeStub(last)
+  const restart = Boolean(last && !isInvalidatedRound(last) && (last.home_only === true ? isEmptyHomeStub(last)
     : !consumed(state) || (state.passed && Boolean(last.no_reviewable)) || (last.head === d.head && Boolean(last.filter) && state.blocking === 0)))
   const n = !last ? 1 : (restart ? last.n : last.n + 1)
   const counted = countedRounds(restart ? rounds.slice(0, -1) : rounds) + 1
@@ -3980,7 +4006,8 @@ function decideNext(ledger) {
   if (reopened) return reopened
   if (!INDEPENDENT) return d
   const rounds = scoped(ledger)
-  const last = rounds.at(-1)
+  const maxRoundN = rounds.reduce((m, r) => Math.max(m, Number(r.n) || 0), 0)
+  const last = rounds.filter((r) => !isInvalidatedRound(r)).at(-1)
   // 本 head 還在審或被擋：照一般判定續跑／回 blocked（獨立輪自己的續跑也走這條）
   // deferred 帶 independent_reason：prepare 收到明示 --independent 時據此非 0 退出並印原因，NEVER 默默改審別種輪
   if (last?.head === d.head && !roundState(last).passed) {
@@ -4023,7 +4050,7 @@ function decideNext(ledger) {
   // 純文件免審輪（exemptDocsAt）在 --required-passes 2 下一輪即過：同 rounds passed 的定義，另開獨立輪只會白耗一個輪號
   const docsExempt = [...passes].map((n) => rounds.find((x) => x.n === n)).find((x) => exemptDocsAt(x, d.head))
   if (!inheritedInd.length && docsExempt) return { ...d, independent: 'satisfied', independent_passes: [docsExempt.n] }
-  const n = last.n + 1
+  const n = Math.max((last?.n ?? 0) + 1, maxRoundN + 1)
   // covered 判定延伸過來的通過輪在開獨立輪時一併記進 covered_heads：不記的話獨立輪通過後本 head 仍只有一個通過輪
   return { max_rounds: MAX_ROUNDS, part: d.part, head: d.head, filter: d.filter, action: 'review', round: n, kind: 'independent',
     counted_round: countedRounds(rounds) + 1,
@@ -4127,6 +4154,21 @@ function decideRound(ledger) {
     reason: `此 head ${String(d.head).slice(0, 10)} 仍有未解的 Critical＋Major（${veto.label}），${d.action === 'covered' ? '不能沿用通過輪覆蓋' : `round ${d.round} 的通過不算證據`}：rounds adjudicate（peer／orphan 用 --machine）裁決${veto.inherited ? `，或 oa-batches.ts prepare ${PR_NO ?? '<pr>'} --independent 開帶出祖先無主輪 finding 的完整輪` : ''}，或 push 新 head 再 prepare` }
 }
 function decideRoundBase(ledger) {
+  const rounds = scoped(ledger)
+  if (!rounds.some(isInvalidatedRound)) return decideRoundBaseActive(ledger)
+  const maxRoundN = rounds.reduce((m, r) => Math.max(m, Number(r.n) || 0), 0)
+  const filtered = { ...ledger, rounds: (ledger.rounds ?? []).filter((r) => !isInvalidatedRound(r)) }
+  // 無主輪（沒記 PR 號）的認定看的是「ledger 有沒有帶 PR 號的輪」：濾掉失效輪後只剩無號輪時不能因此翻成「全無帶號輪」，
+  // 否則原本標為無主的輪被重新納入 PR 輪鏈（plan 回 reviewed、passed 仍 false，prepare 不開補審）。沿用原 ledger 的判定。
+  ledgerHasTagged.set(filtered, hasTaggedRounds(ledger))
+  const d = decideRoundBaseActive(filtered)
+  scoped(ledger)
+  if (d && d.action === 'review' && !d.reuse && !d.restart && Number(d.round) <= maxRoundN) {
+    return { ...d, round: maxRoundN + 1 }
+  }
+  return d
+}
+function decideRoundBaseActive(ledger) {
   const head = need('head')
   // 不帶 --part＝整輪判定（oa-batches 切批前）；帶 --part＝wrapper 開某一批。
   const wholeRound = !opt.part
@@ -5146,7 +5188,7 @@ function syncOwedCarry(ledger, round) {
 // 除了主輪（n 可為 null：本 PR 尚無前輪卻繼承了無主輪 finding）還要一併帶的本機輪與 peer_blocking 的 verdict。
 // sink（開輪）另寫 match_version 與 owed，brief 每條 Critical／Major 前綴 `(F-…)`。
 function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
-  const round = n != null ? scoped(ledger).findLast((r) => r.n === n) : null
+  const round = n != null ? scoped(ledger).findLast((r) => r.n === n && !isInvalidatedRound(r)) : null
   const partsOf = (r) => Object.entries(r.parts ?? {}).filter(([, p]) => p.status === 'verdict' && typeof p.verdict_file === 'string' && p.verdict_file.trim() !== '')
     .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
   // 無 verdict_file 卻帶 items 或 Critical／Major 計數的槽位：不讀檔（避免 readFileSync(null)），但仍由 slotItems 續帶進下一輪，避免漏掉未解阻擋。
@@ -5154,7 +5196,7 @@ function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
     p.status === 'verdict' && !(typeof p.verdict_file === 'string' && p.verdict_file.trim() !== '') && ((p.critical ?? 0) + (p.major ?? 0) > 0 || (Array.isArray(p.items) && p.items.length > 0)))
     .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
   const files = round ? partsOf(round) : []
-  const extraRounds = (extra?.rounds ?? []).map((k) => scoped(ledger).findLast((r) => r.n === k && r !== round)).filter(Boolean)
+  const extraRounds = (extra?.rounds ?? []).map((k) => scoped(ledger).findLast((r) => r.n === k && r !== round && !isInvalidatedRound(r))).filter(Boolean)
   const extraPeers = pbLookup(ledger, extra?.peers ?? [])
   // 續帶中的佔位，其 peer 的 verdict 檔已補回本機：這一輪改列真 finding（同 extraPeers 讀檔路徑），佔位不再續帶。
   // 單一模型：每個阻擋來源（本機輪／peer 與無主輪有檔／無檔）都以同形狀的 held 條目計數，清除只走 reviewer resolved 或裁決，
@@ -5842,6 +5884,14 @@ function slotItems(round, slot, part = null) {
 // blocking.head_key／effective 帶出否決的條數（下游判 fix 看 effective）；沒給 ledger（owed 取 items 等內部用法）時 passed 仍只是 roundState.passed。
 // 下游單讀 final.passed 因此不會放行被 head 鍵擋住的輪。part 只回顯，不改計算（blocking 是整輪的數）。
 function finalRecord(round, ledger = null, part = null) {
+  if (isInvalidatedRound(round)) {
+    const rec = { schema: 'oa-final/1', pr: round.pr ?? null, head: round.head ?? null, round: round.n, kind: round.kind ?? null,
+      ...(part ? { part } : {}), invalidated: true, passed: false, complete: false, partial: false, hasVerdict: false,
+      blocking: { critical: 0, major: 0, total: 0, head_key: 0, effective: 0, from: { slot: { critical: 0, major: 0 }, held: { critical: 0, major: 0 } }, adjudicated: 0 },
+      items: [], items_consistent: true, ledger_sha: roundSha(round) }
+    Object.defineProperty(rec, 'fixedItems', { value: [], enumerable: false })
+    return rec
+  }
   const st = roundState(round)
   const hk = ledger ? headKeyVeto(ledger, round) : null
   const items = []
@@ -5942,6 +5992,10 @@ function refreshFinals(ledger) {
       // 必須刪除讓下游退回由 parts 現算，NEVER 留下過期的 final.passed=true。別張 PR 的無主輪不阻擋本 PR 刷新。
       if (!opt['repo-root'] && allPeerBlocking(ledger, PR_NO).some((b) => b.machine === 'orphan' && (b.pr == null || String(b.pr) === String(PR_NO)) && peerVerificationCount(b) > 0)) {
         if (r.final && r.final.ledger_sha !== roundSha(r)) delete r.final
+        continue
+      }
+      if (isInvalidatedRound(r)) {
+        r.final = { blocking: 0, head_blocking: 0, passed: false, invalidated: true, ledger_sha: roundSha(r) }
         continue
       }
       try {
@@ -6055,7 +6109,7 @@ function resignAdjudicatedPass(ledger, path, n, { dryRun = false } = {}) {
       if (j.pr_number == null || Number(j.pr_number) !== Number(PR_NO)) continue
       if (typeof j.ledger !== 'string' || !j.ledger || resolve(j.ledger) !== ledgerAbs) continue
       const slot = round.parts?.[j.part]
-      if (!slot || !round.opened_at || j.opened_at !== round.opened_at) continue
+      if (!slot || !round.opened_at || j.opened_at !== batchOpenedAt(round, slot)) continue
       if ((j.filter ?? '') !== (round.filter ?? '') || (j.part_files ?? '') !== (slot.files ?? '')) continue
       if (j.verdict_sha256 !== partHashes.get(j.part)) continue
       if (j.seats?.gpt?.status !== 'verdict' || j.seats?.gemini?.status !== 'verdict') continue
@@ -6165,6 +6219,10 @@ function localVerdictPath(file) {
 function applyPrimaryEvent(ledger, round, ev) {
   const slot = round.parts?.[ev.part]
   if (!slot || !ev.entry) return false
+  // 失效輪／失效批（rounds repair-missing）不收主審事件：重放事件不得把批次恢復成 verdict。
+  if (isInvalidatedRound(round) || slot.status === 'invalidated') return false
+  // 批次被重開換過身分（slot.opened_at）：重開前的事件屬於舊的一次審查，NEVER 把舊事件的 entry 套回新批（指向已遺失的 verdict 檔）。
+  if (slot.opened_at && (ev.opened_at ?? null) !== slot.opened_at) return false
   const has = (e) => e.writer === ev.entry.writer && basename(String(e.verdict_file ?? '')) === basename(String(ev.entry.verdict_file ?? ''))
   const present = slotEntries(slot).some(has)
   if (ev.revoked) {
@@ -6349,7 +6407,7 @@ function recordPrimary(ledger, path, round, slot, part, text, v, verdictFile) {
   const deliverFile = roundFile(path, round.n, 'p' + part.replace('/', 'of') + '-' + sha + '.deliver.md', round.pr ?? PR_NO)
   writeFileSync(deliverFile, delivered)
   slot.primary_pending = { id, writer: WRITER, verdict_file: verdictFile, model: opt.model ?? null, effort: opt.effort ?? null, head: round.head,
-    opened_at: round.opened_at ?? null, at: now, counts: v.counts, items: v.items,
+    opened_at: batchOpenedAt(round, slot), at: now, counts: v.counts, items: v.items,
     discharge: (v.discharged.discharged ?? []).map((fid) => ({ fid, how: v.items.some((i) => i.fid === fid) ? 're-reported' : 'resolved' })),
     carry: owedFor(round, part).filter((o) => o.severity !== 'minor' && !done.has(o.fid)).map((o) => o.fid), clear: v.cleared,
     entry, deliver_file: deliverFile, final_if_confirmed: preview.summary }
@@ -6430,7 +6488,7 @@ if (cmd === 'counts') {
     process.stdout.write('two-seat\n')
     process.exit(0)
   }
-  const hit = scoped(ledger).filter((r) => r.head === opt.head).at(-1)
+  const hit = scoped(ledger).filter((r) => r.head === opt.head && !isInvalidatedRound(r)).at(-1)
   const live = hit && !isEmptyHomeStub(hit) && !roundSettled(hit)
   const mode = live ? roundSeatMode(hit) : null
   if (live && mode && hit.seat_mode !== mode)
@@ -6500,6 +6558,13 @@ if (cmd === 'counts') {
       }
       // 舊輪沒有 seat_mode：推定後寫回；沒有證據就照呼叫端給的 --seat-mode 寫入。
       if (round && !d.restart) pinSeatMode(round, seatMode)
+      // 輪檔缺失修復標失效的批被同輪重開：只給那一批換新的批次身分 slot.opened_at（修復前派出的 reviewer 帶舊 opened_at 交卷會被 record 的身分核對擋下；
+      // 同輪其他批的 opened_at 不變），原失效紀錄留在 round.partial_invalidated 稽核。
+      let reopenedInvalidated = false
+      if (round && !d.restart && round.parts?.[d.part]?.status === 'invalidated') {
+        reopenedInvalidated = true
+        delete round.parts[d.part]
+      }
       // cap3 補收據輪只收兩席實際審查：開輪不是 two-seat（Claude 席或沒帶席位模式）一律拒開，NEVER 開出單席的補收據輪
       const cap3Of = (!round || d.restart) ? d.cap3_receipt : round.cap3_receipt
       if (cap3Of && typeof cap3Of === 'object' && (round && !d.restart ? roundSeatMode(round) : seatMode) !== 'two-seat')
@@ -6653,7 +6718,7 @@ if (cmd === 'counts') {
         }
       }
       const { files: _keptFiles, ...keptRest } = kept
-      round.parts[d.part] = { ...keptRest, status: kept.status ?? 'prepared', at: now, ...(PART_FILES ? { files: PART_FILES } : {}), ...(supplied ? { supplied_findings: supplied } : {}) }
+      round.parts[d.part] = { ...keptRest, status: kept.status ?? 'prepared', at: now, ...(reopenedInvalidated ? { opened_at: now } : {}), ...(PART_FILES ? { files: PART_FILES } : {}), ...(supplied ? { supplied_findings: supplied } : {}) }
       const primaryPrev = prevSlot
       // record 會重建批槽：送審檔清單記在輪層 files_by_part（同批重開以最新一次為準），輪層 files／files_match 由它彙總。
       if (filesCheck) {
@@ -6672,7 +6737,7 @@ if (cmd === 'counts') {
       const ph = recordedPrevHead(scoped(ledger), round)
       if (ph) d.prev_head = ph
       // record 用它認出「這份 verdict 是這一次開的輪」：同輪號重開會換 opened_at。
-      d.opened_at = round.opened_at
+      d.opened_at = batchOpenedAt(round, round.parts[d.part])
       // 呼叫端據此得知本輪要求的席位（以紀錄為準：續跑沒帶 seats_required 的舊輪不會因開關後來打開而多一席）。
       if (round.seats_required?.length) d.seats_required = round.seats_required
     } else if (d.action === 'covered') {
@@ -6720,10 +6785,13 @@ if (cmd === 'counts') {
       fail(`verdict 審的是 head ${head}，ledger round ${n} 現在開在 head ${round.head}（prepare 之後被重開）${redo}`)
     if ((round.filter || '') !== FILTER)
       fail(`verdict 的篩選是 ${FILTER || '無'}，ledger round ${n} 現在的篩選是 ${round.filter || '無'}${redo}`)
-    if (opt['opened-at'] && round.opened_at !== opt['opened-at'])
-      fail(`verdict 屬於 ${opt['opened-at']} 開的 round ${n}，ledger 的 round ${n} 是 ${round.opened_at} 重開的${redo}`)
     const slot = round.parts?.[part]
+    if (opt['opened-at'] && batchOpenedAt(round, slot) !== opt['opened-at'])
+      fail(`verdict 屬於 ${opt['opened-at']} 開的 round ${n}，ledger 的 round ${n} 是 ${batchOpenedAt(round, slot)} 重開的${redo}`)
     if (!slot) fail(`ledger round ${n} 沒有開過第 ${part} 批${redo}`)
+    // 輪檔缺失修復標失效的輪／批拒收晚到的 verdict：寫進去也不計（roundState 忽略失效輪），finding 會靜默消失。
+    if (isInvalidatedRound(round) || slot.status === 'invalidated')
+      fail(`ledger round ${n}${isInvalidatedRound(round) ? '' : ` 第 ${part} 批`} 已被 rounds repair-missing 標失效（輪檔缺失）：晚到的 verdict 不記${redo}`)
     // 0-A 無 Claude 暫行例外：主審位由 Gemini 坐，GPT 席一定要求（續跑到開輪時沒帶 seats_required 的舊輪也一樣）。
     // Gemini 主審標記寫在本次記的那筆 entry 上（primaryMark），NEVER 寫在批次 slot；兩席輪一律要求 GPT 席。
     const primaryMark = SEAT === 'claude' && process.env.CLADE_0A_PRIMARY === 'gemini' ? { primary_reviewer: 'gemini' } : {}
@@ -6741,7 +6809,7 @@ if (cmd === 'counts') {
     // 看的是同 PR「目前最新的一輪」：最新輪開在同一個 head（reopen、獨立輪、base-check，或 A→B→A 推回原 head）時照收——
     // headBlocking 依 head 讀全部輪的 findings，晚到的 Major 仍會擋住該 head。
     const all = scoped(ledger)
-    const latest = all.slice(all.lastIndexOf(round) + 1).filter((r) => r.n > n && (r.pr ?? null) === (round.pr ?? null)).at(-1)
+    const latest = all.slice(all.lastIndexOf(round) + 1).filter((r) => r.n > n && (r.pr ?? null) === (round.pr ?? null) && !isInvalidatedRound(r)).at(-1)
     if (latest && latest.head !== round.head) fail(`ledger round ${n} 之後已在 head ${latest.head} 開 round ${latest.n}：舊輪的 verdict 沒有下游會讀到${redo}`)
     // 同 head、merge-base 移動後開的接替輪（之後任一輪，不只最新輪）已在開輪當下從本輪帶走 findings：晚到的 verdict 帶不過去，
     // 接替輪收齊後 supersededByNewBase 又把本輪排除在 headBlocking 之外——照收等於讓晚到的 Major 靜默消失，一樣拒收。與讀端共用 carriedAwayRounds。
@@ -7004,7 +7072,7 @@ if (cmd === 'counts') {
     const slot = round?.parts?.[part]
     if (!round || !slot) return { round: n, part, abandoned: false, reason: '無此批', ledger: path }
     if (slot.status !== 'prepared') return { round: n, part, abandoned: false, reason: `該批 status=${slot.status}，不回滾`, ledger: path }
-    if (opt['opened-at'] && round.opened_at !== opt['opened-at']) return { round: n, part, abandoned: false, reason: '該輪已被重開，不回滾', ledger: path }
+    if (opt['opened-at'] && batchOpenedAt(round, slot) !== opt['opened-at']) return { round: n, part, abandoned: false, reason: '該輪已被重開，不回滾', ledger: path }
     delete round.parts[part]
     const emptied = Object.keys(round.parts).length === 0
     if (emptied) ledger.rounds = ledger.rounds.filter((r) => r !== round)
@@ -7023,15 +7091,16 @@ if (cmd === 'counts') {
     const round = scoped(ledger).findLast((r) => r.n === n)
     const slot = round?.parts?.[part]
     if (!round || !slot) fail('ledger ' + path + ' 沒有 round ' + n + ' 第 ' + part + ' 批')
+    if (isInvalidatedRound(round) || slot.status === 'invalidated') fail('round ' + n + ' 第 ' + part + ' 批已被 rounds repair-missing 標失效（輪檔缺失）：不確認')
     if (primaryLog(round).some((ev) => ev.id === id && !ev.revoked))
       return { round: n, part, confirmed: true, unchanged: true, id, ...roundState(round), ledger: path }
     const pend = slot.primary_pending
     if (!pend || pend.id !== id) fail('round ' + n + ' 第 ' + part + ' 批沒有 id ' + id + ' 的待確認紀錄（已被放棄或換過）')
-    if (pend.opened_at !== (round.opened_at ?? null) || pend.head !== round.head) fail('待確認紀錄 ' + id + ' 屬於別次開的輪（head 或 opened_at 不同）：不確認')
+    if (pend.opened_at !== batchOpenedAt(round, slot) || pend.head !== round.head) fail('待確認紀錄 ' + id + ' 屬於別次開的輪（head 或 opened_at 不同）：不確認')
     // 開輪後同步進來的阻擋（peer-stale 等）讓資格失效：不確認，wrapper 記不通過、放棄待確認紀錄。
     const re = primaryPlan(ledger, round, { part }, partTotal(part), true)
     if (!re.eligible) failCode(EXIT_PRIMARY_REFUSED, 'round ' + n + ' 開輪後單家資格已失效（' + re.reason + '）：不確認')
-    const ev = { id, part, at: now, writer: pend.writer, model: pend.model ?? null, effort: pend.effort ?? null, entry: pend.entry, carry: pend.carry, clear: pend.clear }
+    const ev = { id, part, at: now, opened_at: pend.opened_at ?? null, writer: pend.writer, model: pend.model ?? null, effort: pend.effort ?? null, entry: pend.entry, carry: pend.carry, clear: pend.clear }
     delete slot.primary_pending
     round.primary_log = [...primaryLog(round), ev]
     applyPrimaryEvent(ledger, round, ev)
@@ -7134,8 +7203,8 @@ if (cmd === 'counts') {
     if (!round) fail(`ledger ${path} 沒有 round ${n}`)
     if (round.head !== head) fail(`seat-absent 的 head ${head} 與 ledger round ${n} 現在的 head ${round.head} 不同（prepare 之後被重開）`)
     if ((round.filter || '') !== FILTER) fail(`seat-absent 的篩選是 ${FILTER || '無'}，ledger round ${n} 現在的篩選是 ${round.filter || '無'}`)
-    if (opt['opened-at'] && round.opened_at !== opt['opened-at']) fail(`seat-absent 屬於 ${opt['opened-at']} 開的 round ${n}，ledger 的 round ${n} 是 ${round.opened_at} 重開的`)
     const slot = round.parts?.[part]
+    if (opt['opened-at'] && batchOpenedAt(round, slot) !== opt['opened-at']) fail(`seat-absent 屬於 ${opt['opened-at']} 開的 round ${n}，ledger 的 round ${n} 是 ${batchOpenedAt(round, slot)} 重開的`)
     if (!slot) fail(`ledger round ${n} 沒有開過第 ${part} 批`)
     if ((slot.files ?? '') !== PART_FILES) fail(`seat-absent 的第 ${part} 批檔案清單 hash ${PART_FILES || '無'} 與 ledger 記的 ${slot.files ?? '無'} 不符（批界位移後重開）`)
     if (slot.seats?.gpt?.status === 'verdict') return { round: n, part, seat: 'gpt', recorded: false, reason: '同批已有 gpt verdict，不以 absent 覆蓋', ...roundState(round), ledger: path }
@@ -7324,11 +7393,11 @@ if (cmd === 'counts') {
       const active = activeReopens(ledger, rounds)
       if (active.length)
         return no(`本 PR 已有未兌現的 rounds reopen 請求（${active.at(-1).status}，by ${active.at(-1).q.by}），不沿用舊通過輪`)
-      const covers = (r) => (r.head === head || (r.covered_heads ?? []).includes(head)) && !coverFlipped(rounds, r, head)
+      const covers = (r) => (r.head === head || (r.covered_heads ?? []).includes(head)) && !coverFlipped(rounds, r, head) && !coverGrantVoided(rounds, r, head)
       // 通過輪的計數與 rounds passed 同一定義（countsForRequired，且排除被 rounds reopen 作廢的輪）：要 ≥2 輪時 verify／base-check、跨過程式 commit 的延伸不能湊數，也不能被沿用成完整審查
       const passing = rounds.filter((r) => roundState(r).passed && !gptScopeFlipped(r) && countsForRequired(r, required, head) && !invalidatedByReopen(ledger, rounds, r))
       if (passing.filter(covers).length >= required) return { carried: false, already: true, reason: '本 head 已有足夠的通過輪，不需沿用', ledger: path }
-      const last = rounds.at(-1)
+      const last = rounds.filter((r) => !isInvalidatedRound(r)).at(-1)
       if (!last) return no('ledger 對本 PR 沒有任何一輪')
       if (mustCarry(roundState(last)) > 0) return no(`round ${last.n} 還有 Critical＋Major ${mustCarry(roundState(last))} 條未清（含已修待驗），不沿用`)
       if (headBlocking(ledger, head, null).any || unresolvedInheritedOrphans(ledger, rounds, head).length)
@@ -7353,7 +7422,8 @@ if (cmd === 'counts') {
         // 與 passed 同一把尺（家族 head 上任一輪或 peer_blocking 有 Critical／Major），否則被 passed 否決的輪仍會進 covered_heads／carried_over。
         if (family.some((h) => headBlocking(ledger, h, r).any) || unresolvedInheritedOrphans(ledger, rounds, head, PR_NO, family).length) { why.push(`round ${r.n} 的通過被同 head 的阻擋紀錄或家族 head 上未驗的祖先無主輪阻擋否決`); continue }
         let roundPartialSet = false
-        for (const from of family.toReversed()) {
+        // 來源 patch 只認仍有效的延伸證據：授予它的 base-check 輪已作廢的 covered head（coverGrantVoided）不能當比對來源（peer 聯集會把撤回的條目帶回）。
+        for (const from of family.filter((h) => h === r.head || !coverGrantVoided(rounds, r, h)).toReversed()) {
           if (!ensureCommit(from, mayFetch)) { why.push(`舊 head ${from.slice(0, 9)} 物件取不到`); continue }
           let old
           try { old = ownPatch(from) } catch { why.push(`舊 head ${from.slice(0, 9)} 的 diff 算不出`); continue }
@@ -7542,8 +7612,8 @@ if (cmd === 'counts') {
   const path = ledgerPath()
   const out = withLock(path, (ledger) => {
     const rounds = scoped(ledger)
-    const last = rounds.at(-1)
-    if (!last) fail(`ledger ${path} 沒有 PR #${PR_NO} 的輪：第一輪本來就是完整審查，不需要 reopen`)
+    const last = rounds.filter((r) => !isInvalidatedRound(r)).at(-1)
+    if (!last) fail(`ledger ${path} 沒有 PR #${PR_NO} 的有效輪：第一輪本來就是完整審查，不需要 reopen`)
     const same = (q) => String(q.pr) === String(PR_NO) && q.head === head
     // 同一條 prepare 重跑（carrier 重試）不多開一輪：同 head 同 evidence 視為同一個請求；要再開一輪得有新的裁決出處。
     const dup = (ledger.full_reopens ?? []).find((q) => same(q) && q.evidence === evidence)
@@ -7671,7 +7741,7 @@ if (cmd === 'counts') {
   const path = ledgerPath()
   const ledger = load(path)
   const rounds = scoped(ledger)
-  const round = opt.round ? rounds.findLast((r) => r.n === Number(opt.round)) : rounds.at(-1)
+  const round = opt.round ? rounds.findLast((r) => r.n === Number(opt.round)) : rounds.filter((r) => !isInvalidatedRound(r)).at(-1)
   const targetHead = opt.head || round?.head || null
   const out = []
   if (round) {
@@ -8116,6 +8186,361 @@ if (cmd === 'counts') {
     const ev = { id: pend.id, part, at: pend.at, writer: pend.writer, model: pend.model ?? null, effort: pend.effort ?? null, entry: pend.entry }
     process.stdout.write(`${JSON.stringify({ ledger: path, if_confirmed: true, id: pend.id, ...previewFinal(ledger, round, part, ev).summary })}\n`)
   } else process.stdout.write(`${JSON.stringify({ ledger: path, ...finalRecord(round, ledger, opt.part ?? null) })}\n`)
+} else if (cmd === 'repair-missing') {
+  // 輪檔缺失修復與佔位壓縮：CLI 用法與輸出欄位見 .claude/skills/coordinator/rules/0A與merge佇列判準/0A派送與輪數.md「ledger 修復」。
+  // 不變式：缺檔不能解除已知阻擋——缺檔批旁仍有可讀的 Critical／Major（含勝出 verdict 的計數、held）就只失效缺檔批或不修（blocked_rounds），
+  // 失效 base-check 輪授予的 covered_heads 由讀取端（coverGrantVoided）判無效，不靠這裡改寫。
+  const path = ledgerPath()
+  if (!existsSync(path)) fail(`ledger 不存在：${path}`)
+  for (const flag of ['apply', 'compact-placeholders', 'no-backup'])
+    if (opt[flag] !== undefined && opt[flag] !== 'yes' && opt[flag] !== 'no') fail(`--${flag} 只接受 yes 或 no，收到 ${opt[flag]}`)
+  const apply = opt.apply === 'yes'
+  const compactFlag = opt['compact-placeholders'] !== 'no'
+  const placeholderCap = opt['placeholder-cap'] === undefined ? 50 : Number(opt['placeholder-cap'])
+  if (!Number.isInteger(placeholderCap) || placeholderCap < 2) fail(`--placeholder-cap 要是 ≥ 2 的整數，收到 ${opt['placeholder-cap']}`)
+  const maxRound = opt['max-round'] === undefined ? null : Number(opt['max-round'])
+  if (maxRound !== null && (!Number.isInteger(maxRound) || maxRound < 1)) fail(`--max-round 要是正整數，收到 ${opt['max-round']}`)
+  const reason = (opt.reason || 'missing-round-files').trim() || 'missing-round-files'
+  // 備份路徑不能與會被改寫／移走的檔相同：套用時先寫 <ledger>.tmp 再 rename 蓋回 ledger，備份若等於它們，原檔就沒有可還原的副本。
+  const lockPath = `${path}.lock`
+  const tmpPath = `${path}.tmp`
+  // 路徑比對要過 symlink：目錄別名（/state-alias → /state）或已存在檔的別名都得認出是同一個檔，不能只比字串。
+  // 目標尚未建立的 symlink（懸空連結）：realpathSync 解不開，逐跳讀連結目標再解，免得備份經連結寫到暫存檔／鎖檔上。
+  const canonPath = (p) => {
+    let cur = resolve(p)
+    for (let hop = 0; hop < 40; hop++) {
+      try { return realpathSync(cur) } catch {}
+      let target
+      try { target = readlinkSync(cur) } catch { break }
+      cur = resolve(dirname(cur), target)
+    }
+    try { return join(realpathSync(dirname(cur)), basename(cur)) } catch { return cur }
+  }
+  const sameInode = (a, b) => {
+    try { const x = statSync(a); const y = statSync(b); return x.ino === y.ino && x.dev === y.dev } catch { return false }
+  }
+  const backupArg = opt.backup ? resolve(opt.backup) : null
+  if (opt.backup !== undefined && !opt.backup.trim()) fail('--backup 不可為空字串')
+  if (backupArg) {
+    const guarded = [path, tmpPath, lockPath]
+    const canonBackup = canonPath(backupArg)
+    if (guarded.some((g) => canonPath(g) === canonBackup || sameInode(g, backupArg)))
+      fail(`--backup ${backupArg} 與 ledger／暫存檔（${tmpPath}）／鎖檔相同（含經 symlink 指到同一個檔）：套用時會被覆寫或移走，原 ledger 無從還原；請改用別的備份路徑`)
+  }
+
+  const missingRoundFiles = (round) => {
+    if (!round || round.home_only === true || isInvalidatedRound(round)) return { missing: [], parts: [], readable_blocking_parts: [] }
+    const isTwoSeat = twoSeatRound(round) || round.seat_mode === 'two-seat' || geminiEvidence(round)
+    const missing = new Set()
+    const parts = []
+    // 缺檔批裡仍可讀的席位／entry 若自己帶 Critical／Major：整批失效會把這些可讀阻擋一併丟掉，這種批不修（交 blocked_rounds 先裁決）。
+    const readableBlockingParts = new Set()
+    for (const [partKey, part] of Object.entries(round.parts ?? {})) {
+      if (!part || part.status !== 'verdict') continue
+      let partMissing = false
+      const check = (f, label, counts) => {
+        if (typeof f !== 'string' || !f.trim()) {
+          missing.add(`${partKey}:${label}:(empty)`)
+          partMissing = true
+        } else if (!existsSync(f)) {
+          missing.add(f)
+          partMissing = true
+        } else if (counts && Number(counts.critical ?? 0) + Number(counts.major ?? 0) > 0) readableBlockingParts.add(partKey)
+      }
+      // 勝出 verdict（part.verdict_file）可讀時，它自己的 Critical／Major 計數也是可讀證據：缺的只是別席檔，不能因此整輪作廢丟掉它。
+      check(part.verdict_file, 'verdict_file', part)
+      for (const [seatName, st] of Object.entries(part.seats ?? {})) {
+        if (st?.status === 'verdict') check(st.verdict_file, `seat.${seatName}`, st)
+      }
+      if (isTwoSeat) {
+        const revoked = new Set(Array.isArray(part.revoked_writers) ? part.revoked_writers : [])
+        for (const entry of Array.isArray(part.entries) ? part.entries : []) {
+          if (typeof entry?.writer === 'string' && revoked.has(entry.writer)) continue
+          const req = entry?.primary_reviewer === 'gemini' || (typeof entry?.seat === 'string' && entry.seat !== 'claude')
+          if (req) check(entry.verdict_file, `entry.${entry.seat ?? 'claude'}`, entry)
+        }
+      }
+      if (partMissing) parts.push(partKey)
+    }
+    return { missing: [...missing], parts, readable_blocking_parts: parts.filter((k) => readableBlockingParts.has(k)) }
+  }
+
+  // 佔位列＝帶 unverifiable 的 held，cite 形如 <base>:<seq>。彙總列另帶 folded_seqs（區間 [from,to] 的陣列）＝已被折進彙總的序號。
+  const placeholderOf = (h) => {
+    const m = h?.unverifiable && typeof h.cite === 'string' ? /^(.+):(\d+)$/.exec(h.cite) : null
+    return m ? { baseCite: m[1], seq: Number(m[2]) } : null
+  }
+  const rangesOf = (h) => (Array.isArray(h?.folded_seqs) ? h.folded_seqs.filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && Number.isInteger(x[1]) && x[0] <= x[1]) : [])
+  const seqsToRanges = (seqs) => {
+    const sorted = [...seqs].sort((a, b) => a - b)
+    const out = []
+    for (const s of sorted) {
+      const last = out.at(-1)
+      if (last && s === last[1] + 1) last[1] = s
+      else out.push([s, s])
+    }
+    return out
+  }
+  const compactBloatedPlaceholders = (round, cap) => {
+    const held = round?.findings_held
+    if (!Array.isArray(held) || !held.length) return null
+    // 已裁決或已被 reviewer 清掉（held_cleared／discharged）的列是「定案列」：永遠原樣保留、不計 cap、不被折進彙總——
+    // 彙總若沿用被折列的 cite／fid，會把清除紀錄套到仍開著的列上，連帶清掉它們。
+    const openSet = new Set(heldOpen(round))
+    const isSettled = (row) => Boolean(row.adjudicated) || !openSet.has(row)
+    const nonPlaceholder = []
+    const groups = new Map()
+    const groupOrder = []
+    const groupOf = (h, ph) => {
+      const o = h.origin ?? {}
+      const gKey = `${ph.baseCite}\0${h.severity ?? 'major'}\0${o.machine ?? ''}\0${o.round ?? ''}\0${o.part ?? ''}\0${o.vid ?? ''}`
+      if (!groups.has(gKey)) {
+        groups.set(gKey, { baseCite: ph.baseCite, details: [], summaries: [] })
+        groupOrder.push(gKey)
+      }
+      return groups.get(gKey)
+    }
+    for (const h of held) {
+      const ph = placeholderOf(h)
+      if (!ph) {
+        nonPlaceholder.push(h)
+        continue
+      }
+      const g = groupOf(h, ph)
+      if (rangesOf(h).length) g.summaries.push({ ...ph, row: h })
+      else g.details.push({ ...ph, row: h })
+    }
+    let needsChange = false
+    for (const g of groups.values()) {
+      const folded = new Set()
+      for (const s of g.summaries) for (const [from, to] of rangesOf(s.row)) for (let i = from; i <= to; i++) folded.add(i)
+      g.folded = folded
+      g.byCite = new Map()
+      g.droppedFolded = 0
+      // 已裁決的明細就算落在某彙總的區間內也留著（裁決紀錄不能因壓縮消失），並把它的序號從彙總區間扣掉，免得兩邊各計一次。
+      g.adjFolded = new Set()
+      for (const d of g.details) {
+        if (folded.has(d.seq)) {
+          if (isSettled(d.row)) {
+            g.adjFolded.add(d.seq)
+            if (!g.byCite.has(d.row.cite)) g.byCite.set(d.row.cite, d)
+            continue
+          }
+          g.droppedFolded += 1
+          continue
+        }
+        const prev = g.byCite.get(d.row.cite)
+        if (!prev) g.byCite.set(d.row.cite, d)
+        else {
+          const score = (x) => (isSettled(x) ? 4 : 0) + (x.fid ? 2 : 0) + (Number(x.overflow_count) > 1 ? 1 : 0)
+          if (score(d.row) > score(prev.row)) g.byCite.set(d.row.cite, d)
+        }
+      }
+      // 觸發只看「未裁決」列數（已裁決列永遠全留、不計入 cap），壓縮後未裁決列 ≤ cap-1 才會收斂：重跑不再改寫。
+      const openCount = [...g.byCite.values()].filter((u) => !isSettled(u.row)).length
+      if (g.droppedFolded > 0 || g.summaries.length > 1 || g.details.length - g.droppedFolded > g.byCite.size || g.adjFolded.size > 0 || openCount > cap) needsChange = true
+    }
+    if (!needsChange) return null
+    const next = [...nonPlaceholder]
+    for (const gKey of groupOrder) {
+      const g = groups.get(gKey)
+      const unique = [...g.byCite.values()].sort((a, b) => a.seq - b.seq)
+      const adj = unique.filter((u) => isSettled(u.row))
+      const open = unique.filter((u) => !isSettled(u.row))
+      const keepOpen = Math.max(1, cap - 1)
+      const fold = open.length > cap
+      const rest = fold ? open.slice(keepOpen) : []
+      for (const u of adj) next.push(u.row)
+      for (const u of open.slice(0, fold ? keepOpen : open.length)) next.push(u.row)
+      // 舊彙總（沒帶 folded_seqs 的舊格式不在這條路）＋這次新折的列：以序號聯集計條數，同一序號不重複計；已裁決明細留著，序號從彙總區間扣掉。
+      const foldedAll = new Set(g.folded)
+      for (const u of rest) foldedAll.add(u.seq)
+      for (const s of g.adjFolded) foldedAll.delete(s)
+      for (const u of adj) foldedAll.delete(u.seq)
+      // 沒有舊彙總、也沒有要新折的列：明細原樣（只去重）。
+      if (!foldedAll.size) continue
+      const sorted = [...foldedAll].sort((a, b) => a - b)
+      const template = rest.length ? rest[0].row : (g.summaries[0]?.row ?? rest[0]?.row)
+      const sevLabel = template.severity === 'critical' ? 'Critical' : 'Major'
+      const summaryCite = `${g.baseCite}:${sorted[0]}`
+      next.push({
+        ...template,
+        cite: summaryCite,
+        unverifiable: true,
+        overflow_count: sorted.length,
+        folded_seqs: seqsToRanges(foldedAll),
+        text: `- [${sevLabel}] ${summaryCite} — ${g.baseCite} 第 ${sorted[0]}–${sorted.at(-1)} 條範圍內（共 ${sorted.length} 條重複／展開佔位，已由 rounds repair-missing 去重壓縮）；補回原輪或開檔確認後寫 resolved。`,
+      })
+    }
+    const before = held.length
+    round.findings_held = next
+    return { before, after: next.length, removed: before - next.length }
+  }
+
+  const roundFinalOf = (r, ledger) => {
+    if (isInvalidatedRound(r)) return { blocking: 0, head_blocking: 0, passed: false, invalidated: true, ledger_sha: roundSha(r) }
+    try {
+      const f = finalRecord(r, ledger)
+      const fixed = fixedOfRound(r)
+      return { blocking: f.blocking.total, head_blocking: f.blocking.head_key, passed: f.passed, ledger_sha: f.ledger_sha, ...(fixed ? { fixed } : {}) }
+    } catch {
+      return null
+    }
+  }
+
+  // base-check 輪通過時把自己的 head 寫進先前通過輪的 covered_heads（延伸證據）；那一輪作廢後撤回，除非還有另一張有效通過的 base-check 輪授予同一個 head。
+  // 撤回比保留安全（頂多多開一輪重審）：covered_heads 沒記是誰授予的，同 head 由 carry-over／cover 寫入的也會一併撤，由下一次 prepare 重審補回。
+  const revokeBaseCheckGrants = (ledger, bc) => {
+    const revoked = []
+    const sameChain = (x) => String(x.pr ?? '') === String(bc.pr ?? '')
+    const stillGranted = (ledger.rounds ?? []).some((x) => x !== bc && x.kind === 'base-check' && sameChain(x) && x.head === bc.head && !isInvalidatedRound(x) && roundState(x).passed)
+    if (stillGranted) return revoked
+    for (const r of ledger.rounds ?? []) {
+      if (r === bc || !sameChain(r) || r.head === bc.head || !Array.isArray(r.covered_heads) || !r.covered_heads.includes(bc.head)) continue
+      r.covered_heads = r.covered_heads.filter((h) => h !== bc.head)
+      if (!r.covered_heads.length) delete r.covered_heads
+      revoked.push({ n: r.n, pr: r.pr ?? null, head: bc.head, from_base_check_round: bc.n })
+    }
+    return revoked
+  }
+
+  const runRepair = (ledger, bytesBefore) => {
+    const invalidatedRounds = []
+    const partialRounds = []
+    const blockedRounds = []
+    const revokedCoveredHeads = []
+    const compactedRounds = []
+    const untouchedRounds = []
+    const touched = new Set()
+    for (const r of ledger.rounds ?? []) {
+      const inPr = !PR_NO || String(r.pr ?? '') === String(PR_NO)
+      const inRange = maxRound === null || Number(r.n) <= maxRound
+      if (!inPr || !inRange) {
+        untouchedRounds.push(r.n)
+        continue
+      }
+      let changed = false
+      const miss = missingRoundFiles(r)
+      if (miss.missing.length) {
+        const wasPassed = roundState(r).passed
+        const verdictParts = Object.entries(r.parts ?? {}).filter(([, p]) => p?.status === 'verdict')
+        // 假設缺檔批失效後，其餘可讀批還剩多少未解阻擋（含它們續帶的 held）；有就不能整輪作廢。
+        const probe = structuredClone(r)
+        for (const k of miss.parts) probe.parts[k].status = 'invalidated'
+        const rest = roundState(probe)
+        const retained = rest.hasVerdict && (rest.blocking > 0 || (rest.pending_verification ?? 0) > 0)
+        // 整輪缺檔、但 findings_held 還有有原文可讀（非 unverifiable）的未解 Critical／Major（含已標 fixed 待驗者）：整輪作廢會把它們一併丟掉，不修，先裁決。
+        // held_cleared 只認可讀批的清除（缺檔批的清除證據讀不到，不能拿它放掉 held）。
+        const readableCleared = new Set(
+          Object.entries(r.parts ?? {})
+            .filter(([k, p]) => p?.status === 'verdict' && !miss.parts.includes(k))
+            .flatMap(([, p]) => (Array.isArray(p.entries) ? heldClearUnion(r, p.entries) : (p.held_cleared ?? []))),
+        )
+        const readableHeld = (r.findings_held ?? []).filter(
+          (h) => h.severity !== 'minor' && !h.unverifiable && !heldIsCleared(h, readableCleared) && (!h.adjudicated || h.adjudicated.verdict === FIXED_VERDICT),
+        )
+        if (miss.readable_blocking_parts.length) {
+          blockedRounds.push({ n: r.n, pr: r.pr ?? null, head: r.head ?? null, reason: 'readable-seat-blocking', parts: miss.readable_blocking_parts, missing_files: miss.missing })
+        } else if (!retained && !rest.hasVerdict && readableHeld.length) {
+          blockedRounds.push({ n: r.n, pr: r.pr ?? null, head: r.head ?? null, reason: 'open-readable-held', open_held: readableHeld.length, missing_files: miss.missing })
+        } else if (retained) {
+          const missingSet = new Set(miss.parts)
+          for (const [k, part] of verdictParts) {
+            if (!missingSet.has(k)) continue
+            part.invalidated_from = 'verdict'
+            part.status = 'invalidated'
+          }
+          r.partial_invalidated = { reason, at: now, missing_files: miss.missing, invalidated_parts: miss.parts, retained_blocking: rest.blocking }
+          partialRounds.push({ n: r.n, pr: r.pr ?? null, head: r.head ?? null, parts: miss.parts, retained_blocking: rest.blocking, missing_files: miss.missing })
+          changed = true
+        } else {
+          r.invalidated = { reason, at: now, missing_files: miss.missing, invalidated_parts: verdictParts.map(([k]) => k) }
+          for (const [, part] of verdictParts) {
+            part.invalidated_from = 'verdict'
+            part.status = 'invalidated'
+          }
+          invalidatedRounds.push({ n: r.n, pr: r.pr ?? null, head: r.head ?? null, parts: verdictParts.map(([k]) => k), missing_files: miss.missing })
+          changed = true
+        }
+        if (changed && r.kind === 'base-check' && wasPassed) {
+          for (const rv of revokeBaseCheckGrants(ledger, r)) {
+            revokedCoveredHeads.push(rv)
+            const holder = (ledger.rounds ?? []).find((x) => x.n === rv.n && String(x.pr ?? '') === String(rv.pr ?? ''))
+            if (holder) touched.add(holder)
+          }
+        }
+      }
+      if (compactFlag) {
+        const comp = compactBloatedPlaceholders(r, placeholderCap)
+        if (comp) {
+          compactedRounds.push({ n: r.n, pr: r.pr ?? null, ...comp })
+          changed = true
+        }
+      }
+      if (changed) touched.add(r)
+      else untouchedRounds.push(r.n)
+    }
+    for (const r of touched) {
+      const fin = roundFinalOf(r, ledger)
+      if (fin) r.final = fin
+      else delete r.final
+    }
+    const changed = invalidatedRounds.length > 0 || partialRounds.length > 0 || compactedRounds.length > 0 || revokedCoveredHeads.length > 0
+    return { ledger: path, applied: false, changed, backup: null, invalidated_rounds: invalidatedRounds, partial_invalidated_rounds: partialRounds, blocked_rounds: blockedRounds, revoked_covered_heads: revokedCoveredHeads, compacted_rounds: compactedRounds, untouched_rounds: untouchedRounds, bytes_before: bytesBefore }
+  }
+
+  if (!apply) {
+    const rawText = readFileSync(path, 'utf8')
+    const ledger = JSON.parse(rawText)
+    const out = runRepair(ledger, Buffer.byteLength(rawText, 'utf8'))
+    out.bytes_after = out.changed ? Buffer.byteLength(`${JSON.stringify(ledger, null, 2)}\n`, 'utf8') : out.bytes_before
+    process.stdout.write(`${JSON.stringify(out)}\n`)
+  } else {
+    const lock = lockPath
+    const deadline = Date.now() + 30_000
+    const nap = new Int32Array(new SharedArrayBuffer(4))
+    for (;;) {
+      try {
+        closeSync(openSync(lock, 'wx'))
+        held = lock
+        break
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error
+        try {
+          if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) rmSync(lock, { force: true })
+        } catch {}
+        if (Date.now() > deadline) fail(`ledger 鎖 ${lock} 等了 30s 仍被持有`)
+        Atomics.wait(nap, 0, 0, 25)
+      }
+    }
+    let out
+    try {
+      const rawText = readFileSync(path, 'utf8')
+      const ledger = JSON.parse(rawText)
+      out = runRepair(ledger, Buffer.byteLength(rawText, 'utf8'))
+      if (out.changed) {
+        const noBackup = opt['no-backup'] === 'yes'
+        if (!noBackup) {
+          const stamp = now.replace(/[:.]/g, '-')
+          const backupPath = backupArg ?? `${path}.bak.${stamp}`
+          mkdirSync(dirname(backupPath), { recursive: true })
+          copyFileSync(path, backupPath)
+          out.backup = backupPath
+        }
+        const serialized = `${JSON.stringify(ledger, null, 2)}\n`
+        writeFileSync(tmpPath, serialized)
+        renameSync(tmpPath, path)
+        out.applied = true
+        out.bytes_after = Buffer.byteLength(serialized, 'utf8')
+      } else {
+        out.bytes_after = out.bytes_before
+      }
+    } finally {
+      try { rmSync(lock, { force: true }) } catch {}
+      held = null
+    }
+    process.stdout.write(`${JSON.stringify(out)}\n`)
+  }
 } else if (cmd === 'show') {
   const path = ledgerPath()
   process.stdout.write(`${JSON.stringify({ ledger: path, ...load(path) }, null, 2)}\n`)

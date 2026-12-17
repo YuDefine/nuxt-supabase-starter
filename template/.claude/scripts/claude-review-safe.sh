@@ -275,11 +275,12 @@ case "${1:-}" in
     # grant／revoke-grant 已退場：印提示、exit 0、不寫 ledger（輪數上限為硬擋）。
     # GPT 席（開關 CLADE_0A_GPT／主持機開關檔，預設 off；開著且本 PR 高風險的輪 ledger 記 seats_required=['gpt']，範圍由 wrapper 以 oa-gpt-seat.ts scope 判定、匯出 CLADE_0A_GPT_SCOPE／CLADE_0A_GPT_SCOPE_SOURCE）：seat-absent 記某批 GPT 席缺席（finalize／harvest 在 GPT 席沒結果時呼叫，也可手動補記）；
     # waive-seat 由主管／Charles 豁免「GPT 席缺席」（只解缺席、不解 GPT 的 Critical／Major）。
+    # repair-missing：輪檔缺失（verdict 檔不見）標失效與膨脹 unverifiable 佔位壓縮（預設 dry-run，--apply yes 才寫、寫前備份）；用法見 0A派送與輪數.md「ledger 修復」。
     # adjudicate 把主線／主管對 Critical／Major 的處置（Act、Dismiss 或 Major 限定的 Defer）記進該輪該批（只疊在原始計數上，不改計數；只有 Major 的 Dismiss／Defer 扣 blocking）；design-ruling 記設計裁決（解除 NEEDS-RULING，boundary 必填）；findings 唯讀列出可處置的指紋；coverage 唯讀算處置覆蓋率。
     shift
     case "${1:-}" in
-      plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|design-ruling|needs-ruling-state|needs-ruling-replay|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode) ;;
-      *) echo "[claude-review-safe] 錯誤：rounds 只接受 plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|design-ruling|needs-ruling-state|needs-ruling-replay|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode；收到 ${1:-<空>}" >&2; exit 2 ;;
+      plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|design-ruling|needs-ruling-state|needs-ruling-replay|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode|repair-missing) ;;
+      *) echo "[claude-review-safe] 錯誤：rounds 只接受 plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|design-ruling|needs-ruling-state|needs-ruling-replay|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode|repair-missing；收到 ${1:-<空>}" >&2; exit 2 ;;
     esac
     # shellcheck source=lib/review-common.sh
     . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/review-common.sh"
