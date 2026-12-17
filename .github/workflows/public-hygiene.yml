@@ -1,23 +1,10 @@
 name: Public Hygiene
 
 on:
+  # 全 repo 外洩掃描（leak-scan job）要對每個 PR / push 生效，所以不設 paths 過濾。
   pull_request:
-    paths:
-      - "template/.claude/**"
-      - "template/.cursor/**"
-      - "scripts/audit-public-hygiene.mjs"
-      - "scripts/lib/public-hygiene-allowlist.json"
-      - ".github/workflows/public-hygiene.yml"
-      - "template/.node-version"
   push:
     branches: [main]
-    paths:
-      - "template/.claude/**"
-      - "template/.cursor/**"
-      - "scripts/audit-public-hygiene.mjs"
-      - "scripts/lib/public-hygiene-allowlist.json"
-      - ".github/workflows/public-hygiene.yml"
-      - "template/.node-version"
   workflow_dispatch:
 
 permissions:
@@ -50,3 +37,23 @@ jobs:
       # 因此與 scripts/audit-template-hygiene.sh 一樣直接叫 script，不走 pnpm run。
       - name: Audit public hygiene
         run: node scripts/audit-public-hygiene.mjs
+
+  leak-scan:
+    name: Public Leak Scan (private derivatives / overlay)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: template/.node-version
+
+      # 掃描器自己的單元測試（含會紅的 mutation case），再掃全 repo。
+      - name: Scanner unit tests
+        run: bash scripts/audit-public-leak.test.sh
+
+      - name: Scan repo for leaks
+        run: node scripts/audit-public-leak.mjs
