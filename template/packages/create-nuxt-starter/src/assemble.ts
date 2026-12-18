@@ -1,20 +1,23 @@
 import {
   cpSync,
-  type Dirent,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { dirname, join, resolve } from 'pathe'
+import { join, resolve } from 'pathe'
 import { applyEvlogPreset } from './evlog-preset'
-import { getModuleById } from './features'
-import { applyOverlay } from './overlays'
+import { copyDirectory, copyDirectoryFiltered } from './copy-tree'
+import { featureOverlayManifest, getModuleById } from './features'
+import {
+  applyOverlay,
+  applyOverlayFromDir,
+  applyOverlayManifest,
+  type OverlaySelections,
+} from './overlays'
 import { applyStripManifest, loadStripManifest } from './strip-manifest'
 import { THEME_REQUIRED_FEATURE, applyTheme, loadTheme } from './themes'
 import {
@@ -24,6 +27,8 @@ import {
   type DbStack,
   type EvlogPreset,
 } from './types'
+
+export { copyDirectory } from './copy-tree'
 
 const TEMPLATES_DIR = resolve(import.meta.dirname, '..', 'templates')
 const STARTER_ROOT = resolve(import.meta.dirname, '..', '..', '..')
@@ -37,6 +42,12 @@ export interface AssembleProjectOptions {
   mergeExistingGitignore?: boolean
   /** 主題檔位 id（themes/<id>.json）；寫死進 app.config.ts / main.css / nuxt.config.ts。 */
   theme?: string
+  /**
+   * 外部 overlay 目錄（plans/82 S2 `--overlay-source`；已解析成本機目錄、內含 manifest.json）。
+   * 依序在 dbStack overlay 之後、placeholder 替換之前套用，所以 overlay 檔內的
+   * `{{projectName}}` 會被換掉，主題／evlog preset 仍疊在最上層。
+   */
+  overlaySources?: string[]
 }
 
 export function assembleProject(
@@ -65,15 +76,25 @@ export function assembleProject(
     mergeGitignore(join(targetDir, '.gitignore'), existingGitignore)
   }
 
-  // 2. Apply feature overlays in dependency order
+  const overlaySelections: OverlaySelections = {
+    auth: inferAuthSelection(selectedFeatureIds),
+    dbStack,
+    features: selectedFeatureIds,
+  }
+
+  // 2. Apply feature overlays in dependency order —— 與 dbStack／外部 overlay 走同一套
+  // manifest 套用器（plans/82 S2）；feature manifest 由 features.ts 合成，不另存一份。
   const orderedFeatures = orderByDependency(selectedFeatureIds)
   for (const featureId of orderedFeatures) {
     const mod = getModuleById(featureId)
     if (!mod) continue
     const overlayDir = join(TEMPLATES_DIR, mod.templateDir)
-    if (existsSync(overlayDir)) {
-      copyDirectory(overlayDir, targetDir)
-    }
+    applyOverlayManifest(
+      targetDir,
+      featureOverlayManifest(mod, existsSync(overlayDir)),
+      overlayDir,
+      overlaySelections,
+    )
   }
 
   // 3. Generate package.json
@@ -114,11 +135,21 @@ export function assembleProject(
   copyGatePlaybookPack(targetDir)
 
   // 9. Apply database stack overlay before evlog preset files are layered on top.
+  const appliedOverlays: string[] = []
   if (dbStack === 'nuxthub-d1') {
-    applyOverlay(targetDir, 'db-nuxthub-d1', {
-      auth: inferAuthSelection(selectedFeatureIds),
-      dbStack,
-    })
+    applyOverlay(targetDir, 'db-nuxthub-d1', overlaySelections)
+    appliedOverlays.push('db-nuxthub-d1')
+  }
+
+  // 9b. 外部 overlay（--overlay-source）：同一套 manifest，conflicts_with 看得到前面已套的 overlay。
+  for (const sourceDir of options.overlaySources ?? []) {
+    const result = applyOverlayFromDir(
+      targetDir,
+      sourceDir,
+      { ...overlaySelections, overlays: [...appliedOverlays] },
+      { untrusted: true },
+    )
+    appliedOverlays.push(result.name)
   }
 
   // 10. Replace template placeholders
@@ -194,54 +225,6 @@ function mergeGitignore(gitignorePath: string, existingContent: string): void {
 
   const base = existingContent.endsWith('\n') ? existingContent : `${existingContent}\n`
   writeFileSync(gitignorePath, `${base}\n# --- nuxt-supabase-starter ---\n${added.join('\n')}\n`)
-}
-
-export function copyDirectory(src: string, dest: string): void {
-  if (!existsSync(src)) return
-
-  const entries = readdirSync(src, { withFileTypes: true })
-  for (const entry of entries) {
-    const srcPath = join(src, entry.name)
-    const destPath = join(dest, entry.name)
-
-    if (entry.name === '.gitkeep') continue
-
-    copyEntry(entry, srcPath, destPath, copyDirectory)
-  }
-}
-
-function copyDirectoryFiltered(src: string, dest: string, exclude: Set<string>): void {
-  if (!existsSync(src)) return
-
-  const entries = readdirSync(src, { withFileTypes: true })
-  for (const entry of entries) {
-    if (entry.name === '.gitkeep' || exclude.has(entry.name)) continue
-    const srcPath = join(src, entry.name)
-    const destPath = join(dest, entry.name)
-
-    copyEntry(entry, srcPath, destPath, (from, to) => copyDirectoryFiltered(from, to, exclude))
-  }
-}
-
-/**
- * symlink 一律解參照成實體內容：clade 的 skill 版型把 `.claude/skills/<n>` 做成指向
- * `.agents/skills/<n>` 的目錄 symlink，而新專案不一定帶 `.agents/`（只選 claude-code 時
- * 沒有），照抄 link 會斷鏈。斷鏈的來源讓 statSync 直接丟錯，NEVER 靜默略過。
- */
-function copyEntry(
-  entry: Dirent,
-  srcPath: string,
-  destPath: string,
-  recurse: (src: string, dest: string) => void,
-): void {
-  const stat = entry.isSymbolicLink() ? statSync(srcPath) : entry
-  if (stat.isDirectory()) {
-    mkdirSync(destPath, { recursive: true })
-    recurse(srcPath, destPath)
-  } else {
-    mkdirSync(dirname(destPath), { recursive: true })
-    cpSync(entry.isSymbolicLink() ? realpathSync(srcPath) : srcPath, destPath)
-  }
 }
 
 function copyTemplateClaudeAssets(targetDir: string): void {
