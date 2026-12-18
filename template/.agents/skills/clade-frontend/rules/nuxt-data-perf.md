@@ -106,25 +106,14 @@ build 固定 → `prerender: true`；短暫過期 → `isr: <秒>`；背景更�
 
 ## Pinia Colada 層（已安裝 consumer 適用）
 
-### staleTime 三級制
+- 集中 `STALE_TIME`（範本 `stale-time.ts`）：`REALTIME` = 0 ms、`SHORT` = 30 s、`STABLE` = 5 min。
+- `queries/<domain>.ts` 單檔含 key factory、`useQuery`、`useMutation`（範本 `query-file-example.ts`）。
 
-集中 `STALE_TIME`（範本 `stale-time.ts`）：`REALTIME` = 0 ms、`SHORT` = 30 s、`STABLE` = 5 min。
+## Mechanical Enforcement
 
-### Query 檔案組織
-
-`queries/<domain>.ts` 單檔含 key factory、`useQuery`、`useMutation`（範本 `query-file-example.ts`）。
-
-## Mechanical Enforcement（4 層）
-
-- **pre-commit（blocking）**：`vendor/scripts/pre-commit/checks/data-perf-check.sh`（staged `.vue` 含 `$fetch`/`apiFetch` 且無 `use(Lazy)?(Fetch|AsyncData)`/`useQuery`；可由 `CLADE_DATA_PERF_FETCH_PATTERN` 覆寫）。純 mutation 元件可加 `data-perf-ignore-file` 註解並於 commit message 說明。
-- **pre-push（warn-only）**：`vendor/scripts/pre-push/checks/data-perf-check.sh`（全 repo）。
-- **資源層（pre-commit／pre-push／CI）**：`vendor/review-rules/patterns.json` 的 `fontsource-bare-import`（error）、`lazy-atomic-component`（ratchet，豁免 `lazy-atomic-ok`）。
-- **review 層**：`capabilities/core/agents/references/clade-review-rules.md` § Nuxt 效能規約（全 HR＋`lazy-hydration-strategy`／`nitro-cache-auth-safety`）。
+- pre-commit（blocking）`vendor/scripts/pre-commit/checks/data-perf-check.sh`（純 mutation 元件可加 `data-perf-ignore-file` 註解並於 commit message 說明）；pre-push（warn-only）同名腳本掃全 repo。
+- 資源層（pre-commit／pre-push／CI）：`vendor/review-rules/patterns.json` 的 `fontsource-bare-import`（error）、`lazy-atomic-component`（ratchet，豁免 `lazy-atomic-ok`）；review 層：`capabilities/core/agents/references/clade-review-rules.md` § Nuxt 效能規約。
 
 ## Self-check Gate（Enforcement Layer 1）
 
 新增資料請求時即時自查 HR-1～HR-7，新增 `<Lazy*>`／Nitro 快取／字型 `@import` 時即時自查 SR-2、SR-6、SR-7，違規當場修正。
-
-## 與其他 rule 的分工
-
-D1／Drizzle／binding → `data-layer-d1.md`；Nuxt UI → `nuxt-ui-remote` MCP；CSS／Web API → Web Platform 文件；Error handling → `error-handling.md`。

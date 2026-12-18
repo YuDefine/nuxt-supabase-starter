@@ -31,6 +31,15 @@ paths:
 
 `pr-merge-based` auto 門檻 1 件、`trunk-based` 4 件；同時最多 3 張 base=`main` active implementation（`integration/<work-id>` 含其所有切片只算 1 張）。
 
+## 發版授權公鑰登記檔
+
+`vendor/scripts/lib/release-passkeys.json` 是發版授權（`consumer-release`）的信任錨：登記進遠端 `main` 的公鑰才能簽出可信的「發版」答案。誰能改它，誰就能授權自己發版，所以它不適用上面「合併不需要 Charles 逐張授權」（守門集合 `TRUST_ANCHOR_GUARD_PATHS` 宣告在 `vendor/scripts/lib/trust-anchor-guard.ts`，只有這個檔）：
+
+- 任何改動這個檔的 PR，coordinator／worker **NEVER** 自行合入（含 merge-queue、`merge-unattended`、`gh pr merge`）；唯一的合入路徑是 Passkey 核准：`passkey-run.ts --merge <owner/repo#N> --head <審過的 40 碼 sha> --reason '登記發版授權公鑰，指紋 <passkeyFingerprint>' --wait 0`（送出、停放、收尾照「Coordinator 直接合併」節的 dispatch worker 段）。`--reason` MUST 含 PR 描述裡 `/passkey` 頁產出的公鑰指紋（`passkeyFingerprint`），沒有指紋 NEVER 送；核准頁與推播會顯示 reason，Charles 核對指紋與 `/passkey` 頁一致才用 Passkey 核准。passkey-run 本身不驗指紋，核對由核准人做。
+- 機械強制（判定在 `vendor/scripts/lib/trust-anchor-guard.ts`）：merge-queue 的 gatePr／landPr 對改到此檔（含改名舊路徑）的 clade PR 回 `trust-anchor-held`（HQ 放行、0-A、low 級自動放行都不解除；改動清單讀不到或被截斷也不合，讀不到 origin 也不合）。`.github/CODEOWNERS` 把該檔指給 Charles；私有 repo 的免費方案開不了 branch protection／ruleset（`gh api` 回 403），遠端平台沒有強制。0-A 審到含此檔的 diff，MUST 明列「走 Passkey 核准，--reason 含公鑰指紋」。
+- 保證範圍：只承諾擋「照流程走的 agent（誤用）」改登記檔，不擋惡意的同 uid agent。信任錨位置（`PASSKEY_REGISTRY_PATH`／`TRUST_ANCHOR_REPO`／`TRUST_ANCHOR_REF`）、驗章、挑戰訊息、授權判定與守門判定的程式碼刻意不入守門集合（Charles 裁決：維持只守登記檔），照一般 PR 流程（0-A、放行）合入；0-A 審到放寬授權條件或改信任錨位置的 diff MUST 列為 Major。真 gh 絕對路徑、curl 直打 API、改 PATH 上的 gh 或 `NODE_OPTIONS` 預載、刪 `events.jsonl` 的撤回行，也都在同 uid 權限內。要防惡意 agent，驗章與公鑰釘選須搬到 coordinator 的 `Charles5277` token 與 uid 都寫不到的地方（獨立 uid 的 `/fleet` server、遠端 CI（Actions）或獨立 repo），另案。
+- 同一個遠端帳號（Charles5277）也是 coordinator 的 `gh` 身分，所以遠端的 approve 區分不了人與 agent；真正不可偽造的只有 Charles 的 authenticator。登記第一把鑰匙（空登記檔 → 非空）是信任起點，MUST 走上面的 Passkey 核准，由 Charles 本人核對指紋後核准。
+
 ## Integration branch（預設開發模式：小步快跑）
 
 單切片直接對 `main` 開 PR；≥2 切片一律開 `integration/<work-id>`（整件工作只付一次對 `main` 的 test-lane）：
@@ -47,10 +56,6 @@ paths:
 2. 每片開工前宣告 claim `expected_paths`，與同時在飛他片不相交（相交則序列化，後片待前片併入後由 `wt-helper add --base integration/<work-id>` 開出）。
 3. 切片 owner 不對 `main` 開 PR、不自己 merge、不記 `batch draft` receipt；落地一律經 `integration-merge.ts --pr <n>`。
 
-### 工具現況
-
-`integration-merge.ts --pr` 只比對先開工且仍在飛的切片 PR 與活 claim（fail closed）；`wt-batch.ts` `MAX_ACTIVE_IMPLEMENTATIONS` 排除 `phase=landed` 殘骸。
-
 ## 各事件的 test-lane
 
 SoT 為 `.github/workflows/validate.yml` `lane-plan`（`scripts/test-lanes/pr-lane.ts`、`push-lane.ts`；三層分工見 [[ci-workflow]] § CI 三層分工）：
@@ -59,10 +64,6 @@ SoT 為 `.github/workflows/validate.yml` `lane-plan`（`scripts/test-lanes/pr-la
 - **純文件 PR（非契約 `.md`）**、**base=`integration/**`**、**draft PR**、**純登記簿 push**：不跑 test-lane。
 - **push `main`/`integration/**`**：跑 `affected`（base＝上次綠燈 push，1–6 shard）。
 - **nightly**：6 shard full（自上次綠燈無變動跳過）。
-
-### 分片權重：CI 實測 ledger
-
-六片 bin-packing 吃 CI artifact `test-timings-ledger`（`lane-plan` 釘版驗 sha256，缺則退回 `scripts/test-lanes/timings.json`；full lane 依 `lane-capacity.json` `fullLaneShardWeights` 分配）。`timings.json` 僅由 `ops/timings-reseed.sh` 更新，一般 PR 不可改。
 
 ### `main` 紅了
 
@@ -81,10 +82,6 @@ ready main PR CI 紅 → 先跑 `ci-triage`，來源 `test:affected` 綠了才�
 來源有非空 committed diff 且 `git status` 乾淨後：(1) `gh pr view <branch>` 沿用既有 PR；(2) 無遠端則 `git push -u origin <字面 branch>`（或 `vendor/scripts/push-branch.ts`，禁未解析變數、禁推 `main`）；(3) `gh pr create --draft --base main --head <branch>`，body 必帶 `Work: <work-id>` 與 `Owner:`（hook 驗去重與 >1000 行/>50 檔上限，機械產物寫 `Mechanical: <方式> <路徑/glob>`；另附 `Lineage:` shadow）；(4) 立刻盯 `/gh-ci-watch`，紅燈同 owner 同 PR 修；(5) 跑 `batch draft --kind visibility`（合併後 `batch retire-merged`）。
 
 slice **worker NEVER merge**、**NEVER** `gh pr ready`、**NEVER** 為了看得見而 merge-back。
-
-### 討論 draft（可選、較嚴）
-
-body 另寫具名討論者與具體問題，跑 `batch draft --kind discussion`。
 
 ### Draft → ready：同一張 PR
 
@@ -120,8 +117,7 @@ Required checks 綁實際 revision；private repo 不上 GitHub rulesets／branc
 ## 本機 main 與 origin 的對齊
 
 任何 repo 禁在本機 `main` commit（`pre-commit` 攔截；`CLADE_ALLOW_MAIN_COMMIT=1` 限 propagate／工具）。各 dev node 由 `clade-main-align.timer` 每 15 分鐘跑 `scripts/fleet-main-align.ts` 對齊：
-- 落後 → fast-forward（與 origin 逐位元組相同之 dirty／untracked CAS 清理）；純重複 commit 丟棄。
-- 本機多出 commit 且乾淨 → private repo 存 `refs/rescue/<date>-<sha>` 推 origin 後 `reset --keep`（public repo 只留本機不推）。
+- 落後 → fast-forward；純重複 commit 丟棄。本機多出 commit 且乾淨 → private repo 存 `refs/rescue/<date>-<sha>` 推 origin 後 `reset --keep`（public repo 只留本機不推）。
 - dirty `refused` → receipt 一致且 origin 已有之投影殘留直接丟棄；投影殘留 >6h 或真 WIP 連 `refused` ≥48h（無活程序、mtime >24h、≤256 MiB）存本機 `refs/rescue/dirty-*`（**NEVER push**）後對齊。
 - clade home 帳本 dirty 只用 `main-sync --apply`（禁 `git pull`/還原帳本）。
 - 無法對齊寫 `~/.local/state/clade/main-align/last.json`，SessionStart 印 `🔀`（≥2h 進巡檢、≥24h 開 Charles 題；`self-heal(failed)` 照 `dev-node.ts doctor` 修，不動 clade 帳本；手動 rescue 禁 glob 推 `refs/rescue/*`）。

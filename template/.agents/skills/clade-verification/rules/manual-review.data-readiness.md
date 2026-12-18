@@ -80,11 +80,7 @@ regex 誤判或無 dev replay endpoint 的合法例外，於行尾加 `@no-manua
 
 單一 trailing token（僅可後接 `@no-screenshot`）、`<reason>` 必非空、同行最多一個、置於 description 中間視為純文字。
 
-### Canonical line format（與 `@followup` / `@no-screenshot` 共存）
-
-```text
-- [ ] #N [<kind>] <description> [(verified-<channel>: ...)]... [@followup[TD-NNN]] [@no-manual-review-check[<reason>]] [@no-screenshot]
-```
+單行格式見 [[manual-review]] § Canonical line format；`@no-manual-review-check[<reason>]` 置於 `@followup` 之後、`@no-screenshot` 之前。
 
 ### Audit trail
 

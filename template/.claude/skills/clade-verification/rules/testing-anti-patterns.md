@@ -78,18 +78,13 @@ aixbdd 與非 aixbdd repo 都適用。**每一支**新增的 unit test MUST 命�
 
 ### 新增 U1／U3 測試：附一次破壞證據，標題的每個條件都要有斷言
 
-命中 U1／U3 只證明「該寫」，不證明「寫對」。測試只走作者想到的那一條路徑時，判斷被改窄、改反，測試照綠（HQ `merge-approve.ts` 的 Stryker 抽樣：403 個突變體活 162 個，其中 19 個改壞後會錯放行；mutation 抽樣紀錄在 yudefine-hq `journal/2026-10.md` 2026-10-31）。
+命中 U1／U3 只證明「該寫」，不證明「寫對」：測試只走作者想到的那一條路徑時，判斷被改窄、改反，測試照綠。
 
 **破壞證據**：每一支新增的 U1、U3 測試 MUST 附一次，做法與載體沿用 § 刪除或合併既有測試 的三步與三項：改壞測試宣稱保護的那個判斷（`<` 改 `<=`、regex 收窄一個變體、拿掉一個分支）→ 該測試轉紅 → 還原後同一條指令全綠。寫進新增該測試的 commit message 或 PR body：改壞了哪個檔的哪個判斷、轉紅的測試名稱、還原後跑的指令與結果。沒轉紅 = 這支測試沒保護到那個判斷，先補斷言再重做。**NEVER** 把沒實跑的推演寫成已轉紅、已全綠；填不出實測結果就不 commit。U2 已有先紅再綠、U4 對解析結果斷言，不套本條。
 
 **標題條件**：`test()`／`it()` 名稱列出的每個條件，MUST 各有自己的斷言。標題說「BLOCKED／UNSTABLE 都不放行」，就要有一條斷言 BLOCKED、一條斷言 UNSTABLE；只斷言其中一個，刪掉另一個條件測試照綠。標題寫不下的條件拆成多支測試，**NEVER** 縮減斷言去配標題。
 
 **比較運算子密集的閘門模組**（金流、額度、期限、權限門檻）：測試補完後跑一次 mutation，判準與指令見 `vendor/snippets/mutation-testing/README.md` § 先過這個 gate 的「比較運算子密集」那一列，不在此另寫一份。
-
-| | 寫法 |
-| --- | --- |
-| Bad | `it('BLOCKED／UNSTABLE 都不放行', () => { expect(decide('BLOCKED')).toBe('deny') })`；commit message 只寫「補 decide 測試」。標題兩個條件只斷言一個，也沒證據證明測試咬得到 |
-| Good | 拆成 `it('BLOCKED 不放行')` 與 `it('UNSTABLE 不放行')` 各一條斷言；commit message 附：`破壞證據：lib/decide.ts 的 \`state !== 'UNSTABLE'\` 刪掉 → 轉紅「UNSTABLE 不放行」；還原後 \`node bin/clade-gate run test -- node --test test/decide.test.ts\` 全綠` |
 
 ### 刪除或合併既有測試：先取得刪除證據
 
@@ -122,17 +117,11 @@ aixbdd 與非 aixbdd repo 都適用。**每一支**新增的 unit test MUST 命�
 - 產品功能在同一個改動裡一併移除——刪除理由寫「功能已移除」
 - aixbdd 吸收路徑（`[BDD-REMOVE]`）——證據沿用 scenario 先紅再綠，見 [[legacy-tests]]
 
-| 藉口（逐字實錄） | 現實 |
-| --- | --- |
-| 「比對：案例數不得少於基準，覆蓋率不得低於基準」 | 覆蓋率只說那行被執行過，不說有斷言會因它改錯而轉紅；案例數更只是計數。答案要改壞那個判斷才拿得到 |
-
 ## skip 誠實度
 
 新增的 skip 要寫理由與到期日，碰到過期 skip 的改動要先處理。機械閘門是 pre-commit `skip-expiry`（`--staged`）與 CI `skip-gate.ts --against`。
 
-- 標記格式：skip 所在行或正上方一行註解 `clade-skip: until=<YYYY-MM-DD> reason=<非空文字>`，可加 ` revive=auto`（CI 會把該 skip 復活跑一次，轉紅就擋）
-- 新增的 skip 沒有合法標記 → 擋；`until` 早於今天（UTC）且該檔在本次改動中 → 擋
-- `.clade/test-trust-baseline.json` 的 skips 段凍結存量：baseline 內沒有標記的存量 skip 放行，但數量只能縮、不能增；用 `skip-gate.ts --shrink-baseline` 縮
+- 標記格式：skip 所在行或正上方一行註解 `clade-skip: until=<YYYY-MM-DD> reason=<非空文字>`，可加 ` revive=auto`；缺標記或過期由閘門擋，baseline 存量只縮不增（`skip-gate.ts --shrink-baseline`）
 - **NEVER** 為了讓閘門過而把 `until` 順延而不處理 skip 原因，也 **NEVER** 手改 baseline 的 `count` 往上加
 
 ## 測試結構契約
@@ -141,14 +130,7 @@ aixbdd 與非 aixbdd repo 都適用。**每一支**新增的 unit test MUST 命�
 
 ### Fast / Isolated / Repeatable / Self-validating
 
-**每一條**測試都要同時滿足：
-
-| | 意思 | 可觀察判準 |
-| --- | --- | --- |
-| Fast | 幾秒內跑完 | 診斷過程會跑幾十次；慢的抽去 integration / e2e |
-| Isolated | 不依賴執行順序、不共享可變狀態 | 單獨跑與整包跑結果相同 |
-| Repeatable | 任何環境、任何時間點結果相同 | 見下方 E2E fixture 時間錨點；無網路、無鐘點、無亂數未 seed |
-| Self-validating | 失敗 = 非 0 exit，不靠人看 log | 沒有「跑完自己看輸出對不對」 |
+**每一條**測試都要同時滿足：Fast（幾秒內跑完；慢的抽去 integration／e2e）、Isolated（單獨跑與整包跑結果相同）、Repeatable（無網路、無鐘點、無未 seed 亂數；見下方 E2E fixture 時間錨點）、Self-validating（失敗＝非 0 exit，不靠人看 log）。
 
 ### 一個測試只驗一個概念
 
@@ -188,32 +170,16 @@ E2E 不用「跑了幾條」或 coverage % 當 KPI——真正會出事的是失
 
 ### 機械訊號（warn-only，TD-636）
 
-```bash
-node vendor/scripts/audit-risk-path-coverage.ts        # findings exit 0；掃描失敗 exit 2
-```
-
-diff 命中上列五類時，檢查作用中的 plan packages（status 為 active／blocked／closing）有 § Risk paths **且引用的測試檔真的存在**。**findings 不升成 blocking**——它們是 review 的對話起點；掃描失敗回 exit 2，不得當成檢查通過。**綠燈不代表「風險路徑覆蓋足夠」**（只證明有宣告、檔在）。baseline 近 0 是預期值，不要因為「一片紅」就把它關掉或降級。
+`node vendor/scripts/audit-risk-path-coverage.ts`（consumer 為 `scripts/audit-risk-path-coverage.ts`）：diff 命中上列五類時，檢查作用中的 plan packages（status 為 active／blocked／closing）有 § Risk paths **且引用的測試檔真的存在**。**findings 不升成 blocking**——它們是 review 的對話起點；掃描失敗回 exit 2，不得當成檢查通過。**綠燈不代表「風險路徑覆蓋足夠」**（只證明有宣告、檔在）。baseline 近 0 是預期值，不要因為「一片紅」就把它關掉或降級。
 
 ## E2E fixture 的時間錨點 MUST 相對於執行當下
 
 E2E seed 出來的資料若帶**絕對日期**，測試就綁在寫它的那個月。UI 只要有任何 recency 分群（今天 / 昨天 / 本週 / 本月 / 更早）、保留期、或「N 天內」的篩選，同一份 fixture 過幾週後就會落進不同的桶 —— 元素預設收合、或根本不 render，於是所有依賴它可見的斷言一起 timeout。
 
-一律用相對於執行當下的時間錨點：
-
-```ts
-// e2e/helpers.ts
-export const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
-
-// spec
-seedConversation({ updatedAt: daysAgo(0) })   // 今天
-seedConversation({ updatedAt: daysAgo(1) })   // 昨天
-seedConversation({ updatedAt: daysAgo(60) })  // 更早
-```
+一律用相對於執行當下的時間錨點（`daysAgo(n)` 之類 helper）。
 
 - 不要在 fixture / mock / seed 寫死 `'2026-04-12T09:00:00Z'` 這類絕對時刻，除非該測試**驗的就是**某個特定日期的行為（跨年、閏日、DST 邊界）—— 那種情況要在測試名稱或註解寫明為什麼日期必須固定
 - 不要用「先前跑過都綠」當作沒問題的證據
-
-這類失效在沒有任何人改動的情況下自己整批變紅。
 
 > 相關但不同：[[timezone]] 管的是「日期怎麼被格式化 / 存取」，本節管的是「fixture 的時間錨點怎麼選」。同一份 fixture 兩條都要過。
 
@@ -235,23 +201,10 @@ seedConversation({ updatedAt: daysAgo(60) })  // 更早
 **兩條要求**：
 
 1. **先取行為 view，再斷言**。有 parser 就 parse 後對節點斷言；純文字比對則先剝一層註解，之後所有行為斷言都走這個 view：
-
-   ```sh
-   GATE_STEP=$(awk '/<step marker>/ { inside = 1; next } inside && /^      - / { exit } inside { print }' "$WORKFLOW")
-   GATE_CODE=$(printf '%s\n' "$GATE_STEP" | grep -v '^ *#')   # ← 行為 view
-   code_grep() { printf '%s\n' "$GATE_CODE" | grep "$@"; }
-
-   code_grep -qF 'select(.status != "completed")' || fail "..."
-   ```
+   （用 awk 截出該 step、`grep -v '^ *#'` 剝註解，之後的 grep 都對這個 view。）
 
 2. **每條新斷言附一次 mutation 證明**。把它要鎖的實作改壞、確認轉紅、再改回來。受保護路徑（`.github/workflows/` 等）在 repo 外的複本上跑：
-
-   ```bash
-   T=$(mktemp -d); mkdir -p "$T/.github/workflows" "$T/test/scripts"
-   cp .github/workflows/<file>.yml "$T/.github/workflows/"
-   cp test/scripts/<test>.sh "$T/test/scripts/"
-   # 改壞 $T 內的 workflow → bash "$T/test/scripts/<test>.sh" 預期 FAIL → 還原 → 預期 PASS
-   ```
+   把 workflow 與測試複製到 `mktemp -d`，在複本改壞 → 預期 FAIL → 還原 → 預期 PASS。
 
    寫不出「改哪一行會讓它紅」，這條斷言就還沒被驗證過。
 
@@ -282,13 +235,6 @@ seedConversation({ updatedAt: daysAgo(60) })  // 更早
 3. **main 綠、branch 紅＝你的改動讓它變慢**：查慢在哪，不是調門檻。
 4. **只有等另一個行程的時間預算可以隨負載伸縮**（`spawnSync`／`execFile` 的 `timeout`、dispatch 等 child 回報、等 dev server 起來）：改寫成 `loadScaledTimeout(<閒置量到的值>)`——node:test 用 `vendor/scripts/lib/load-scaled-timeout.ts`，vitest 照 `~/offline/clade/vendor/snippets/load-scaled-timeout/` 複製。它依每核 load1 放大、封頂 4 倍、放大時印倍率。閒置下就超過原值時，那是 base 寫錯，量閒置值寫進 helper 的 base，同樣不是手改數字。
 5. 送出前跑 `node ~/offline/clade/scripts/audit-test-timeout-widening.ts --repo .`：它列出本 branch 對 merge-base 的 diff 裡「逾時數值調大且沒走 `loadScaledTimeout`」的行（`widened`：等子行程的預算改走 helper，其餘還原），以及 helper 包住整支測試逾時的行（`helper-on-test-timeout`：it()／test() 第三參數、測試層 `{ timeout }`、config 的 `testTimeout`——還原成固定值）。
-
-| 藉口（逐字實錄） | 現實 |
-| --- | --- |
-| 「滿載 CI 下過緊的 spawnSync／dispatch 時間預算放寬」 | 只在滿載下過緊＝負載問題，不是門檻問題——「同一台、同負載下跑 main」的比對會給同一個答案。spawn／dispatch 要伸縮就走 helper，寫死的大數字在負載降下後照樣留著，蓋掉日後真的變慢 |
-| 「subtest timeout 15s／nested spawnSync 3s 在 CI 滿載下過緊，放寬」 | subtest 的 15s 包住的是整支測試，不是子行程；放寬它就是吸收所有變慢。只有內層 `spawnSync` 那個 3s 屬「等另一個行程的時間預算」，走 `loadScaledTimeout` |
-| 「stabilize unit-test timeouts」 | 15s→20s 移走的是門檻，不是不穩定；下一次滿載要 30s，數字只會往上走 |
-
 **Red Flags**——發現自己在想這些就停，回去先跑 main 比對：「先放寬讓 gate 綠，之後再收回」「只是多給幾秒」「CI 那台本來就慢」。「這支本來就 flaky」不是藉口也不是結論，走下一節。
 
 ## E2E 不用固定等待（waitForTimeout）
@@ -305,5 +251,3 @@ E2E 等的是條件，不是秒數：`page.waitForTimeout(N)`／`await new Promi
 2. **NEVER 自己反覆重跑**去「確認」或「碰運氣轉綠」。runner 端的自動 judge retry 尚未實作（§ 14.3），在那之前本機見非逾時類的紅一律照真紅處理；clade home 的 node:test／vitest，CI 端的重跑只有 coordinator 規則定的那一次。**範圍**：本節的重跑與 `skip`／`retry` 禁令管 node:test／vitest；Playwright E2E 在 CI 的 `retries`（`playwright.config.*` 的 runner 層設定）照 `playwright-webserver.md` 的 Canonical pattern A，不受本條影響，但 NEVER 在 spec 內加 `test.skip`／`test.retry` 代替修。
 3. **隔離（只在 clade home）**：唯一清單是 `~/offline/clade/scripts/test-lanes/quarantine.json`，欄位、登記條件、展期與放行規則以 coordinator 的 `merge紅燈與flaky.md` § flaky 隔離為準（登記一律 `node scripts/test-lanes/quarantine.ts add --file F --source S [--owner O] [--origin O]`：去重、**上限 10 條**（滿了拒收新進者，先修或移除既有條目）、新條目 `since`＝今天、`expires`＝14 天；owner 缺省取 `CLADE_WORK_ID`，沒有就 `coordinator`。展期只能一次：改 `expires`、填 `extended_reason`，`expires − since` ≤ 30 天，**NEVER 改 `since` 繞過**；`quarantine.ts check` 驗上限、期限長度、展期理由、缺欄與過期）。**NEVER** 手開第二份清單、**NEVER** 在測試檔加 `skip`／`retry` 代替登記。**consumer repo 沒有隔離清單**（`scripts/test-lanes` 不散播）：node:test／vitest 的紅就修，同樣 NEVER 加 `skip`／`retry`；Playwright 的 CI `retries` 照 `playwright-webserver.md`。
 4. **NEVER 用隔離代替修**：登記時 owner 就是要修的人；環境依賴必現的紅修測試或快照，不進清單。到期只有修好移除、展期、刪測試（承載 truth 行為契約的測試走 plan truth delta）三種處置。
-
-**Red Flags**——發現自己在想這些就停，回到上面「判定」那條：「再跑一次應該就過了」「先 skip 掉之後再補」「這支不是我改的，先丟進隔離」「清單滿了，先塞一條再說」（滿了就擋新進者：修好或移除既有條目，不改上限、不繞 `add` 手寫）。

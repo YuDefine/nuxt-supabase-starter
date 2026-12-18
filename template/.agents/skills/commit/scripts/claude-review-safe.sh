@@ -119,6 +119,8 @@
 #   （14、15 已不使用）
 #   24 輪數上限：交裁決——自上次通過以來連續 5 個擋關輪（非 base-check、未通過），prepare 拒絕開新輪（ledger.cap_stops[] 記一筆）。出路：主管席用 rounds adjudicate 逐條裁決；> 1000 行的 PR 另可拆小 PR，≤ 1000 行只走裁決（決策帶 small_pr，不列拆張）；Critical／Major 仍照擋。
 #      通過後的必要第二輪不受擋。reviewer 可用 [Info]（不擋）與 [Pre-existing]（同列帶未觸碰＋無因果兩條舉證才不計，缺一照 Major）；3 輪沒過且整張 PR > 1000 行才印 SPLIT-ADVICE（只建議拆小；≤ 1000 行不印）
+#   25 NEEDS-RULING：審查迴圈沒收斂，prepare 拒絕開新輪（ledger.needs_rulings[] 記一筆）。任一成立：(a) 某輪任一席出 reconsider 且其後沒有設計裁決；(b) 連 3 個出 Critical／Major 的輪打到同一檔且這 3 輪沒有裁決；(c) 累計 Critical＋Major ≥6、adjudications 0、計數輪 ≥4。
+#      解除只有主持者在帳上記裁決：rounds design-ruling --choice keep-approach|change-approach|descope --boundary <保證邊界> --by <主持者>，或逐則 rounds adjudicate（act／dismiss／out-of-diff／defer；defer 必附 --issue，Critical 與資料遺失／安全／金流／對外可見不得 defer）。先於 exit 24 判；NEVER 自己記裁決放行。回放：rounds needs-ruling-replay [--days 14]（唯讀，印觸發率與誤擋率）
 #   17 prepare 不能走 in-process 子代理，改走 Herdr carrier（review 沒跑、不記輪）：① Code Mode session（CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 為真）——
 #      子代理跑 REPL、finalize 讀不懂；② 判到 Fable 席、但呼叫端帳號不是 Fable 專用帳號——子代理會花呼叫端的額度。
 #      ① 依呼叫端分流：working-tree 模式（不帶 --pr-number）改走無子命令 Herdr carrier（帶 CLAUDE_REVIEW_LAUNCHER；cwd 是 session 自己的樹）；
@@ -181,9 +183,12 @@
 #       主管或 Charles 要求在該 head 開一輪完整審查（covered／已通過／沒有通過輪都可）：append 請求進 ledger，下一次 prepare 開 kind=independent 的輪，受輪數上限管
 #   .claude/scripts/claude-review-safe.sh rounds findings --mode pr --branch <b> [--pr-number <n>] [--round <n>] [--part <i/N>]
 #       唯讀：列出該輪各批 verdict 實際被計數的 finding、fid、指紋與裁決狀態
-#   .claude/scripts/claude-review-safe.sh rounds adjudicate --mode pr --branch <b> --pr-number <n> --round <n> [--part <i/N>] --finding <fid（F-…）或指紋> --verdict act|fixed|已修|dismiss|false-positive|out-of-diff --by <裁決者> --evidence <證據> [--supersede --reason <更正理由>] [--base <當下 merge-base> --head <PR head>]   # 每則 Critical／Major 落 Act／已修（fixed）／Dismiss；fixed 清該 act 輪 blocking 但該舊輪不判通過（須於新 head 補輪）；--all-undisposed yes 配 act 一次記完（與 --finding／--supersede 互斥）；out-of-diff（只收 Major、人給的裁決）必帶 --base／--head：--head 要是該 PR 在 ledger 上的 head、--base 要是 BASE_REF 與 head 當下的 merge-base、finding 所有位置都不在 base→head 的 diff 才收
+#   .claude/scripts/claude-review-safe.sh rounds adjudicate --mode pr --branch <b> --pr-number <n> --round <n> [--part <i/N>] --finding <fid（F-…）或指紋> --verdict act|fixed|已修|dismiss|false-positive|out-of-diff|defer --by <裁決者> --evidence <證據> [--supersede --reason <更正理由>] [--issue <追蹤 issue 連結> --category <非 data-loss|security|payment|external 的類別>（defer 專用）] [--base <當下 merge-base> --head <PR head>]   # 每則 Critical／Major 落 Act／已修（fixed）／Dismiss；fixed 清該 act 輪 blocking 但該舊輪不判通過（須於新 head 補輪）；--all-undisposed yes 配 act 一次記完（與 --finding／--supersede 互斥）；out-of-diff（只收 Major、人給的裁決）必帶 --base／--head：--head 要是該 PR 在 ledger 上的 head、--base 要是 BASE_REF 與 head 當下的 merge-base、finding 所有位置都不在 base→head 的 diff 才收
 #   .claude/scripts/claude-review-safe.sh rounds resign --mode pr --branch <b> --pr-number <n> --round <n>   # 兩席輪裁決通過後冪等重簽 exit_code=0 收據（adjudicate 重簽失敗時用；條件同 adjudicate 自動重簽：最終判定全清、無 fixed／Critical、原始收據同 ledger／head／輪次／批次）
 #   .claude/scripts/claude-review-safe.sh rounds cap3-receipt --mode pr --branch <b> --pr-number <n> --head <sha> --cap3-state <key.cap3.json> --evidence <收斂摘要>   # cap3 收斂後登記補收據輪（fail-closed 驗 cap3 狀態全數 fixed／no-repro），讓後續 prepare 開一輪 independent 補拿收據而不被 cap-stop 擋下
+#   .claude/scripts/claude-review-safe.sh rounds design-ruling --mode pr --branch <b> --pr-number <n> --choice keep-approach|change-approach|descope --boundary <保證邊界：保證到哪裡、哪些明示不保證> --by <主持者>
+#       NEEDS-RULING（prepare exit 25）的解除之一：記 ledger.design_rulings，之後的輪才重算停輪條件，boundary 進 reviewer prompt
+#   .claude/scripts/claude-review-safe.sh rounds needs-ruling-replay [--days N]   # 唯讀：回放近 N 天 ledger 的 NEEDS-RULING 觸發率與誤擋率
 #       主線／主管對某條 reviewer Critical／Major 落處置：append 進該輪該批 adjudications（act＝成立，不改計數；dismiss＝假 Major，扣 blocking），gate 以「原始 Critical＋Major 減已裁決 Major」判定
 #       （只剩假 Major 的輪＝通過，不再逼出下一輪）；沒有裁決紀錄的 Major 照舊計入。處置紀錄記 fid 與指紋，對 finding 以 fid 相符為準（沒記 fid 的舊紀錄退回指紋）。Critical 的 dismiss 只留紀錄、不扣計數；fid／指紋對不上、缺 by／evidence、
 #       by 是 reviewer 自己、未帶 --supersede 的重複裁決一律 exit 2 且不寫 ledger；主管席更正既有處置須帶 --supersede --by manager|charles --reason <更正理由>（append-only 追加後列取代前列，有效處置以最後一筆為準）。原始計數與 verdict 檔不動
@@ -270,11 +275,12 @@ case "${1:-}" in
     # grant／revoke-grant 已退場：印提示、exit 0、不寫 ledger（輪數上限為硬擋）。
     # GPT 席（開關 CLADE_0A_GPT／主持機開關檔，預設 off；開著且本 PR 高風險的輪 ledger 記 seats_required=['gpt']，範圍由 wrapper 以 oa-gpt-seat.ts scope 判定、匯出 CLADE_0A_GPT_SCOPE／CLADE_0A_GPT_SCOPE_SOURCE）：seat-absent 記某批 GPT 席缺席（finalize／harvest 在 GPT 席沒結果時呼叫，也可手動補記）；
     # waive-seat 由主管／Charles 豁免「GPT 席缺席」（只解缺席、不解 GPT 的 Critical／Major）。
-    # adjudicate 把主線／主管對 Critical／Major 的處置（Act 或 Dismiss）記進該輪該批（只疊在原始計數上，不改計數；只有 Major 的 Dismiss 扣 blocking）；findings 唯讀列出可處置的指紋；coverage 唯讀算處置覆蓋率。
+    # repair-missing：輪檔缺失（verdict 檔不見）標失效與膨脹 unverifiable 佔位壓縮（預設 dry-run，--apply yes 才寫、寫前備份）；用法見 0A派送與輪數.md「ledger 修復」。
+    # adjudicate 把主線／主管對 Critical／Major 的處置（Act、Dismiss 或 Major 限定的 Defer）記進該輪該批（只疊在原始計數上，不改計數；只有 Major 的 Dismiss／Defer 扣 blocking）；design-ruling 記設計裁決（解除 NEEDS-RULING，boundary 必填）；findings 唯讀列出可處置的指紋；coverage 唯讀算處置覆蓋率。
     shift
     case "${1:-}" in
-      plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode) ;;
-      *) echo "[claude-review-safe] 錯誤：rounds 只接受 plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode；收到 ${1:-<空>}" >&2; exit 2 ;;
+      plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|design-ruling|needs-ruling-state|needs-ruling-replay|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode|repair-missing) ;;
+      *) echo "[claude-review-safe] 錯誤：rounds 只接受 plan|cover|passed|carry-over|show|grant|revoke-grant|reopen|cap3-receipt|findings|adjudicate|resign|design-ruling|needs-ruling-state|needs-ruling-replay|coverage|seat-absent|waive-seat|cap-stop-record|seat-mode|repair-missing；收到 ${1:-<空>}" >&2; exit 2 ;;
     esac
     # shellcheck source=lib/review-common.sh
     . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/review-common.sh"

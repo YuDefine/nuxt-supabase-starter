@@ -52,9 +52,3 @@ runtime**。所以它的綠**從來不曾證明**這些欄位到過任何地方�
 `error.data.fix` 與 `error.internal` 齊全。一條 post-auth 4xx 路由斷言 response 的
 `data.why` / `data.fix` 存在且 NDJSON 同步可見。命令見
 `vendor/snippets/evlog-error-internal-unwrap/` § 驗證（該段可執行 grep 須與本節同一政策）。
-
-## 相關
-
-- [[pitfall-evlog-nitro-plugin-error-hook-drops-internal]] — `internal` 在 Nitro v2 失效的成因與 unwrap plugin
-- [[evlog-adoption.depth-gate]] § 分數不是品質證明 — 同一類「gate 綠 ≠ 功能生效」
-- [[pitfall-evlog-catalog-silently-drops-custom-data]] — 遷移到 catalog 時 custom `data` 靜默消失

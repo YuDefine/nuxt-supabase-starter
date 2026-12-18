@@ -13,6 +13,8 @@ when: "有 secret、token、credential 的值到你手上時"
 一個 secret 值以**任何**形式到你手上：user 在對話裡貼給你、你從某個系統讀出來、rotate 動作產生新值、
 或你在排查時從 API 回應拿到。不限 secret 種類（webhook secret / API token / DB 密碼 / 私鑰）。
 
+偵測：`capabilities/core/hooks/secret-shape-reminder.ts` 在使用者訊息與 Bash 輸出出現高訊號 secret 形狀時注入提醒（只提醒，不代寫）。
+
 ## 你的動作是（不是「你可以考慮」）
 
 1. **寫進保管處。** 找出該 secret 在本 repo 的指定保管處（見下節），把值寫進去。
@@ -56,12 +58,7 @@ Charles 原話（2026-10-26／2026-11-01，corr c-0de07196，重講 4 次、規�
 
 **值一旦交到你手上，該前提消失，那條句子隨之失效** —— 改由你執行並回報。
 
-撰寫這類句子時（見 [[rule-authoring]]）**MUST** 把前提寫出來：
-
-```markdown
-- 執行者是 <人名> —— **前提**：值只在他手上，agent 取不到。
-  **值一旦交給 agent，本條失效**，改由 agent 執行並回報。
-```
+撰寫這類句子時（見 [[rule-authoring]]）**MUST** 把前提寫出來，例：「執行者是 <人名> —— **前提**：值只在他手上，agent 取不到。**值一旦交給 agent，本條失效**，改由 agent 執行並回報。」
 
 ## 保管紀錄本身要能被取回
 

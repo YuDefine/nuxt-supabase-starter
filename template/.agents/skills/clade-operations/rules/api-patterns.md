@@ -35,26 +35,7 @@ Mechanical checker 是 clade 散播到 consumer 的 `vendor/scripts/check-api-lo
 
 ### Production exposure deny
 
-OpenAPI endpoint **MUST** 只在 dev 暴露。把 route mount 到 `/_nitro/*`，再用 middleware 以 build-time constant `import.meta.dev` deny（**不要**用 `routeRules` deny，會回 304 / 308 等怪 status）：
-
-```ts
-// nuxt.config.ts
-nitro: {
-  experimental: { openAPI: true },
-  openAPI: {
-    route: '/_nitro/openapi.json',
-    ui: { scalar: { route: '/_nitro/scalar' }, swagger: { route: '/_nitro/swagger' } },
-  },
-}
-
-// packages/core/server/middleware/_nitro-prod-deny.ts
-export default defineEventHandler((event) => {
-  if (import.meta.dev) return
-  if (getRequestURL(event).pathname.startsWith('/_nitro/')) {
-    throw createError({ statusCode: 404, statusMessage: 'Not Found' })
-  }
-})
-```
+OpenAPI endpoint **MUST** 只在 dev 暴露：`nitro.openAPI.route` 與 `ui.scalar.route`／`ui.swagger.route` 都掛在 `/_nitro/*`（`experimental.openAPI: true`），再以 middleware（如 `server/middleware/_nitro-prod-deny.ts`）用 build-time constant `import.meta.dev` 判斷，非 dev 且 pathname 以 `/_nitro/` 開頭時 `throw createError({ statusCode: 404 })`（**不要**用 `routeRules` deny，會回 304 / 308 等怪 status）。
 
 ## Runtime 環境差異
 

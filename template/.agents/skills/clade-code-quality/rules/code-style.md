@@ -81,33 +81,16 @@ Node type stripping 不做語法轉換：
 
 凡有 `--json`/`--markdown` 或 pipe 消費者的 CLI，每個 `process.exit()` 出口必等 `process.stdout.write(payload, () => resolve())` 完成後再 `process.exit(code)`（不用裸 `process.exitCode` 避掛住；驗證須用多次小 write 接真 pipe，[[TD-488]]）。
 
-## 用 vp 命令做 lint / format
-
-lint `pnpm vp lint --fix`、format `pnpm vp fmt`；CI 跑 `pnpm vp lint` 與 `pnpm vp fmt --check`；pre-commit 走 `bash scripts/pre-commit/runner.sh`。
-
 ## 命名：機器擋不住的那一半
 
-### 名字要能回答「為什麼」
-
-需要旁邊註解翻譯的名字一律改名到註解多餘（`SECONDS_PER_DAY` 取代 `d // 一天的秒數`）。
-
-### NEVER 讓名字對型別說謊
-
-`List`/`Map`/`Count`/`isX`/`hasX` 必與實際型別相符。
-
-### 可搜尋 > 簡短
-
-magic number 與單字母名改可 grep 具名常數（一行 lambda 參數除外）。
-
-### NEVER 用這三種名字
-
-禁 Hungarian 前綴（`strName`/`bReady`）、不可發音縮寫（`btnMgr`）、以及只差 `Info`/`Data`/`2` 的對稱名（caller 不開實作要能選對）。
+- 名字要能回答「為什麼」：需要旁邊註解翻譯的名字改名到註解多餘（`SECONDS_PER_DAY` 取代 `d // 一天的秒數`）。
+- **NEVER** 讓名字對型別說謊：`List`/`Map`/`Count`/`isX`/`hasX` 必與實際型別相符。
+- 可搜尋 > 簡短：magic number 與單字母名改可 grep 具名常數（一行 lambda 參數除外）。
+- **NEVER** 用 Hungarian 前綴（`strName`/`bReady`）、不可發音縮寫（`btnMgr`）、只差 `Info`/`Data`/`2` 的對稱名（caller 不開實作要能選對）。
 
 ## 註解：預設不寫，寫了就要對
 
 closing-brace tag 與檔頭 changelog/`@author` 由 `vendor/review-rules/patterns.json` 機械掃；其餘留 review 層。
-
-### 註解預設不寫
 
 複雜布林先抽具名變數或 helper，抽出後仍看不懂才寫。
 
@@ -126,9 +109,7 @@ closing-brace tag 與檔頭 changelog/`@author` 由 `vendor/review-rules/pattern
 
 不屬 C 類不刪：下方三種（含 `@followup[<id>]`）、指令型註解（`@ts-expect-error`/`oxlint-disable`/`@__PURE__`/`shellcheck disable`/`@vitest-environment` 等）、以及不寫會被改壞的現在式 why（安全邊界／競態／外部怪癖）。
 
-### 寫了就 MUST 100% 對
-
-註解與 code 不符當場刪除。
+寫了就 MUST 100% 對：註解與 code 不符當場刪除。
 
 ### 值得寫的三種
 

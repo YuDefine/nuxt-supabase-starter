@@ -11,33 +11,25 @@ import {
   formatHcError,
   hcAgentStatus,
   hcGet,
+  hcBinaryAbsent,
   hcLs,
   type HcClient,
   type HcTerminal,
 } from './hc-backend.ts'
-import { sessionOfTerminal } from './hc-herdr-shim.ts'
-
-/** hc `agent` 欄對得上「是個 AI agent」：純 shell（zsh／bash）的 status 是 null，不當 agent 列。 */
-const AGENT_NAME = /claude|codex|agy|antigravity|devin|grok|\bpi\b/iu
+import {
+  HC_AGENT_NAME_RE,
+  devinModelOfArgv,
+  hcAbsenceProven,
+  hcIsLiveAgent,
+  isClaudeExecutableArgv,
+  sessionOfTerminal,
+} from './hc-herdr-shim.ts'
 
 export function hcIsAgent(terminal: HcTerminal): boolean {
-  return (
-    (terminal.status !== undefined && terminal.status !== null) ||
-    AGENT_NAME.test(terminal.agent ?? '')
-  )
+  return hcIsLiveAgent(terminal)
 }
 
 export type HcPaneRows = { panes: unknown[]; agents: unknown[] }
-
-/** Devin CLI argv 的 `--model` 值；hc 沒有 herdr metadata token，Devin 的實際 model 由前景 argv 補齊。 */
-function devinModelOfArgv(argv: readonly string[] | undefined): string | undefined {
-  if (!argv) return undefined
-  for (const [i, arg] of argv.entries()) {
-    if (arg === '--model') return argv[i + 1]
-    if (arg.startsWith('--model=')) return arg.slice('--model='.length)
-  }
-  return undefined
-}
 
 /** 前景程式 argv 的 `--name <值>`（`hc get` 才有）；不讀 `-n` 以免撞到其他 CLI 的短旗標，遇 `--` 停掃。 */
 export function hcArgvName(argv: readonly string[] | undefined): string | undefined {
@@ -67,6 +59,7 @@ export function hcRowsOf(
     if (options.localOnly && t.address.includes('/')) continue
     if (t.state && t.state !== 'live') continue
     const agent = hcIsAgent(t)
+    const session = agent ? sessionOfTerminal(t) : undefined
     const devinModel =
       (t.agent === 'devin' ? devinModelOfArgv(t.foregroundArgv) : undefined) ??
       t.labels?.clade_model
@@ -95,11 +88,15 @@ export function hcRowsOf(
       // 派工的 hc pane 先開 shell 再打 launcher，`hc ls` 的 agent 欄是 zsh；有 OSC 7501 狀態＝Claude，名字補 claude
       ...(agent
         ? {
-            agent: AGENT_NAME.test(t.agent ?? '') ? t.agent : 'claude',
+            agent: isClaudeExecutableArgv(t.foregroundArgv)
+              ? 'claude'
+              : HC_AGENT_NAME_RE.test(t.agent ?? '')
+                ? t.agent
+                : 'claude',
             agent_status: hcAgentStatus(t),
             // patrol 的 liveSessions 靠它認 hc 席位（relay 繼任者、coordinator）。與 shim 的 sessionOfTerminal 同一把尺：
             // argv 的 --session-id，沒有再退本機 pid 的 sessions 登記檔（completeRelay 記 stub 用的也是它，0-A r25 Major）。讀不到就不給（不猜）。
-            ...(sessionOfTerminal(t) ? { agent_session: { value: sessionOfTerminal(t) } } : {}),
+            ...(session ? { agent_session: { value: session } } : {}),
           }
         : {}),
       // 事件身分只用 hc get 的 status_ms：沒讀到就不給（seq-unknown），NEVER 退到另一個來源的 turn（同一事件會換 key）
@@ -131,15 +128,19 @@ export function hcPaneRows(
   options: {
     localOnly?: boolean
     client?: HcClient
-    /** true：hc 裝了卻讀失敗（逾時、core 錯誤、壞 JSON）就 throw，不當成沒有 hc pane；只有 hc 沒裝（spawn_failed）回 null。 */
+    /** true：hc 裝了卻讀失敗（逾時、core 錯誤、壞 JSON）就 throw，不當成沒有 hc pane；只有 hc 確定沒裝（ENOENT 且 hcBinaryAbsent）回 null。 */
     strict?: boolean
     /** 整次列舉（ls＋每台 get）的時間預算；超過後剩下的列保留 ls 的樣子，不再 get。 */
     budgetMs?: number
     /** 只對這些位址 `hc get`（其餘保留 ls 的樣子）：呼叫端只關心特定 terminal 時，不把預算花在別人的 terminal 上。 */
     only?: ReadonlySet<string>
+    /** 判 hc 裝了沒（hcBinaryAbsent）用的環境；預設 process.env。 */
+    env?: NodeJS.ProcessEnv
+    /** 只列這台 peer 的 terminal（`<machine>/tN`）；它此刻沒連上＝讀不到（strict 時 throw），不是沒有 pane。 */
+    machine?: string
   } = {},
 ): HcPaneRows | null {
-  const base = options.client ?? defaultHcClient()
+  const base = options.client ?? defaultHcClient(options.env)
   const deadline = Date.now() + (options.budgetMs ?? 4_000)
   const client: HcClient = {
     call: (argv, timeoutMs = 15_000) =>
@@ -150,41 +151,70 @@ export function hcPaneRows(
     const missing =
       listed.error.kind === 'spawn_failed' &&
       (listed.error.spawnErrorCode === 'ENOENT' ||
-        (!listed.error.spawnErrorCode && /\bENOENT\b/u.test(listed.error.message ?? '')))
+        (!listed.error.spawnErrorCode && /\bENOENT\b/u.test(listed.error.message ?? ''))) &&
+      // PATH 查不到不等於沒裝：~/.local/bin/hc 在（PATH 缺那層）＝讀不到，strict 要 throw（F-bf27c290e5）
+      hcBinaryAbsent(options.env)
     if (options.strict && !missing) throw new Error(`hc ls failed: ${formatHcError(listed.error)}`)
     return null
   }
+  const { machine } = options
+  if (machine && !listed.connected?.has(machine)) {
+    if (options.strict) throw new Error(`hc ls: machine ${machine} is not connected`)
+    return null
+  }
+  const terminals = machine
+    ? listed.terminals.filter((t) => t.address.startsWith(`${machine}/`))
+    : listed.terminals
   // `hc ls` 的列只有 address／agent／cwd／state／turn／where，沒有 labels 與 status_ms：agent 列逐台 `hc get` 補上
   // （dispatch／parent 靠 labels、事件身分靠 status_ms）；get 失敗保留 ls 的列。
   // 派工的 pane 在 `hc ls` 裡 agent 欄是 zsh（先開 shell 再打 launcher），所以不靠名字：本機每個 live terminal 都 get，status 非 null 才算 agent。
-  const scoped = listed.terminals.map((t) => {
-    if (options.localOnly && t.address.includes('/')) return t
-    if (t.state && t.state !== 'live') return t
-    if (options.only && !options.only.has(t.address)) return t
+  const scoped = terminals.flatMap((t) => {
+    if (options.localOnly && t.address.includes('/')) return [t]
+    if (t.state && t.state !== 'live') return [t]
+    if (options.only && !options.only.has(t.address)) return [t]
     if (Date.now() >= deadline) {
       // strict：預算用完不能默默留下沒有 labels／status 的 ls 列（會被當成非 agent 漏掉），要讓呼叫端知道沒讀完
       if (options.strict) throw new Error(`hc get ${t.address}: time budget exhausted`)
-      return t
+      return [t]
     }
     const full = hcGet(client, t.address)
     if (full.ok === false) {
-      if (options.strict && full.error.kind !== 'not_found')
+      // ls 之後 get 回 not_found＝這個 terminal 已經關了：不留舊的 ls 列（會把已關的 pane 當活的回報）（F-bb5ef6039f）
+      // peer 的 not_found 要證明得出（那台仍連線、清單裡沒有它）才算關了；證明不了＝讀不到，照 strict／非 strict 處理（F-bb5ef6039f）
+      if (
+        full.error.kind === 'not_found' &&
+        (!t.address.includes('/') || hcAbsenceProven(client, t.address))
+      )
+        return []
+      if (options.strict)
         throw new Error(`hc get ${t.address} failed: ${formatHcError(full.error)}`)
-      return t
+      return [t]
     }
-    // `hc get` 沒有 agent 欄（只有 foreground.name），ls 的才有：合併而不是整列換掉
-    return { ...t, ...full.terminal, agent: full.terminal.agent ?? t.agent }
+    // `hc get` 沒有 agent 欄（只有 foreground.name），ls 的才有：原生 Claude 版號（如 2.1.310）正規化為 claude
+    const mergedAgent = isClaudeExecutableArgv(full.terminal.foregroundArgv)
+      ? 'claude'
+      : (full.terminal.agent ?? t.agent)
+    return [{ ...t, ...full.terminal, agent: mergedAgent }]
   })
   return hcRowsOf(scoped, options)
 }
 
-/** 把 hc 列併進 herdr 的 `readMachinePanesAndAgents` 結果（只併本機；herdr 讀失敗照舊回 error）。 */
+const paneIdOf = (row: unknown): string | undefined => (row as { pane_id?: string } | null)?.pane_id
+
+/**
+ * 把 hc 列併進 `readMachinePanesAndAgents` 結果（只併本機；讀失敗照舊回 error）。
+ * 兩邊現在都讀 hc：同一個 pane_id 只留第一份，否則 census 會把每個 terminal 數兩次。
+ */
 export function withHcRows<T extends HcPaneRows | { error: string }>(
   herdrRaw: T,
   hc: HcPaneRows | null = hcPaneRows({ localOnly: true }),
 ): T | HcPaneRows {
   if ('error' in herdrRaw || !hc) return herdrRaw
-  return { panes: [...herdrRaw.panes, ...hc.panes], agents: [...herdrRaw.agents, ...hc.agents] }
+  const append = (base: unknown[], extra: unknown[]) => {
+    const seen = new Set(base.map(paneIdOf).filter(Boolean))
+    return [...base, ...extra.filter((row) => !seen.has(paneIdOf(row)))]
+  }
+  return { panes: append(herdrRaw.panes, hc.panes), agents: append(herdrRaw.agents, hc.agents) }
 }
 
 /*

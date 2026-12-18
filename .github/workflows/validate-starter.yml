@@ -10,6 +10,7 @@ on:
       - "template/pnpm-lock.yaml"
       - ".github/workflows/validate-starter.yml"
       - "template/.node-version"
+      - ".clade/generated-files.json"
   push:
     branches: [main]
     paths:

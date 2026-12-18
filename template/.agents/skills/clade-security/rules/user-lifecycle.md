@@ -85,9 +85,6 @@ Template: `vendor/snippets/user-lifecycle/user-validation.ts.template`（statele
 
 - **MUST** 在 `proposal.md` 或 ADR 明確宣告採用哪個 variant。
 - **MUST** 對每條新增 user FK 填寫 Decision Matrix 欄位（migration comment 或 PR 說明）。
-- **MUST** 實作全部 5 道 delete guard（guard 1–4 pre-check + guard 5 post-action）。
-- **MUST** 在 auth middleware 檢查 suspend 狀態（status-based / suspend-and-delete variant）。
-- **MUST** 在 suspend/delete 成功後讓該使用者所有 active session 失效，做法依 session-store 類型（見 § Session 失效策略）：revocable store（Supabase `auth.admin.deleteUser` / `signOut` scope `global`、Better Auth revoke session by userId）即時 revoke；**stateless cookie session（nuxt-auth-utils）MUST 改在 auth middleware per-request 重驗 user 仍存在，不存在即 `clearUserSession` + 401**。
 - **MUST** 對 financial / compliance FK 使用 `RESTRICT`，讓刪除在 DB 層 fail-fast。
 
 ## NEVER

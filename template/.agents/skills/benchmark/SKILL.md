@@ -49,14 +49,6 @@ disable-model-invocation: true
 3. WRITE 先讀取 `templates/decision-log.txt` 與 `templates/decision-log.example.txt`，再依骨架複製欄位、參考範例改寫，在 repo 之外開這個 hillclimb 的決策紀錄，每個嘗試一列，保留與回退都記。
 4. DELEGATE 每輪一個假設、一次改動，凍結 harness 量前後，依 Phase 2 第 2 步取 `route=` 判指標有沒有越過 noise，並依 rule 的決策表決定保留或回退；結束時回報指標與目標、baseline 到最終的百分比、保留與回退次數、每個保留的修正一行、決策紀錄路徑、下一個最想試的點子。
 
-## 相鄰 skill
-
-| 場景 | 用 |
-| --- | --- |
-| 找出變慢或壞掉的原因 | `diagnose`（變慢的原因歸它；數字能不能信歸本 skill） |
-| 工作量、交期 | `estimate-hours` |
-| CI runner 規格、排隊、容量 | `ci-runners`、`delivery-capacity` |
-
 ## Description 原文（E1 搬入）
 
 > frontmatter description 上限 250 字元（白名單 300）；被縮掉的觸發詞、流程敘述與 NOT for 全文留在這裡，不刪內容。

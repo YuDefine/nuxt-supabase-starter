@@ -1,5 +1,5 @@
 ---
-description: 收 verify:ui / review:ui 視覺 evidence 的操作規約——截圖與驗證同一個 Bash call、(a)–(e) 五層驗證的 canonical pattern、seed fixture 必須進 seed.sql、worktree .env 先驗再宣稱缺、既有 [x] 要自拍佐證、UI 改動後全批重拍、`(deferred:)` failure trail 逐字範例、收尾前 receipt 齊全核對、截圖收集與符合性判定分兩步
+description: 收 verify:ui / review:ui 視覺 evidence 的操作規約——截圖與驗證同一個 Bash call、(a)–(e) 五層驗證的 canonical pattern、seed fixture 必須進 seed.sql、worktree .env 先驗再宣稱缺、既有 [x] 要自拍佐證、UI 改動後全批重拍、`(deferred:)` failure trail 格式、收尾前 receipt 齊全核對、截圖收集與符合性判定分兩步
 paths: ['screenshots/**', 'specs/plans/**/tasks.md', 'app/**/*.vue', 'components/**/*.vue', 'packages/*/components/**/*.vue', 'pages/**/*.vue', 'packages/*/pages/**/*.vue', 'layouts/**/*.vue', 'packages/*/layouts/**/*.vue', 'e2e/**', 'packages/*/e2e/**', 'playwright.config.*', 'packages/**/app/**/*.vue']
 ---
 <!-- Clade native rule; source: rules/core/agent-self-verification.screenshot-evidence.md; edit canonical source -->
@@ -43,10 +43,6 @@ Reviewer model 照 [[agent-routing]] Routing Table 與 adapter（**NEVER** 在�
 逐層列出 (a)(b)(c)(d) 嘗試結果，例如：`（deferred: tried (a) ... / (b) ... / (c) ... / (d) ...。剩需 user 親自跑）`。
 
 consumer 有 `verify-<app>` skill 時，`(deferred: …)` MUST 另附該 skill **Doctor 的實際失敗輸出**（指令與輸出尾段，原文貼，不改寫、不摘要成「doctor 失敗」）。沒跑過 Doctor、或 Doctor 通過卻仍寫 deferred，都不是合格 annotation；沒有 `verify-<app>` 的 consumer 不受此條約束。
-
-```text
-（deferred: tried (a)…(d)…；doctor: `curl -fsS localhost:3000/api/health` → `curl: (7) Failed to connect to localhost port 3000`；剩需 user 親自跑）
-```
 
 ## MUST 5 — verify:ui / verify:e2e evidence 的 fixture MUST 在 seed.sql
 

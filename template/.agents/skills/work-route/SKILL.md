@@ -48,14 +48,7 @@ T1 判法：env `CLADE_DISPATCH_ID` 非空（coordinator 派出的 child），�
 4. THINK 若 project constitution 缺失或本次要調整，先讀取 `rules/constitution觸發判準.md`，再載入 `rules/.constitution/SKILL.md` 做最小增量。
 5. GATE 需求來自客戶（會議、文章頁留言、LINE 轉述）時，先讀取 meeting-notes skill 的 `rules/許願帳判準.md`，帳上沒有就照它 Rule 1 進帳，再跑 `node ~/offline/clade/vendor/scripts/wish-ledger.ts gate --text '<本次需求與 WISH id>'`：exit 3（需報價且客戶未同意、或已判不做）就停在這裡，交 `/estimate-quote`（小修）或 presale 變更單報價，**NEVER** 鑄 id 或開工；把 WISH id 與里程碑寫進 `work.md` § Decisions。
 6. THINK 新開 package 或續跑的 package 範圍有變時，跑 `node ~/offline/clade/vendor/scripts/paid-assets.ts list --stage implementation`（fleet 付費資產清單，`~/offline/clade/registry/paid-assets.json`），逐筆對照本次範圍的 `use_when`：命中就在 `work.md` § Decisions 寫「以 <id> 為底，實作時照 skill <名>」，命中卻不套用就寫理由；**NEVER** 只等寫程式時 `paths:` rule 才想起已購資產。指令不存在（本機沒有 clade checkout）時在 § Decisions 記一句「付費資產清單讀不到」再續行。
-7. WRITE 本次有確認版訪談交棒摘要時：免 package → 摘要不落檔，未決題回報使用者；只有「bug 且出錯的是沒有 I/O 的純邏輯」列把驗收例子逐條寫成迴歸 unit test 案例，其他免 package 列不另寫測試；續跑既有 package → 只把新決策追加進 § Decisions；新開 package → step 2 鑄 id 時就帶摘要：先把確認版摘要存成檔（repo 內已被 gitignore 的路徑，未決題已解的列先刪掉），跑 `flow plan open <slug> --from-summary <摘要檔> --kind <值>`，它在建 package 之前驗節名與佔位，並依下表寫入 lifecycle 檔（`work.md`；舊 package：`plan.md`）（被拒就修摘要再跑，**NEVER** 退回手搬；已用不帶 `--from-summary` 的指令鑄了 id 才照下表手搬），T2 結論另追加進 § Decisions：
-
-| 摘要節 | 落點 |
-| --- | --- |
-| 目標、使用者與情境、現況與痛點、驗收例子原文 | § Purpose |
-| 範圍、限制 | § Scope |
-| 已確認決策、我的推測、分流事實表、T2 結論 | § Decisions |
-| 未決題（扣掉已解的） | § Open work |
+7. WRITE 本次有確認版訪談交棒摘要時：免 package → 摘要不落檔，未決題回報使用者；只有「bug 且出錯的是沒有 I/O 的純邏輯」列把驗收例子逐條寫成迴歸 unit test 案例，其他免 package 列不另寫測試；續跑既有 package → 只把新決策追加進 § Decisions；新開 package → step 2 鑄 id 時就帶摘要：先把確認版摘要存成檔（repo 內已被 gitignore 的路徑，未決題已解的列先刪掉），跑 `flow plan open <slug> --from-summary <摘要檔> --kind <值>`，它在建 package 之前驗節名與佔位，並依固定節名寫入 lifecycle 檔（`work.md`；舊 package：`plan.md`）（被拒就修摘要再跑，**NEVER** 退回手搬；已用不帶 `--from-summary` 的指令鑄了 id 才照 `~/offline/clade/vendor/scripts/flow/plan-seed-summary.ts` 檔頭落點表手搬），T2 結論另追加進 § Decisions。
 
 驗收例子另交寫 scenario 的 owner：behavior／bug-uncovered／acceptance-gap 交 spec-by-example（acceptance-gap 依範圍盤點表的 add／e2e 列），bug-covered／refactor 交 dsl-refine 寫錨點。
 
@@ -89,7 +82,5 @@ T1 判法：env `CLADE_DISPATCH_ID` 非空（coordinator 派出的 child），�
 4. WRITE 需要保留交接或阻塞診斷時，先讀取 `templates/work-route交接紀錄.md` 與 `templates/work-route交接紀錄.example.md`，寫入同 package；最終回覆交代產出、驗證與實際剩餘工作。
 
 ## Description 原文（E1 搬入）
-
-> frontmatter description 上限 250 字元（白名單 300）；被縮掉的觸發詞、流程敘述與 NOT for 全文留在這裡，不刪內容。
 
 > Use when the user wants to start or continue project work (new requirement, bug report, or refactor) without picking workflow skills. NOT for fleet readiness or registry drift queries (clade-onboard).

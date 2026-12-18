@@ -22,8 +22,6 @@ fleet 持有 DashboardStack **Commercial License**（2026-10-22 購入，5 seats
 
 layer **還沒移植成 Supabase 版**（scaffold 是 D1＋R2＋CF Queues＋nuxt-charts v2），所以目前只能**當參考實作讀**，**NEVER** 讓 consumer `extends` 它。移植進度看 clade `specs/plans/W-2026-10-22-dashboardstack-adoption/plan.md`；移植完成後本 skill 的 Phase 3 改成「先 `extends` layer」。
 
-clade 已從這份 scaffold 抽出判準寫成 rule（只寫判準、不貼原始碼）；本 skill 負責在實作當下把兩邊接起來：先看 DashboardStack 怎麼做，再用 clade rule 判哪些照搬、哪些要改。
-
 # SOP
 
 ## Phase 1 -- 判定適用
@@ -53,7 +51,5 @@ clade 已從這份 scaffold 抽出判準寫成 rule（只寫判準、不貼原�
 3. WRITE 在 PR 說明或回報裡列出參考了哪些檔、對照了哪些 clade rule、哪些地方刻意與參考實作不同及原因。
 
 ## Description 原文（E1 搬入）
-
-> frontmatter description 上限 250 字元（白名單 300）；被縮掉的觸發詞、流程敘述與 NOT for 全文留在這裡，不刪內容。
 
 > Nuxt admin／CRUD 後台、資源列表與表單、server-side 資料表格、CSV 匯入匯出、組織／成員權限：先讀已購 DashboardStack 參考實作再自組。NOT for 圖表／KPI 卡（用 nuxt-charts）、NOT for 單純 Pinia 狀態（用 pinia-store）、NOT for 新增 server API route（用 server-api）。

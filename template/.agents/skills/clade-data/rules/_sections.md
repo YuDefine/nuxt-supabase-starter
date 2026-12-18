@@ -5,11 +5,11 @@ audit-schema.md — Supabase audit table schema 慣例（audit_logs）
 5-10 前導 — Audit Schema Conventions（supabase variant）
 12-31 表名與基本欄位
 33-41 D-pattern Hash Chain 規約
-43-62 Audit helper 接口
-64-74 高風險 mutation atomicity
-76-90 Audit chain verifier
-92-100 evlog signed chain overlay（O1，optional）
-102-106 Reference
+43-45 Audit helper 接口
+47-57 高風險 mutation atomicity
+59-61 Audit chain verifier
+63-71 evlog signed chain overlay（O1，optional）
+73-77 Reference
 
 database-access.md — 資料庫存取模式（Supabase client/server 分工）
 5-14 前導 — Database Access Pattern
@@ -22,11 +22,9 @@ db-preview-env.md — PR-isolated DB preview environment capability + safety con
 5-10 前導 — DB Preview Environment（capability + safety contract）
 12-26 為什麼不規定 topology
 28-52 MUST
-54-56 SHOULD
-58-77 Managed-platform preview（`shared-preview-db`）
-79-81 Capability declaration
-83-85 反模式
-87-89 相關
+54-73 Managed-platform preview（`shared-preview-db`）
+75-77 Capability declaration
+79-81 反模式
 
 declarative-schema.md — Supabase 宣告式 schema（supabase/schemas + pg-delta）的採用判定與 sync 產出的處置義務
 5-10 前導 — 宣告式 schema（pg-delta）
@@ -39,7 +37,7 @@ declarative-schema.md — Supabase 宣告式 schema（supabase/schemas + pg-delt
 
 evlog-adoption.catalogs.md — evlog catalogs 採用全文（defineErrorCatalog/defineAuditCatalog、命名規約、結構原則、動態訊息與 internal 合併、sharding 路徑、反模式、review grep；evlog floor ^2.34.0 SoT、nostics 分層）；常駐 pointer 在 [[evlog-adoption]]，觸發時機是「新增 catalog、把 ad-hoc createError 遷進 catalog、或寫 catalog 測試之前」，由 [[evlog-adoption]] 的 MUST-Read 指針叫醒
 8-13 前導 — evlog Adoption — Catalogs（全文）
-15-71 Catalogs 採用（evlog 2.17+）
+15-66 Catalogs 採用（evlog 2.17+）
 
 evlog-adoption.decision.md — evlog 採用路徑選型全文（stack decision matrix、5 個 plan package template、3 個 starter preset、drain 選擇指引、migration 順序建議）；常駐 pointer 在 [[evlog-adoption]]，觸發時機是「為 consumer 選 evlog template / preset / drain，或排 migration 順序之前」，由 [[evlog-adoption]] 的 MUST-Read 指針叫醒
 10-15 前導 — evlog Adoption — 選型與 migration 順序（全文）
@@ -55,9 +53,9 @@ evlog-adoption.depth-gate.md — evlog adoption depth 自評與 evlog map covera
 37-39 Coverage 維度（evlog map）
 41-50 Coverage 維度（evlog map） › MUST
 52-60 Coverage 維度（evlog map） › MUST NOT
-62-73 Coverage 維度（evlog map） › 分數不是品質證明
-75-88 Coverage 維度（evlog map） › Gate（兩道，都走 strict）
-90-100 Coverage 維度（evlog map） › Review 檢查
+62-71 Coverage 維度（evlog map） › 分數不是品質證明
+73-86 Coverage 維度（evlog map） › Gate（兩道，都走 strict）
+88-98 Coverage 維度（evlog map） › Review 檢查
 
 evlog-adoption.md — evlog 14 區塊全功能採用治理（template 選擇、preset、depth 自評、migration 順序）
 11-16 前導 — evlog Adoption
@@ -65,15 +63,13 @@ evlog-adoption.md — evlog 14 區塊全功能採用治理（template 選擇、p
 28-32 三層治理結構
 34-45 MUST
 47-59 MUST NOT
-61-69 反模式列表（MUST NOT 之外的）
-71-87 Review 檢查
+61-63 Review 檢查
 
 evlog-error-exposure.md — 寫 createError 的 why / fix / internal 時，判斷哪些內容可以進 HTTP response、哪些必須只留在 log——受眾是已驗證使用者、尚未驗證的 caller、還是只有維運者
 13-20 前導 — evlog Error Exposure（why / fix / internal 的去處）
 22-33 落點判準
 35-41 內部識別字的處置
 43-54 完成證明
-56-60 相關
 
 evlog-investigate.md — prod runtime 問題用 evlog wide event 調查、dev／E2E 失敗先跑 dev-failure-digest 的協定（消費側；先查 evlog 再從 code 對因）
 14-23 前導 — evlog Investigate（prod 問題的調查反射）
@@ -83,18 +79,16 @@ evlog-investigate.md — prod runtime 問題用 evlog wide event 調查、dev／
 65-72 evlog = ground truth 的邊界（何時要回 DB canonical）
 74-84 Per-backend 查詢入口（recipe 在 cookbook）
 86-88 Prod 可查詢 drain 是這條協定的前提
-90-97 與寫入側 rule 的分工
 
 evlog-stream-extend.md — evlog 讀端 opt-in 擴充（stream/fs-reader/enricher/tail-sampling）適用時載入
 12-18 前導 — evlog Extend 標準（讀端 + 進階 hook）
-20-29 何時用
-31-35 API surface
-37-44 設計原則
-46-54 Anti-pattern
-56-71 Custom enrichers
-73-90 Tail sampling
-92-107 Adoption / Reference signal
-109-113 反採用條件（明確不採用）
+20-26 何時用
+28-32 API surface
+34-41 設計原則
+43-56 Custom enrichers
+58-74 Tail sampling
+76-85 Adoption / Reference signal
+87-91 反採用條件（明確不採用）
 
 logging.client-fields.md — evlog client transport 規範與 typed fields 採用判斷全文（setIdentity／clearIdentity、_evlog/ingest 保護、minLevel、typed fields 五核心欄位）；常駐 pointer 在 [[logging]]，觸發時機是「寫 client-side logging、typed fields schema 或 _evlog/ingest endpoint 之前」，由 [[logging]] 的 MUST-Read 指針叫醒
 15-20 前導 — Logging — Client transport 與 typed fields（全文）
@@ -109,25 +103,22 @@ logging.drain-pipeline.md — evlog server plugin wiring 全文（drain pipeline
 
 logging.error-contract.md — Server handler 錯誤契約全文（log.error 時機與單次呼叫、handleDbError、createError 必帶 why／internal／code 欄位契約 SoT、log.error 參數非 null、搜尋字串消毒）；常駐 pointer 在 [[logging]]，觸發時機是「在 server handler 寫 throw createError / log.error / handleDbError / .or() 搜尋之前」，由 [[logging]] 的 MUST-Read 指針叫醒
 13-18 前導 — Logging — Error contract（全文）
-20-22 log.error 使用時機
-24-26 log.error 的 Error 轉換（toError）
-28-30 log.error 只呼叫一次
-32-34 handleDbError 注意事項
-36-56 createError 必帶 why（structured error 必填欄位）
-58-60 log.error 參數必須非 null
-62-64 搜尋字串消毒
+20-25 log.error 使用規則
+27-29 log.error 的 Error 轉換（toError）
+31-45 createError 必帶 why（structured error 必填欄位）
+47-49 搜尋字串消毒
 
 logging.md — Server / client logging 與錯誤記錄規範（evlog）
 12-17 前導 — Logging
 19-28 強制載入指針（thin pointer；全文在四支 path-scoped detail）
-30-59 Logger 選擇
-61-68 log.set 時機
-70-96 Review 檢查
+30-36 Logger 選擇
+38-45 log.set 時機
+47-73 Review 檢查
 
 logging.sampling-redaction.md — evlog sampling 強制下限與 redaction 強制條件全文（含 PII 分層表、audit forceKeep wiring）；常駐 pointer 在 [[logging]]，觸發時機是「改 nuxt.config 的 evlog.sampling / evlog.redact 或 audit forceKeep wiring 之前」，由 [[logging]] 的 MUST-Read 指針叫醒
 9-14 前導 — Logging — Sampling 與 redaction（全文）
-16-60 Sampling 強制下限
-62-104 Redaction 強制條件
+16-38 Sampling 強制下限
+40-61 Redaction 強制條件
 
 mcp-remote.md — 遠端 Supabase MCP 使用限制
 5-14 前導 — MCP Remote Database
@@ -188,4 +179,3 @@ unused-features.md — 專案目前未使用的 Supabase 功能 — 引入前的
 34-36 Vector / pgvector
 38-40 Supabase Vault / 欄位加密
 42-44 Auth Hooks（Custom Access Token 等）
-46-48 Custom Database Schema

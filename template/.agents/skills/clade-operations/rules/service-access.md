@@ -9,10 +9,7 @@ moment: 要打第三方服務 API、開它的 dashboard、或要人登入／給 
 
 存取卡的 SoT 是 clade `registry/services.json`，金鑰歸屬與額度在 `registry/api-keys.json`，以 `service` 指到卡。
 
-```bash
-node ~/offline/clade/vendor/scripts/access-card.ts <服務 id 或別名>   # 只印這張卡；第一條路徑就是推薦
-node ~/offline/clade/vendor/scripts/access-card.ts --list
-```
+`node ~/offline/clade/vendor/scripts/access-card.ts <服務 id 或別名>`（只印這張卡；第一條路徑就是推薦）、`--list` 列全部。
 
 - 碰第三方服務之前 **MUST** 先讀那張卡。
 - 卡上的 key 或 CLI 做得到的事，**NEVER** 改走 web 登入，**NEVER** 跟 Charles 要 OTP。
@@ -43,15 +40,9 @@ node ~/offline/clade/vendor/scripts/access-card.ts --list
 
 做不到的路排最後一段，未量的排在已量之後。卡片的路徑順序就是這棵樹的結果，由 harness 重排，`audit-access-cards` 會擋順序不符的卡。
 
-2026-10-31 首輪量測（token 由 Anthropic `count_tokens` 實算，取不到就記未量）確認了「帶篩選的 CLI／API ＜ MCP」，也推翻了「MCP 一定最貴」：沒帶篩選的 API 可能比 MCP 更貴，所以「能不能精準取到要的欄位」排在 token 比較之前。數字以各卡的 `measured` 為準；SDK 與 web 路徑多數未量，這兩段的排序還沒有證據。
-
 ## 量測與稽核
 
-```bash
-node scripts/access-card-measure.ts --service <id> --write    # 實跑唯讀指令，回寫 measured 並重排（在 clade 跑）
-node scripts/access-card-measure.ts --service <id> --check    # 重跑比對，token 差超過 20% exit 1（`volatile` 操作是活資料，照印不判）
-node scripts/audit-access-cards.ts [--strict-expiry]          # 缺卡、不合法、過期
-```
+`node scripts/access-card-measure.ts --service <id> --write`（實跑唯讀指令，回寫 measured 並重排，在 clade 跑）；`--check` 重跑比對（token 差超過 20% exit 1；`volatile` 操作是活資料，照印不判）；`node scripts/audit-access-cards.ts [--strict-expiry]` 查缺卡、不合法、過期。
 
 `measured` 只由 harness 產生，**NEVER** 手填或估。量不到就維持「未量」並寫原因。常駐 MCP 的 schema 成本與去留建議在 `fleet_mcps`；卸載要改設定，交 Charles 決定。
 
