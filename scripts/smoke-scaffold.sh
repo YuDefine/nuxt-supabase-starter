@@ -58,6 +58,7 @@ drop_known_projection_hits() {
   while IFS= read -r line; do
     case "$line" in
       "$target/scripts/pre-commit/consumer-root.sh:7:# consumer root ≠ git toplevel 的 consumer（monorepo 子目錄，如 nuxt-supabase-starter 的 \`template/\`）：") ;;
+      "$target/scripts/deploy-trigger-check.ts:"*"consumer 根（consumers.local 那一列）可以是 repo 的子目錄（nuxt-supabase-starter 的 \`template/\`）："*) ;;
       "$target/scripts/pre-commit/runner.sh:41:# consumer root ≠ toplevel（nuxt-supabase-starter 的 template/）時，toplevel 是 monorepo 根，") ;;
       *) printf '%s\n' "$line" ;;
     esac

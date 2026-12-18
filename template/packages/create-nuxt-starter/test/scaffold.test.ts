@@ -19,6 +19,8 @@ const STARTER_INSTALL_SKILLS = resolve(
   'install-skills.sh',
 )
 
+const STARTER_SKILLS = resolve(import.meta.dirname, '..', '..', '..', '.claude', 'skills')
+
 /** 「# 第三方 skill 釘版的 ref」那行起到 skill_add_pinned 函式結尾 `}` 的區塊 */
 function pinnedBlock(script: string): string {
   const m = script.match(
@@ -161,7 +163,11 @@ describe('scaffold: base-only (no features)', () => {
   it('nuxt-auth-utils + node 不留下 better-auth / wrangler / nuxthub skill', () => {
     const targetDir = join(TEST_DIR, 'auth-utils-skills')
     assembleProject(targetDir, ['auth-nuxt-utils', 'database', 'ui'], 'auth-utils-skills')
-    expect(existsSync(join(targetDir, '.claude', 'skills', 'nuxt-auth-utils'))).toBe(true)
+    // nuxt-auth-utils skill 是第三方 skill，clade v1.13.119 起不再隨 starter 投影；
+    // 只有 starter 本身仍帶這個 skill 時，scaffold 才有東西可 overlay。
+    if (existsSync(join(STARTER_SKILLS, 'nuxt-auth-utils'))) {
+      expect(existsSync(join(targetDir, '.claude', 'skills', 'nuxt-auth-utils'))).toBe(true)
+    }
     expect(existsSync(join(targetDir, '.claude', 'skills', 'nuxt-better-auth'))).toBe(false)
     expect(existsSync(join(targetDir, '.claude', 'skills', 'better-auth-best-practices'))).toBe(
       false,
