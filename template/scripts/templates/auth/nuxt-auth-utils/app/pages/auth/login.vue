@@ -38,7 +38,7 @@
       color="error"
       icon="i-lucide-alert-circle"
       :title="errorMessage"
-      :close-button="{ onClick: clearError }"
+      :close="{ onClick: clearError }"
     />
 
     <!-- OAuth providers -->
