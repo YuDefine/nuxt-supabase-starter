@@ -1,31 +1,38 @@
 #!/usr/bin/env bash
 # PreToolUse:Bash hook（user scope 另掛 Monitor，見 machine-safety-gate.ts）— 電源指令（關機、重開、休眠、停 VM／CT）執行前，先確認受害機器上沒有別的 agent 在工作（block，exit 2）
 #
-# 約束（允許 agent 關機，不是只有人能按）：電源指令只在「會被這條指令關掉的機器上，除了呼叫者自己，沒有 herdr pane 的
-# agent_status=working」時放行；有就擋並列出；herdr 查不到（含目標機器連不上）也擋。延遲關機一律擋。
+# 約束（允許 agent 關機，不是只有人能按）：電源指令只在「會被這條指令關掉的機器上，除了呼叫者自己，沒有 hc terminal 的
+# status=working」時放行；有就擋並列出；hc 查不到（含目標機器未連線或不在 hc machines 清單）也擋。延遲關機一律擋。
 # 受害機器（每個電源子指令各算各的）：不在 ssh 底下＝本機；`ssh <host>`（前綴或字串引數）＝該 host；systemctl -H、
-# curl／wget 的 URL 主機也算目標。對應：本機標籤／本機 hostname／localhost／127.*／::1 → 本機；yudefine-proxmox／desk → desk
-# （只有 yudefine-proxmox 是 desk 的母機）；zenbook → zenbook；herdr machine list 有的 label → 該 label；認不得的 host
-# （含帶引號的變數 `ssh "$H" reboot`）→ 本機＋所有啟用的 peer 都查。本機算進去、但整條另有 ssh 時，ssh 的目標也一併查（超集）。
+# curl／wget 的 URL 主機也算目標。對應：本機標籤／本機 hostname／localhost／127.*／::1 → 本機；
+# 機器清單（registry/dev-nodes.json 的 nodes[]，唯一來源；NEVER 在這裡寫死機器名）認得的 host（含 Tailscale DNS／IP）→ 這條指令會關掉的節點
+# ＝目標本身＋它底下所有 VM／CT 裡的節點（node 的 guest_of 欄位指向母機的名字，可巢狀）：關母機 yudefine-proxmox 查
+# desk（它的 guest）、關 yudefine-proxmox-1 查 dev-1、關 dev-2 只查 dev-2；`hc ls --json` 的 machines[] 有的 name → 該機器；
+# 認不得的 host（含帶引號的變數 `ssh "$H" reboot`、清單沒有的機器如已退役的 zenbook）→ 本機＋所有 hc machines[] 都查（@all，倒向擋）。
+# 清單讀不到（找不到檔、jq 失敗、nodes 為空）＝沒有任何 host 認得，行為同上（全查或 hc ls 也失敗時擋），不放寬。
+# 清單位置：$POWER_GATE_REGISTRY（測試用，設了就只認它）→ 本檔往上三層的 registry/（在 clade checkout 內跑）→
+# ${CLADE_HOME:-~/offline/clade}/registry/dev-nodes.json（user scope 副本跑在 ~/.claude/hooks/clade-machine-safety/，讀各節點同路徑的 checkout）。
+# 選型：clade 已有的 dev-nodes registry 就是節點與每節點檔案的唯一來源，host→guest 關係加在同一份（guest_of），不另立第三份。
+# 本機算進去、但整條另有 ssh 時，ssh 的目標也一併查（超集）。
 # 本機標籤順序：$POWER_GATE_LOCAL_HOST（測試用）→ $CLADE_HERDR_MACHINE → ~/.config/clade/herdr-machine → hostname -s。
 # pvesh 寫入 /nodes/<node>/status：受害機器是 <node>（cluster 會轉送過去），照上面的對應查。
-# 受害者是 guest VM／CT（qm／pct 的 stop 類、pvesh 打 …/qemu|lxc/<id>/status…）：herdr 看不到 guest 裡的 pane，一律擋。
+# 受害者是 guest VM／CT（qm／pct 的 stop 類、pvesh 打 …/qemu|lxc/<id>/status…）：hc 看不到 guest 裡的 terminal，一律擋。
 #
 # 型別：安全型 gate。threat model：防漂移（絆索不是牆），誠實但健忘的 agent 順手寫出來的形狀。
-# 不承諾完整語意：`node -e`、腳本檔、heredoc 餵給 shell、alias 與變數、`pct exec` 容器內的 reboot、沒掛 herdr 的程序都看不到。
+# 不承諾完整語意：`node -e`、腳本檔、heredoc 餵給 shell、alias 與變數、`pct exec` 容器內的 reboot、沒掛 hc 的程序都看不到。
 #
 # 判定（命令位置的指令，`bash -c`／`sh -c`／`eval`／`ssh` 的字串引數展開來判；sudo／doas／nice／timeout／env／nohup／xargs 前綴剝掉）：
 #   立即：shutdown（-c 放行）、poweroff、reboot、halt、init／telinit 0|6、kexec -e、pm-*、systemctl／loginctl 電源子命令與 target、
 #   pvesh 寫入 /nodes/<node>/status（受害機器是 <node>）；curl／wget 帶寫入旗標打 /api2/json/nodes/<node>/status（受害機器是 URL 主機＋路徑 <node>，改道旗標或抽不出主機就全查；GET 放行）。
 #   guest（直接擋）：qm／pct 的 stop 類、pvesh 寫入 …/qemu|lxc/<id>/status…。
-#   延遲（不看 herdr，到點時誰在工作現在判不了）：shutdown 時間不是 now／+0、--when 非 now、之前有 sleep／at／batch／systemd-run、排程輸入裡有電源指令。
+#   延遲（不看 hc，到點時誰在工作現在判不了）：shutdown 時間不是 now／+0、--when 非 now、之前有 sleep／at／batch／systemd-run、排程輸入裡有電源指令。
 #
 # 繞行場景：
 #   | 繞法 | 預期攔截點 |
-#   | `ssh "$H" reboot`、`ssh pve 'poweroff'`、`bash -c 'ssh pve reboot'` | 進 herdr 檢查：認不得的 host 查全部機器 |
-#   | `ssh yudefine-proxmox reboot`、`pvesh create /nodes/yudefine-proxmox/status` | 進 herdr 檢查：只查 desk，zenbook 的 pane 不算 |
+#   | `ssh "$H" reboot`、`ssh pve 'poweroff'`、`bash -c 'ssh pve reboot'` | 進 hc 檢查：認不得的 host 查全部機器 |
+#   | `ssh yudefine-proxmox reboot`、`pvesh create /nodes/yudefine-proxmox/status` | 進 hc 檢查：只查 desk（母機底下的 guest 節點），其他節點的 terminal 不算 |
 #   | `qm stop 100`、`bash -c 'qm stop 100'`、`pvesh create /nodes/pve/qemu/100/status/stop` | 擋：受害者是 guest |
-#   | `sudo reboot`、`/sbin/halt` | 進 herdr 檢查 |
+#   | `sudo reboot`、`/sbin/halt` | 進 hc 檢查 |
 #   | `sleep 60 && reboot`、`echo reboot | at now+1min`、`shutdown -h +60` | 擋：判定 7 |
 #   | `grep reboot log`、`echo poweroff`、註解、heredoc 內文、`./reboot.sh` | 放行：不在命令位置 |
 #   | 弄壞 perl／jq 讓判定掛掉 | 走保守樣式，不靜默放行 |
@@ -34,12 +41,12 @@
 #   | 分支 | 處置 |
 #   | E1 jq／perl 不在、E3 stdin 非 JSON 或無 command、E4／E5 判定丟例外或非預期退出 | 保守樣式：命令位置＋前綴的危險形狀 exit 2，其餘 exit 0＋additionalContext |
 #   | E2 判定檔缺失 | 不適用：判定內嵌在本檔 |
-#   | E7 herdr 不在／逾時／輸出為空或不是預期 JSON（machine list、pane list 皆同）；目標是 machine list 裡已停用（enabled=false）的 label | 擋（exit 2） |
-#   | E6 整支 hook 逾時 | harness 砍掉屬 non-blocking：所有 herdr 查詢共用 10 秒時限（單次 3 秒，SIGTERM 不理再 1 秒 SIGKILL，輸出落暫存檔不等 pipe），時限到了算查不到、擋 |
+#   | E7 hc 不在／逾時／輸出不是恰好一個預期形狀的 JSON 文件（`hc ls --json`：空、多份、尾端殘渣、任一機器列或終端列欄位型別不對）；目標機器不在 hc machines[]、大小寫摺疊後撞名或 state 非 connected（herdr 已退役，不在不算 E7） | 擋（exit 2） |
+#   | E6 整支 hook 逾時 | 各 scope 註冊都帶 onFailure: "block"，逾時即擋下該次 tool call；`hc ls --json` 另設單次上限 10 秒（受 POWER_GATE_HC_BUDGET 限制，SIGTERM 不理再 1 秒 SIGKILL，輸出落暫存檔不等 pipe），時限到了算查不到、擋並印原因 |
 #
-# 判定以 exit 42（直接擋）／43（立即電源指令，進 herdr 檢查）表示命中：perl 載入失敗會以 2 結束，NEVER 拿 2 當命中碼。
+# 判定以 exit 42（直接擋）／43（立即電源指令，進 hc 檢查）表示命中：perl 載入失敗會以 2 結束，NEVER 拿 2 當命中碼。
 # 沒有繞過旗標；PreToolUse 只對 agent 的 tool call 觸發，user 自己 terminal 或 `!` 打的指令不受影響。
-# 自足：bash＋jq＋perl＋herdr。生效範圍：clade home 的 .claude/settings.json，以及 vendor/scripts/lib/machine-safety-gate.ts
+# 自足：bash＋jq＋perl＋hc。生效範圍：clade home 的 .claude/settings.json，以及 vendor/scripts/lib/machine-safety-gate.ts
 # （MACHINE_SAFETY_GATES，dev-node.ts self-heal 複製到 ~/.claude/hooks/clade-machine-safety/，matcher Bash|Monitor）的 user scope——受害者是整台機器，任何 repo 都要守。
 
 set -uo pipefail
@@ -56,7 +63,7 @@ deny() {
   printf '%s\n' "power command gate: 這條指令被擋下。原因：$1
 
 替代做法：
-  - 先查誰在工作：herdr pane list、herdr --machine <peer> pane list（agent_status=working）；請它們收工後再重試
+  - 先查誰在工作：本機 core 有在聽（socket 檔在、連得上）才跑 hc ls --json（terminals[].status=working）；core 沒起就 NEVER 跑任何 hc 指令（含 session-census.ts 這類會呼叫 hc 的工具）——hc 會把 core 拉起來。core 沒在聽時本 gate 無從確認，電源指令請 Charles 自己在 terminal 打（user 自己的指令不經本 gate）。有人在 working 就請它們收工後再重試
   - 延遲關機（shutdown +N、at、sleep 串 shutdown）一律不放行：改成當下確認後直接 shutdown -h now
   - 只想看狀態：qm status／pct status／pvesh get …/status／systemctl status（唯讀，放行）
   - 要取消已排程的關機：shutdown -c（放行）
@@ -64,11 +71,11 @@ deny() {
   exit 2
 }
 
-# 立即電源指令：受害機器上除了呼叫者自己，有 herdr pane 的 agent_status=working 就擋；查不到也擋。
-# 受害機器：ssh 的目標 host（沒有 ssh 就是本機），母機 yudefine-proxmox 對應 desk。
+# 立即電源指令：受害機器上除了呼叫者自己，有 hc terminal 的 status=working 就擋；hc 查不到也擋。
+# 受害機器：ssh 的目標 host（沒有 ssh 就是本機）；母機展開成它底下的 guest 節點（機器清單的 guest_of）。
 peers_check() {
-  local what=$1 targets=${2:-} herdr="${HERDR_BIN_PATH:-}" self="${HERDR_PANE_ID:-}"
-  # 本機的 herdr 機器標籤（peer 的 machine list 認得的名字）：desk 的 hostname 不是 desk，NEVER 只靠 hostname。
+  local what=$1 targets=${2:-} hc="${CLADE_HC_BIN:-}" self="${HC_TERMINAL_ID:-}"
+  # 本機機器標籤（對應 registry 節點名與 peer 的 machines[].name）：desk 的 hostname 可能與 label 不同，NEVER 只靠 hostname。
   # 順序同 vendor/scripts/lib/herdr-machine.ts 的 localMachineLabel：CLADE_HERDR_MACHINE → ~/.config/clade/herdr-machine，
   # 都沒有才退回 hostname -s。hostname -s 本身也一律算本機（`ssh <本機 hostname> reboot`）。
   local me myhost cfg
@@ -83,40 +90,218 @@ peers_check() {
   [ -n "$me" ] || me=$myhost
   me=${me,,}
   myhost=${myhost,,}
-  [ -n "$herdr" ] && [ -x "$herdr" ] || herdr=$(command -v herdr 2>/dev/null || true)
-  [ -n "$herdr" ] || deny "${what}。herdr 查不到（找不到 herdr 執行檔），無法確認有沒有別的 agent 在工作，一律擋。"
-  command -v jq >/dev/null 2>&1 || deny "${what}。herdr 查不到（jq 不在）。"
-  # 輸出落暫存檔不用 $()：herdr 的孫程序（ssh）若撐過 kill 還握著 stdout，$() 會等 pipe 關閉而撐到 hook timeout。
-  herdr_query() {
+  # 只用 hc（`hc ls --json` 一次列出本機＋各 peer 的 terminal 與 machines[].state）；herdr 已退役，不再呼叫。
+  # hc 找不到、逾時、輸出為空或非預期 JSON 一律擋（fail-closed）。
+  # 沒有 / 的名字（CLADE_HC_BIN=hc-alt）下面的 timeout 從 PATH 解析，這裡也從 PATH 解析，不看目前目錄
+  # `type -P` 只回 PATH 上的外部檔（command -v 會回同名函式／別名）
+  if [ -n "$hc" ] && [[ "$hc" != */* ]]; then hc=$(type -P -- "$hc" 2>/dev/null || true); fi
+  [ -n "$hc" ] && [ -x "$hc" ] || hc=$(type -P -- hc 2>/dev/null || true)
+  [ -n "$hc" ] || deny "${what}。hc 查不到（找不到 hc 執行檔），無法確認有沒有別的 agent 在工作，一律擋。"
+  command -v jq >/dev/null 2>&1 || deny "${what}。hc 查不到（jq 不在）。"
+  # 輸出落暫存檔不用 $()：子／孫程序若撐過 kill 還握著 stdout，$() 會等 pipe 關閉而撐到 hook timeout。
+  # socket 身分（dev:ino:ctime 奈秒）＋能不能連上；連得上才印，連不上 exit 1。node 讀（比 stat 的 GNU／BSD 旗標可攜）。
+  hc_sock_probe() {
+    node -e "const fs=require('node:fs');const p=process.argv[1];let id;try{const st=fs.statSync(p,{bigint:true});id=[st.dev,st.ino,st.ctimeNs].join(':')}catch{process.exit(1)};const s=require('node:net').connect({path:p});s.on('connect',()=>{process.stdout.write(id);s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),1500)" -- "$1" 2>/dev/null
+  }
+  # socket 路徑順序同 vendor/scripts/lib/hc-events-relay.ts 的 hcSocketPath：HC_SOCKET；否則 $XDG_RUNTIME_DIR/herdr-core/<session>.sock、
+  # ~/.local/state/herdr-core/<session>/<session>.sock；節點要真的有行程在聽（連一次；沒有 node 驗不了，視為沒在聽）。
+  hc_core_listening() {
+    local session=${HC_SESSION:-default} s
+    local -a candidates=()
+    if [ -n "${HC_SOCKET:-}" ]; then
+      candidates=("$HC_SOCKET")
+    else
+      [ -n "${XDG_RUNTIME_DIR:-}" ] && candidates+=("$XDG_RUNTIME_DIR/herdr-core/$session.sock")
+      candidates+=("${HOME:-}/.local/state/herdr-core/$session/$session.sock")
+    fi
+    for s in "${candidates[@]}"; do
+      [ -S "$s" ] || continue
+      # 沒有 node 就驗不了有沒有行程在聽：fail-closed（無主的 socket 節點不能當 core 在場）
+      command -v node >/dev/null 2>&1 || return 1
+      if hc_listen_id=$(hc_sock_probe "$s") && [ -n "$hc_listen_id" ]; then
+        hc_listen_sock=$s
+        return 0
+      fi
+    done
+    return 1
+  }
+  hc_query() {
     local sec=$1 f rc=0
     shift
     f=$(mktemp "${TMPDIR:-/tmp}/power-gate.XXXXXX") || return 1
-    timeout -k 1 "$sec" "$herdr" "$@" >"$f" 2>/dev/null || rc=$?
+    # 呼叫 hc 可能順手啟動 holder，holder 照抄呼叫端環境：先剝派工／herdr 身分與 Claude session 標記（清單同 hc-backend.ts 的
+    # HC_SPAWN_ENV_SCRUB，測試對帳）。只在子 shell unset。
+    (
+      unset HERDR_ENV HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_SOCKET_PATH HERDR_TASK_LABEL \
+        CLADE_DISPATCH_ID CLADE_DISPATCH_TOKEN CLADE_DISPATCH_SESSION_ID CLADE_DISPATCH_RESULT_FILE \
+        CLADE_DISPATCH_BRIEF CLADE_DISPATCH_BOUNDED_LEAF CLADE_DISPATCH_MACHINE CLADE_DISPATCH_HOME \
+        CLADE_DISPATCH_HOME_NODE CLADE_DISPATCH_HOME_HELPER CLADE_DISPATCH_HOME_STATE_DIR CLADE_WORK_ID CLADE_WORK_ID_REASON \
+        CLADE_FLOW_PARENT_SPAN CLADE_PARENT_PANE CLADE_ACCOUNT_ROLE CLADE_CLAUDE_LAUNCHER \
+        CLADE_CLAUDE_ACCOUNT_STRICT CLADE_WORKSPACE_READONLY CLADE_ADVISORY_SESSION CLADE_MCP_PROFILE \
+        CLADE_EXECUTION_REQUEST_ID CLADE_EXECUTION_TICKET CLADE_LAUNCH_ENV_SCRUBBED \
+        CLAUDE_CODE_CHILD_SESSION CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID \
+        CLAUDE_CODE_EXECPATH CLAUDE_CODE_SSE_PORT CLAUDE_CODE_EXPERIMENTAL_CODE_MODE
+      [ -z "$hc_pin_sock" ] || export HC_SOCKET="$hc_pin_sock"
+      exec timeout -k 1 "$sec" "$hc" "$@"
+    ) >"$f" 2>/dev/null || rc=$?
     cat "$f"
     rm -f "$f"
     return "$rc"
   }
-  local machines label
-  local ml_fail=0
-  machines=$(herdr_query 3 machine list --json) || ml_fail=1
-  # exit 0 但 stdout 為空：jq 也 exit 0 無輸出，會被當成「沒有 peer」而 fail-open（E7）
-  [ -n "${machines//[[:space:]]/}" ] || ml_fail=1
-  local -a enabled=() disabled=()
-  if ((!ml_fail)); then
-    local labels dlabels
-    labels=$(printf '%s' "$machines" | jq -r 'if type == "array" then .[] | select(.enabled == true) | .label else error("not an array") end' 2>/dev/null) || ml_fail=1
-    dlabels=$(printf '%s' "$machines" | jq -r 'if type == "array" then .[] | select(.enabled != true) | .label else error("not an array") end' 2>/dev/null) || ml_fail=1
-    while IFS= read -r label; do
-      if [ -n "$label" ]; then enabled+=("$label"); fi
-    done <<<"$labels"
-    while IFS= read -r label; do
-      if [ -n "$label" ]; then disabled+=("$label"); fi
-    done <<<"$dlabels"
+  # 具 CAP_DAC_OVERRIDE（如 root）可繞過 0500 釘選目錄把 symlink 刪掉、在原位址拉起新 core；
+  # 無法安全釘選時在呼叫 hc 前一律 fail-closed（F-416439ad90）。
+  has_cap_dac_override() {
+    local k v uid
+    if [ -r /proc/self/status ]; then
+      while IFS=$' \t' read -r k v _ || [ -n "$k" ]; do
+        if [ "$k" = "CapEff:" ]; then
+          if [[ "$v" =~ ^[0-9a-fA-F]+$ ]]; then
+            (((16#${v: -1} & 2) != 0))
+            return $?
+          fi
+          break
+        fi
+      done </proc/self/status
+    fi
+    uid=$(id -u 2>/dev/null || true)
+    [ -z "$uid" ] || [ "$uid" = "0" ]
+  }
+  local budget=${POWER_GATE_HC_BUDGET:-${POWER_GATE_HERDR_BUDGET:-10}}
+  local hc_sec=$budget
+  ((hc_sec < 1)) && hc_sec=1
+  ((hc_sec > 10)) && hc_sec=10
+  local hc_json="" hc_rc=0 hc_fail=0 hc_timeout=0 hc_timeout_tag="" hc_listen_sock="" hc_listen_id="" hc_pin_dir="" hc_pin_sock="" hc_pin_base="" hc_post_id=""
+  # hc（不論編譯執行檔或 wrapper 腳本——腳本可以轉呼叫真 hc）在 core 不在時會自己啟動 core，並把空清單讀成「沒人在工作」放行電源指令；
+  # 具 CAP_DAC_OVERRIDE（如 root）則可無視 0500 釘選目錄把 symlink 刪掉自起 core：任一成立就不呼叫 hc、直接 fail-closed。
+  if has_cap_dac_override || ! hc_core_listening; then
+    hc_rc=3
+  else
+    # 檢查與 hc 自己的連線之間 core 可能退出：把 hc 釘在剛檢查過的 socket 上（唯讀私有目錄裡指向它的 symlink）——非 root 的 hc 在這個位址
+    # 拉不起新 core（bind 撞上 symlink、唯讀目錄刪不掉它），只會失敗＝擋。釘不起來也擋。
+    # 查完再驗一次：釘選 symlink 仍在且原 socket 身分（dev:ino:ctime）沒變且仍連得上，否則期間 core 換過手，手上的清單不算數，擋。
+    # unix socket 路徑上限 107 bytes：XDG_RUNTIME_DIR 不存在、不可寫或太長就依序退 TMPDIR、/tmp。
+    case $hc_listen_sock in /*) ;; *) hc_listen_sock="$PWD/$hc_listen_sock" ;; esac
+    local d d_bytes
+    for d in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}" /tmp; do
+      [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
+      d_bytes=$(LC_ALL=C; printf '%s' "${#d}")
+      if ((d_bytes <= 85)); then
+        hc_pin_base=$d
+        break
+      fi
+    done
+    if [ -n "$hc_pin_base" ] && hc_pin_dir=$(mktemp -d "$hc_pin_base/hc-pin.XXXXXX" 2>/dev/null) &&
+      ln -s "$hc_listen_sock" "$hc_pin_dir/s" 2>/dev/null && chmod 0500 "$hc_pin_dir" 2>/dev/null; then
+      hc_pin_sock="$hc_pin_dir/s"
+      hc_json=$(hc_query "$hc_sec" ls --json) || hc_rc=$?
+      if ((hc_rc == 0)); then
+        if [ ! -L "$hc_pin_sock" ] || ! hc_post_id=$(hc_sock_probe "$hc_listen_sock") || [ "$hc_post_id" != "$hc_listen_id" ]; then
+          hc_rc=3
+          hc_json=""
+        fi
+      fi
+    else
+      hc_rc=3
+    fi
+    if [ -n "$hc_pin_dir" ]; then
+      chmod 0700 "$hc_pin_dir" 2>/dev/null
+      rm -rf "$hc_pin_dir" 2>/dev/null
+    fi
   fi
+  if ((hc_rc != 0)); then
+    hc_fail=1
+    if ((hc_rc == 124 || hc_rc == 137)); then
+      hc_timeout=1
+      hc_timeout_tag="逾時／"
+    fi
+  fi
+  # hc 的 stdout 只在這裡驗一次：整份恰是一個 JSON 文件（-s 讀完全部，空輸出、多份、尾端殘渣都不算）且形狀全對，
+  # 才轉成 snapshot；之後的分支只讀 snapshot，NEVER 回頭讀原始 stdout（E7）。
+  local hc_snap=""
+  if ((!hc_fail)); then
+    hc_snap=$(printf '%s' "$hc_json" | jq -cs '
+      def terminal_ok: type == "object" and (.address | type) == "string"
+        and ((.state | type) | . == "string" or . == "null") and ((.status | type) | . == "string" or . == "null");
+      def machine_ok: type == "object" and (.name | type) == "string";
+      if length != 1 then error("not one document") else .[0] end
+      | if type == "object" and (.machines | type) == "array" and (.terminals | type) == "array"
+          and all(.machines[]; machine_ok) and all(.terminals[]; terminal_ok)
+        then . else error("not hc ls") end
+    ' 2>/dev/null) || hc_fail=1
+  fi
+  local -a all_peers=()
+  local label
+  if ((!hc_fail)); then
+    local peer_names=""
+    peer_names=$(printf '%s' "$hc_snap" | jq -r '.machines[].name' 2>/dev/null) || hc_fail=1
+    if ((!hc_fail)); then
+      while IFS= read -r label; do
+        if [ -n "$label" ]; then all_peers+=("$label"); fi
+      done <<<"$peer_names"
+    fi
+  fi
+
+  # 機器清單（registry/dev-nodes.json）：每列 label|hostname|tailscale_dns|tailscale_ip|guest_of（小寫）。
+  local reg="" reg_rows="" rf
+  if [ -n "${POWER_GATE_REGISTRY:-}" ]; then
+    reg=$POWER_GATE_REGISTRY
+  else
+    # 相對路徑只在 gate 自己躺在 clade checkout 裡才試（user scope 副本旁邊沒有 checkout，往上爬會撿到不相干的檔）
+    local hd
+    hd=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)
+    for rf in "${hd:+$hd/../../../registry/dev-nodes.json}" \
+      "${CLADE_HOME:-${HOME:-/nonexistent}/offline/clade}/registry/dev-nodes.json"; do
+      [ -n "$rf" ] || continue
+      case "$rf" in "$hd"/*) [ -d "$hd/../../../capabilities/core/hooks" ] || continue ;; esac
+      if [ -r "$rf" ]; then
+        reg=$rf
+        break
+      fi
+    done
+  fi
+  if [ -n "$reg" ] && [ -r "$reg" ]; then
+    reg_rows=$(jq -r '
+      if (.nodes | type) == "array" then
+        .nodes[]
+        | [.label, .hostname, .tailscale_dns, .tailscale_ip, (.guest_of // .vm.host)]
+        | map((. // "") | ascii_downcase | rtrimstr("."))
+        | join("|")
+      else error("no nodes") end
+    ' "$reg" 2>/dev/null) || reg_rows=""
+  fi
+  # 目標名字 $1 → 會被關掉的節點 label（每行一個）：登記的目標本身或以它為母機（guest_of）的節點，
+  # 再往下找它們的 guest（巢狀）。名字不在清單裡＝沒有輸出，由呼叫端走認不得的分支。
+  registry_victims() {
+    local known="|${1%.}|" out="" changed=1 lab hn dns ip go
+    while ((changed)); do
+      changed=0
+      while IFS='|' read -r lab hn dns ip go; do
+        [ -n "$lab" ] || continue
+        case "$out" in *"|$lab|"*) continue ;; esac
+        if [[ $known == *"|$lab|"* ]] ||
+          { [ -n "$hn" ] && [[ $known == *"|$hn|"* ]]; } ||
+          { [ -n "$dns" ] && [[ $known == *"|$dns|"* ]]; } ||
+          { [ -n "$ip" ] && [[ $known == *"|$ip|"* ]]; } ||
+          { [ -n "$go" ] && [[ $known == *"|$go|"* ]]; }; then
+          out="$out|$lab|"
+          known="$known$lab|"
+          [ -n "$hn" ] && known="$known$hn|"
+          [ -n "$dns" ] && known="$known$dns|"
+          [ -n "$ip" ] && known="$known$ip|"
+          changed=1
+        fi
+      done <<<"$reg_rows"
+    done
+    out=${out//||/|}
+    out=${out#|}
+    out=${out%|}
+    [ -n "$out" ] && printf '%s\n' "${out//|/$'\n'}"
+    return 0
+  }
 
   # 目標機器 → scope（"@local" 或 peer label）；"@all" = 本機＋所有啟用的 peer
   local -a scopes=()
-  local h m found y x
+  local h m found y x v victims
   add_scope() {
     x=$1
     if [ "$x" = "$me" ] || { [ -n "$myhost" ] && [ "$x" = "$myhost" ]; }; then x="@local"; fi
@@ -135,20 +320,24 @@ peers_check() {
       fi
       case "$h" in
         "@local" | localhost | 127.* | ::1) add_scope "@local" ;;
-        yudefine-proxmox | desk) add_scope desk ;;
-        zenbook) add_scope zenbook ;;
         *)
+          victims=""
+          if [ -n "$reg_rows" ]; then victims=$(registry_victims "$h"); fi
+          if [ -n "$victims" ]; then
+            while IFS= read -r v; do add_scope "$v"; done <<<"$victims"
+            continue
+          fi
           found=""
-          for m in "${enabled[@]:-}"; do if [ "${m,,}" = "$h" ]; then found=$m; fi; done
-          for m in "${disabled[@]:-}"; do
+          for m in "${all_peers[@]:-}"; do
             if [ -n "$m" ] && [ "${m,,}" = "$h" ]; then
-              deny "${what}。目標主機 ${h} 在 herdr machine list 裡但已停用（enabled=false），查不到它有沒有 agent 在工作，一律擋。"
+              found=$m
+              break
             fi
           done
           if [ -n "$found" ]; then
             add_scope "$found"
-          elif ((ml_fail)); then
-            deny "${what}。herdr 查不到（machine list 失敗），目標主機 ${h} 認不得又列不出 peer 機器，無法確認有沒有別的 agent 在工作，一律擋。"
+          elif ((hc_fail)); then
+            deny "${what}。hc 查不到（hc ls ${hc_timeout_tag}失敗或輸出非預期 JSON），目標主機 ${h} 認不得又列不出 peer 機器，無法確認有沒有別的 agent 在工作，一律擋。"
           else
             add_scope "@all"
           fi
@@ -161,42 +350,59 @@ peers_check() {
   for s2 in "${scopes[@]}"; do
     if [ "$s2" = "@all" ]; then
       final+=("@local")
-      for m in "${enabled[@]:-}"; do if [ -n "$m" ]; then final+=("$m"); fi; done
+      for m in "${all_peers[@]:-}"; do if [ -n "$m" ]; then final+=("$m"); fi; done
     else
       final+=("$s2")
     fi
   done
 
-  # 所有 herdr 查詢共用一個時限（含上面的 machine list），留在 hook timeout（15s）之內：
-  # 超時被 harness 殺掉＝non-blocking＝放行，所以時限到了還沒查完的機器算查不到、一律擋。
-  local scope json out working="" failed="" name left seen=" " budget=${POWER_GATE_HERDR_BUDGET:-10}
+  local scope scope_key out working="" failed="" name seen=" "
   for scope in "${final[@]}"; do
-    case "$seen" in *" $scope "*) continue ;; esac
-    seen="${seen}${scope} "
+    scope_key=${scope,,}
+    case "$seen" in *" $scope_key "*) continue ;; esac
+    seen="${seen}${scope_key} "
     if [ "$scope" = "@local" ]; then name="本機(${me:-?})"; else name=$scope; fi
-    left=$((budget - SECONDS))
-    if ((left < 1)); then failed="${failed} ${name}(逾時)"; continue; fi
-    ((left > 3)) && left=3
-    if [ "$scope" = "@local" ]; then
-      json=$(herdr_query "$left" pane list) || { failed="${failed} ${name}"; continue; }
-    else
-      json=$(herdr_query "$left" --machine "$scope" pane list) || { failed="${failed} ${name}"; continue; }
+    if ((hc_fail)); then
+      if ((hc_timeout)); then
+        failed="${failed} ${name}(逾時)"
+      else
+        failed="${failed} ${name}"
+      fi
+      continue
     fi
-    # exit 0 但 stdout 為空：jq 也 exit 0 無輸出，會被當成「沒有 working pane」而放行（E7）
-    if [ -z "${json//[[:space:]]/}" ]; then failed="${failed} ${name}"; continue; fi
-    out=$(printf '%s' "$json" | jq -r --arg scope "$scope" --arg self "$self" --arg name "$name" '
-      if (.result.panes | type) != "array" then "ERR"
-      else .result.panes[]
-        | select(.agent_status == "working")
-        | select(($scope != "@local") or (.pane_id != $self))
-        | "  - [" + $name + "] " + .pane_id + " " + (.label // .terminal_title_stripped // "")
+    out=$(printf '%s' "$hc_snap" | jq -r --arg scope "$scope" --arg self "$self" --arg name "$name" '
+      if $scope != "@local" then
+        [.machines[] | select((.name // "" | ascii_downcase) == ($scope | ascii_downcase)) | (.state // "unknown")] as $m
+        | (if ($m | length) > 1 then "ambiguous" else $m[0] // "missing" end) as $st
+        | if $st == "ambiguous" then "ERR:ambiguous"
+          elif $st != "connected" then
+            if $st == "missing" then "ERR:missing" else "ERR:state=" + $st end
+          else
+            .terminals[]
+            | select((.state // "live") == "live")
+            | select(.status == "working")
+            | select((.address | ascii_downcase) | startswith(($scope | ascii_downcase) + "/"))
+            | "  - [" + $name + "] " + .address + " " + (.name // .cwd // "")
+          end
+      else
+        .terminals[]
+        | select((.state // "live") == "live")
+        | select(.status == "working")
+        | select(.address | contains("/") | not)
+        | select(.address != $self)
+        | "  - [" + $name + "] " + .address + " " + (.name // .cwd // "")
       end' 2>/dev/null) || { failed="${failed} ${name}"; continue; }
-    if [ "$out" = "ERR" ]; then failed="${failed} ${name}"; continue; fi
+    case "$out" in
+      ERR:missing) failed="${failed} ${name}(不在hc清單)"; continue ;;
+      ERR:ambiguous) failed="${failed} ${name}(hc清單有大小寫摺疊後同名的機器)"; continue ;;
+      ERR:state=*) failed="${failed} ${name}(${out#ERR:})"; continue ;;
+      ERR:*) failed="${failed} ${name}"; continue ;;
+    esac
     if [ -n "$out" ]; then working="${working}${out}"$'\n'; fi
   done
   if [ -n "$failed" ]; then
-    deny "${what}。herdr 查不到：${failed# }（pane list 失敗或回傳不是預期 JSON），無法確認有沒有別的 agent 在工作，一律擋。${working:+
-另外這些 pane 正在 working：
+    deny "${what}。hc 查不到：${failed# }（hc ls 失敗、機器未連線或回傳不是預期 JSON），無法確認有沒有別的 agent 在工作，一律擋。${working:+
+另外這些 terminal 正在 working：
 ${working%$'\n'}}"
   fi
   if [ -n "$working" ]; then
@@ -238,7 +444,7 @@ conservative_match() {
     pvenode) case "$sub" in stopall | suspendall) ;; *) return 0 ;; esac ;;
     *) return 0 ;;
   esac
-  deny "判定無法執行（保守樣式，不問 herdr，一律擋）：${word}。"
+  deny "判定無法執行（保守樣式，不問 hc，一律擋）：${word}。"
 }
 
 # 判定用不了時的保守樣式：段首的指令照比；段首是前綴（sudo、ssh、bash -c…）時後面每個字都比（寧可多擋）。
@@ -287,7 +493,7 @@ conservative() {
       ((chain)) || break
     done
   done <<<"$t"
-  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"power command gate 判定故障（jq／perl 不可用或輸入非預期），只做了保守檢查：電源指令（shutdown／reboot／poweroff／halt／qm stop／pct stop 等）執行前 MUST 先用 herdr pane list（含 peer 機器）確認沒有別的 agent 在 working。"}}'
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"power command gate 判定故障（jq／perl 不可用或輸入非預期），只做了保守檢查：電源指令（shutdown／reboot／poweroff／halt／qm stop／pct stop 等）執行前 MUST 先確認本機 hc core 在聽（socket 檔在、連得上）再用 hc ls --json（含 peer 機器）確認沒有別的 agent 在 working；core 沒起時 NEVER 跑任何 hc 指令（會把 core 拉起來），電源指令改請 Charles 自己在 terminal 打。"}}'
   exit 0
 }
 
@@ -537,7 +743,7 @@ sub enclosing_ssh {
   return @h ? $h[-1] : undef;
 }
 
-# hit：延遲的直接擋（42）；立即的先記下受害機器，跑完整條指令再一起交給 herdr 檢查（43）。
+# hit：延遲的直接擋（42）；立即的先記下受害機器，跑完整條指令再一起交給 hc 檢查（43）。
 my ($imm_reason, @imm_targets, $cur_default);
 my @cmd_ssh_hosts; { my $t = $code; while ($t =~ /$ssh_host_re/g) { push @cmd_ssh_hosts, norm_host($1) } }
 sub hit {
@@ -552,11 +758,11 @@ sub hit {
   $imm_reason //= $reason;
   push @imm_targets, @t;
 }
-# 受害者是 guest VM／CT：herdr 看不到 guest 裡的 pane，不論在哪台下指令都直接擋（42）。
+# 受害者是 guest VM／CT：hc 看不到 guest 裡的 terminal，不論在哪台下指令都直接擋（42）。
 sub guest_hit {
   my ($reason, $delayed) = @_;
   if ($delayed) { print "延遲執行的電源指令（$reason）。延遲關機一律不放行。"; exit 42 }
-  print "$reason 的受害者是 guest VM／CT。herdr 看不到 guest 裡的 pane，一律擋。";
+  print "$reason 的受害者是 guest VM／CT。hc 看不到 guest 裡的 terminal，一律擋。";
   exit 42;
 }
 
@@ -589,7 +795,7 @@ while ($code =~ /$position/g) {
     my $sub = first_nonopt($sysctl_val, @args);
     next unless defined $sub;
     my @hh = host_opts(@args); # systemctl -H root@pve reboot：受害機器是 -H 的主機
-    my $machine = grep { /^(?:-M.*|--machine(?:=.*)?)$/ } @args; # -M：目標是 container，herdr 看不到 container 裡的 pane
+    my $machine = grep { /^(?:-M.*|--machine(?:=.*)?)$/ } @args; # -M：目標是 container，hc 看不到 container 裡的 terminal
     my $delayed = $dctx || join(" ", @args) =~ /(?:^|\s)--when[=\s](?!now(?:\s|$))/; # systemd 的排程重開／關機
     if ($sub =~ /^$power_verb$/) {
       guest_hit("$word -M／--machine $sub", $delayed) if $machine;
@@ -604,7 +810,7 @@ while ($code =~ /$position/g) {
   }
   if ($word eq "qm" || $word eq "pct") {
     my $sub = first_nonopt(qr/(?!)/, @args);
-    # 關掉的是 guest VM／CT，不是本機；本機 herdr 看不到 guest 裡的 pane
+    # 關掉的是 guest VM／CT，不是本機；本機 hc 看不到 guest 裡的 terminal
     if (defined $sub && $sub =~ /^$guest_verb$/) { guest_hit("$word $sub", $dctx) }
     next;
   }
@@ -621,7 +827,7 @@ while ($code =~ /$position/g) {
     next;
   }
   if ($word eq "pvenode") {
-    # pvenode stopall 一次停掉該 node 全部 guest：目標是 guest，本機 herdr 看不到
+    # pvenode stopall 一次停掉該 node 全部 guest：目標是 guest，本機 hc 看不到
     my $sub = first_nonopt(qr/(?!)/, @args);
     if (defined $sub && $sub =~ /^(?:stopall|suspendall)$/) { guest_hit("pvenode $sub（停全部 guest）", $dctx) }
     next;

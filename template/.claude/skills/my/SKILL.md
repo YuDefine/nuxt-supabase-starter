@@ -1,12 +1,16 @@
 ---
 name: my
-description: Charles 送出 `/my` 或問「有哪些要我拍板」時用：列出球在他手上的待拍板題、收他的回答。NOT for `/nx`（判收工與下一步）、交接盤點（用 handoff）、改 flow 工具本身的程式碼。
+description: >-
+  Charles 送出 `/my` 或問「有哪些要我拍板」時用：列出球在他手上的待拍板題、收他的回答。NOT for
+  `/nx`（判收工與下一步）、交接盤點（用 handoff）、改 flow 工具本身的程式碼。
 license: MIT
 metadata:
   author: clade
-  version: "3.0"
+  version: '3.0'
   clade:
     permission_tier: draft
+    invocation: explicit
+disable-model-invocation: true
 ---
 
 
@@ -34,7 +38,7 @@ metadata:
 1. THINK 對 Charles 挑的那一組，先依 `rules/分組討論判準.md` 實查每題的現況（PR、CI、plan、spine 上的舊答案）；沒選項的題先跑 `flow ask-options`（`flow指令.md` § ask-options；別 repo 的題帶 `--repo`）向出題者要選項，**NEVER** 替題目自己猜答案。
 2. WRITE 依 `templates/my-render.md` 的〈單組討論〉段渲染這一組：每題附現況、選項與各自後果、推薦與理由，結尾給一次回完的範例；一次只出一組。
 3. READ 讀取 Charles 的回覆，逐題對應到 Phase 2 第 1 步記下的 span 與該題的 `repo` 欄位；他插問題外話時先查證回答，再回到這一組。
-4. DELEGATE 對每一題執行 `flow answer`（參數讀 `flow指令.md` § answer；寫入要帶 `--apply`，不帶就只預演寫入內容）；Charles 同意寫掉的重複或過時題以 `flow dismiss`（`flow指令.md` § dismiss；同樣要帶 `--apply`）寫掉。
+4. DELEGATE 對每一題執行 `flow answer`（參數讀 `flow指令.md` § answer；寫入要帶 `--apply`，不帶就只預演寫入內容）；Charles 同意寫掉的重複或過時題，用 `flow answer` 把他的決定答進那題收掉；agent 查證屬實要自己寫掉的題以 `flow dismiss`（`flow指令.md` § dismiss；同樣要帶 `--apply`）寫掉，但他已表態或還在他佇列的題要帶證據旗標，否則被證據閘拒收。
 5. THINK 讀取 `rules/回答落檔判準.md`，依回傳的 `ok`、`reason`、`landed`、`td_status`、`published` 與鎖種類判斷下一步。
 6. READ 依 `rules/回答落檔判準.md` Rule 7 實查：`published.state` 是 `pushed`／`pr-opened` 時確認 carrier 工作區乾淨且 block 在 origin（或 PR branch）上；其餘情況確認該 repo 的 `git status --porcelain` 新增的差異只有 carrier 那一個檔，並以 `grep -n '<span_id>' <carrier>` 確認 block 已落地。
 7. THINK 重跑 `flow pending` 確認答過的題已離開佇列，向 Charles 報這組落了哪幾題、剩幾題，以及答案帶出的後續工作交給誰（依 `rules/分組討論判準.md`）；還有組沒談且 Charles 沒說結束，就回本 Phase 第 1 步帶下一組，否則列出已答與未答清單後結束。

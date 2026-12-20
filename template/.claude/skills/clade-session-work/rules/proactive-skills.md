@@ -58,7 +58,7 @@ when: "收到新任務、判斷要不要主動叫 skill 或進 SDD 入口，或�
 
 ### Sub-skill 禁用清單（永不觸發）
 
-**NEVER** 主動觸發：`spectra-*` 全家（commit／propose／apply／archive／discuss／ingest／analyze／clarify／ask／debug）、`opsx`、`/design`。clade 的 SDD 層是 SpecFormula ＋ aixbdd（[[specformula]] / [[aixbdd-workflow]]）；commit 走 `/commit`、建 plan 走 `/specify`、實作走 `/implement`、規格模糊走 `/clarify-over-specs`。逐支替代方式與 audit 解析的名單表在 [[proactive-skills.disabled-skill-guidance]]。
+**NEVER** 主動觸發：`/design`。clade 的 SDD 層是 SpecFormula ＋ aixbdd（[[specformula]] / [[aixbdd-workflow]]）；commit 走 `/commit`、建 plan 走 `/specify`、實作走 `/implement`、規格模糊走 `/clarify-over-specs`。逐支替代方式與 audit 解析的名單表在 [[proactive-skills.disabled-skill-guidance]]。
 
 **禁用不只管「不觸發」，也管「不引導」**——任何 skill / rule / snippet / script 輸出 NEVER 出現叫人去跑清單上那支 skill 的句子。合法與違規的語境分界表、audit 訊號與 REQUIRED 欄位在 [[proactive-skills.disabled-skill-guidance]]（path-scoped：碰 `rules/**` / `capabilities/**/skills/**` / `vendor/snippets/**` / `scripts/**` 時載入）。
 
@@ -75,6 +75,8 @@ when: "收到新任務、判斷要不要主動叫 skill 或進 SDD 入口，或�
 **三條契約全文在 [[proactive-skills.manual-review-entry]] § 人工檢查推進的三條契約**（path-scoped：碰 `tasks/**` / `specs/plans/**` 時載入）——auto-triage 先於引導、`flow gates --repo-only --require-empty` exit 3 才可交付、**NEVER** 自判有沒有等人的事。同檔另有 auto-triage 路由與 `[discuss]` 歸屬。
 
 ### Dev Server Auto-Spawn（agent 自起，不要叫 user cd）
+
+Charles 要看某棵 worktree 的畫面 → 在那棵樹用背景任務跑 `node scripts/mac-preview.ts --path <頁面>`（clade home 是 `vendor/scripts/`），回它印的 `localhost` 網址（細節同下檔）。
 
 詳見 [[proactive-skills.dev-server-spawn]]（path-scoped，碰 `scripts/dev-session*` / `consumer-meta.json` / `nuxt.config.*` 時載入）。核心 one-liner：agent 自己起 dev server，**MUST** 經 `vendor/scripts/dev-session.ts`（durability=herdr），**NEVER** 裸 `nuxt dev` / `pnpm dev` / background execution。
 

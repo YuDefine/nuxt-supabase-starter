@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/* eslint-disable no-console */
-/* oxlint-disable no-console */
+/* eslint-disable no-console -- CLI 腳本需輸出終端狀態與 JSON 結果 */
+/* oxlint-disable no-console -- CLI 腳本需輸出終端狀態與 JSON 結果 */
 
 /**
  * 0-A gate metrics recorder

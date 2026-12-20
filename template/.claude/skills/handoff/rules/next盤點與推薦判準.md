@@ -4,7 +4,7 @@
 
 ### 2B.0 Session-end pitfall sweep（呼叫 /oops Mode C；`/oops` 屬 maintenance/full capability，repo 沒有它時跳過整段並繼續 2B.1）
 
-在動 HANDOFF.md 前，呼叫 `/oops` Mode C 回顧當前 chat session transcript 掃 missed lessons。觸發訊號與每個 candidate 的分流都以 `/oops` 為準（Mode C 的 Phase 4 step 1 列訊號、oops 的 `rules/新增條目准入判準.md` Rule 3 落點判定表列落點），本節不另列。使用者的糾正不在本步回顧：由糾正帳本每日歸類、達門檻時在 session 啟動提醒（`correction-ledger.ts`），**NEVER** 為了找糾正訊號重讀對話。**NEVER** 新 pitfall 檔（`docs/pitfalls/` 已退役，呼叫端遷移與否都一樣）。
+在動 HANDOFF.md 前，呼叫 `/oops` Mode C 回顧當前 chat session transcript 掃 missed lessons。觸發訊號與每個 candidate 的分流都以 `/oops` 為準（Mode C 的 Phase 4 step 1 列訊號、oops 的 `rules/新增條目准入判準.md` Rule 3 落點判定表列落點），本節不另列。使用者的糾正不在本步回顧：由糾正帳本每 10 分歸類（含 hook 收件帳的插話與選擇題回答）、達門檻時在 session 啟動提醒（`correction-ledger.ts`），**NEVER** 為了找糾正訊號重讀對話。**NEVER** 新 pitfall 檔（`docs/pitfalls/` 已退役，呼叫端遷移與否都一樣）。
 
 若 sweep 為空（無 candidate）→ 一句話宣告「無 missed lesson」繼續 2B.1。
 

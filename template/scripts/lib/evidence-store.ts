@@ -9,10 +9,6 @@
  * same split as the security-scan ledger (`scripts/lib/security-ledger-path.ts`).
  * Append-only, one JSON object per line. Same-itemId records: last-write-wins on read.
  * A lifecycle repo still reads its pre-migration `docs/evidence/` sidecar, never writes it.
- * Reads also merge the retired `.spectra/evidence/<change>.jsonl` so receipts
- * written before the 2026-10 openspec purge stay visible; writes never go
- * back there (`.spectra/` is not gitignored in repos onboarded after the
- * purge — writing there would leave un-ignored runtime state).
  *
  * Dual-track: sidecar takes precedence; inline annotations in tasks.md are
  * the fallback for in-flight changes that haven't migrated yet.
@@ -157,17 +153,6 @@ export function unmigratedSidecarPath(repoRoot, changeName) {
 }
 
 /**
- * Pre-purge sidecar location. Read-only fallback for receipts written before
- * the 2026-10 openspec purge; nothing writes here anymore.
- * @param {string} repoRoot
- * @param {string} changeName
- * @returns {string}
- */
-export function legacySidecarPath(repoRoot, changeName) {
-  return join(repoRoot, '.spectra', 'evidence', `${assertSafeChangeName(changeName)}.jsonl`)
-}
-
-/**
  * Change names are slugs. Reject anything that could escape
  * the evidence directory — `--write` appends to whatever path this resolves to,
  * so an unvalidated `../` would create or grow JSONL files outside the
@@ -188,11 +173,10 @@ export function assertSafeChangeName(changeName) {
 }
 
 /**
- * Read all evidence records for a change: legacy `.spectra/evidence/` sidecar,
- * then (lifecycle repo only) the pre-migration `docs/evidence/` sidecar, then the
- * current sidecar (`sidecarPath`) — newest location last, so it wins downstream
- * last-write-wins dedup. Returns [] if neither
- * file exists.
+ * Read all evidence records for a change: (lifecycle repo only) the
+ * pre-migration `docs/evidence/` sidecar, then the current sidecar
+ * (`sidecarPath`) — newest location last, so it wins downstream
+ * last-write-wins dedup. Returns [] if neither file exists.
  * @param {string} repoRoot
  * @param {string} changeName
  * @returns {Array<object>}
@@ -221,15 +205,11 @@ export function readSidecar(repoRoot, changeName) {
     }
     return records
   }
-  // Legacy first so same-key records from the new path win on downstream
-  // last-write-wins dedup.
+  // Pre-migration location first so same-key records from the current path win on
+  // downstream last-write-wins dedup.
   const current = sidecarPath(repoRoot, changeName)
   const unmigrated = unmigratedSidecarPath(repoRoot, changeName)
-  return [
-    ...readOne(legacySidecarPath(repoRoot, changeName)),
-    ...(unmigrated === current ? [] : readOne(unmigrated)),
-    ...readOne(current),
-  ]
+  return [...(unmigrated === current ? [] : readOne(unmigrated)), ...readOne(current)]
 }
 
 /**

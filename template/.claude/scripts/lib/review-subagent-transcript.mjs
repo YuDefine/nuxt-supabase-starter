@@ -37,7 +37,7 @@
 // 讓它經手 verdict 文字就等於讓 maker 替 reviewer 交卷。
 //
 // 用法：node review-subagent-transcript.mjs --subagents-dir <dir> --nonce <n>
-//         --prompt <prepare 寫的 prompt 檔> --brief <path> --model <requested> --effort xhigh --agent-type <type> --verdict-out <path>
+//         --prompt <prepare 寫的 prompt 檔> --brief <path> --model <requested> --effort <xhigh|high> --seat <opus|fable> --agent-type <type> --verdict-out <path>
 // stdout 印一份 JSON 結論；exit 0 verified／3 沒跑成或不完整／6 prompt 被改或用了寫入型工具／
 // 7 reviewer 自身壓縮（本批太大，切小重跑）／8 身分不成立／2 用法錯誤。
 
@@ -955,6 +955,36 @@ export function verifySubagentReview({
   return { ...result, exit: 0, verdict }
 }
 
+// 0-A Claude 席只有兩組合格的 (agent type, model, effort)：Opus 5.5 effort xhigh、Fable 5.2 effort high（rules/core/agent-routing.routing-table.md § commit 0-A 雙審席位）。
+// 兩組常數寫死在這裡，呼叫端（review-subagent.sh）只能用 --seat 選哪一組，再帶同一組的 --model／--effort／--agent-type 來對帳——
+// 任何不是整組一致的組合（Fable 的 model 配 xhigh、Opus 的 type 配 fable…）一律 exit 2，不會進到 transcript 核對。
+export const REVIEW_SEAT_CONSTANTS = {
+  opus: {
+    model: 'claude-opus-5-5',
+    effort: 'xhigh',
+    agentTypes: ['commit-0a-reviewer', 'hub-core:commit-0a-reviewer'],
+  },
+  fable: {
+    model: 'claude-fable-5-2',
+    effort: 'high',
+    agentTypes: ['commit-0a-reviewer-fable', 'hub-core:commit-0a-reviewer-fable'],
+  },
+}
+
+/** 回 null＝這組 (seat, model, effort, agentTypes) 就是該席的固定常數；否則回原因字串。 */
+export function seatCombinationProblem({ seat, model, effort, agentTypes }) {
+  const want = Object.hasOwn(REVIEW_SEAT_CONSTANTS, seat ?? '') ? REVIEW_SEAT_CONSTANTS[seat] : null
+  if (!want)
+    return `--seat 只接受 ${Object.keys(REVIEW_SEAT_CONSTANTS).join('|')}；收到 ${seat ?? '（缺）'}`
+  if (model !== want.model) return `${seat} 席的 model 必為 ${want.model}；收到 ${model}`
+  if (effort !== want.effort) return `${seat} 席的 effort 必為 ${want.effort}；收到 ${effort}`
+  const got = (agentTypes ?? []).toSorted()
+  const exp = want.agentTypes.toSorted()
+  if (got.length !== exp.length || got.some((t, i) => t !== exp[i]))
+    return `${seat} 席的 agent type 必為 ${want.agentTypes.join('、')}；收到 ${got.join('、') || '（無）'}`
+  return null
+}
+
 function main() {
   const { values } = parseArgs({
     options: {
@@ -964,6 +994,7 @@ function main() {
       brief: { type: 'string' },
       model: { type: 'string' },
       effort: { type: 'string' },
+      seat: { type: 'string' },
       'agent-type': { type: 'string', multiple: true },
       'verdict-out': { type: 'string' },
     },
@@ -984,9 +1015,16 @@ function main() {
     )
     process.exit(2)
   }
-  if (values.effort !== 'xhigh') {
+  // 沒帶 --seat＝舊呼叫端，視為 opus 席（與改版前只收 xhigh 同義）。
+  const problem = seatCombinationProblem({
+    seat: values.seat ?? 'opus',
+    model: values.model,
+    effort: values.effort,
+    agentTypes: values['agent-type'],
+  })
+  if (problem) {
     process.stdout.write(
-      `${JSON.stringify({ exit: 2, reason: 'commit 0-A 只接受 xhigh effort' })}\n`,
+      `${JSON.stringify({ exit: 2, reason: `commit 0-A 席位組合不合格：${problem}` })}\n`,
     )
     process.exit(2)
   }

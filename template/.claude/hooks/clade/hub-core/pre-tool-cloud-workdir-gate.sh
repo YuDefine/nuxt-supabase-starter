@@ -7,7 +7,7 @@
 # 替代做法，session 換路走而不是停住。規格：rules/core/agent-routing.dispatch-execution.md § Cloud session 載體
 # 「全程不需人類授權」。
 #
-# 實測依據（specs/plans/W-2026-10-13-cloud-no-permission-prompt/evidence/vm-probe-pretooluse.md）：
+# 實測依據（`git show 4fd0fdedf0:specs/plans/W-2026-10-13-cloud-no-permission-prompt/evidence/vm-probe-pretooluse.md`，plan 結案時刪除）：
 # cloud session 會跑 repo `.claude/settings.json` 註冊的 PreToolUse hook；exit 2＋stderr 先於權限判定生效、stderr
 # 原文回到 agent，session 不進 requires_action。
 #

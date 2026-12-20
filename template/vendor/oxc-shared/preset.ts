@@ -67,6 +67,7 @@
 //   baseline = edit this file in clade + propagate.
 
 import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs'
+import { cpus } from 'node:os'
 import { fileURLToPath } from 'node:url'
 // type-only：執行期被抹掉，node type-stripping 跑本檔（staged-targets.ts 等）不需要解析 vite-plus。
 // consumer 的 vite.config.ts 一定裝了 vite-plus，`UserConfig` 經 vite-plus 的 module augmentation
@@ -638,7 +639,7 @@ export const VITEST_DEFAULT_EXCLUDE = ['**/node_modules/**', '**/.git/**']
  * Agent runtime 在 consumer working tree 留下的 cache／投影目錄。
  *
  * 這裡面的「測試檔」**不是這個 repo 的測試** —— `.pi/git/` 底下是 Pi 為了做 code review
- * 而 clone 的**外部 repo 全文**（例：<consumer-h> 的 `.pi/git/` 有 114 MB、
+ * 而 clone 的**外部 repo 全文**（例：<consumer-g> 的 `.pi/git/` 有 114 MB、
  * 578 支測試檔，全部屬於 `github.com/YuDefine/clade`，而該 repo 自有測試檔為 **0**）。
  * 跑它們的結果是 107 失敗 → `vp test` exit 1，而紅綠取決於「這棵樹有沒有被 Pi clone 過」。
  *
@@ -688,13 +689,39 @@ export const AGENT_CACHE_TEST_EXCLUDES = [
  *
  * clade 自己**不消費本 base**：它的 `test.include` 收窄成 `vp-tests/**\/*.vp.ts`，
  * 掃描面本來就進不到 `.pi/`。**NEVER** 拿「clade 沒事」推論 consumer 也沒事 ——
- * fleet 現況不齊一：ai-quota／<consumer-j>／<consumer-m> 已收窄 `test.include`（同樣免疫，
+ * fleet 現況不齊一：ai-quota／<consumer-i>／<consumer-l> 已收窄 `test.include`（同樣免疫，
  * 但理由跟 clade 一樣是 include 收窄，不是本 base）；<consumer-b>／<consumer-c> 則是
  * consumer 自己手寫 `test.exclude`（如 `['e2e/**', 'node_modules/**', '.nuxt/**', '.output/**']`），
  * 這正是本檔開頭警告的覆蓋語義事故現場 —— 手寫版把 `**\/.git/**` 弄丟了、`node_modules/**`
  * 也沒有 `**\/` 前綴。這兩台是 `testBase` 目前最需要落地的目標，接手要先確認它們真的換成
  * `...testBase.exclude` 展開，而不是自己再補幾條。
  */
+/**
+ * Vitest default worker cap for shared multi-session dev VMs (e.g. 32-core dev-1/dev-2).
+ * Without a cap, Vitest defaults to `cpus - 1` (~27–31 tinypool forks on 32-core VMs), which
+ * consumes ~13+ GiB RAM in seconds and triggers cgroup throttling / OOM storms (2026-12-05 incident).
+ */
+export const DEFAULT_VITEST_MAX_WORKERS = 4
+
+/**
+ * Resolves a safe `test.maxWorkers` ceiling for `testBase`:
+ *   1. Honors explicit `VITEST_MAX_WORKERS` or `CLADE_VITEST_MAX_WORKERS` positive integers.
+ *   2. Otherwise caps at `min(cpuCount, DEFAULT_VITEST_MAX_WORKERS)` (4 on ≥4-core hosts, fewer on tiny CI runners).
+ * CLI `--maxWorkers` still overrides `vite.config.ts` directly.
+ */
+export function resolveVitestMaxWorkers(
+  env: NodeJS.ProcessEnv = process.env,
+  cpuCount = cpus().length,
+): number {
+  for (const key of ['VITEST_MAX_WORKERS', 'CLADE_VITEST_MAX_WORKERS'] as const) {
+    const raw = env[key]?.trim()
+    if (raw && /^[1-9]\d*$/u.test(raw)) return Number(raw)
+  }
+  const safeCores = Number.isFinite(cpuCount) && cpuCount >= 1 ? Math.floor(cpuCount) : 1
+  return Math.min(safeCores, DEFAULT_VITEST_MAX_WORKERS)
+}
+
 export const testBase = {
   exclude: [...VITEST_DEFAULT_EXCLUDE, ...AGENT_CACHE_TEST_EXCLUDES],
+  maxWorkers: resolveVitestMaxWorkers(),
 }

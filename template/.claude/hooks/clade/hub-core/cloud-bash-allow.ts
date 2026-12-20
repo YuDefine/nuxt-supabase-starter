@@ -6,7 +6,7 @@
  * 註解），repo `.claude/settings.json` 的 allow 沒列到的指令一律停在權限框，派出的 session 沒人點就卡住。
  * settings 的 allow 本機與 cloud 共用，只在 cloud 生效的放行只能由 hook 給：外殼 `pre-bash-cloud-allow.sh`
  * 在 `CLAUDE_CODE_REMOTE` 為真時才呼叫本檔。cloud 會跑 repo 註冊的 PreToolUse hook、hook 的決定先於權限框：
- * `specs/plans/W-2026-10-13-cloud-no-permission-prompt/evidence/vm-probe-pretooluse.md`。
+ * `git show 4fd0fdedf0:specs/plans/W-2026-10-13-cloud-no-permission-prompt/evidence/vm-probe-pretooluse.md`（plan 結案時刪除）。
  *
  * 清單範圍：git 寫入與讀取、`node --test`、repo 內 `node <script>`、`pnpm` 驗證 script、`pnpm exec`／`npx` 的 JS 工具、
  * `uv run <repo>.py`、`go test`／`vet`／`build`、cloud-worker brief 的驗收慣用指令（含 `clade-gate run <gate> -- <指令>`）。

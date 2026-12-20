@@ -493,6 +493,10 @@ export interface IsaSourceConfig {
   schema: string
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 /** 最小 YAML 讀法：只取 `config.data.source[]` 的 name／resource_path／db_type／schema。 */
 export async function readIsaSources(isaPath: string): Promise<IsaSourceConfig[]> {
   // js-yaml 從 @specformula/core 的位置解析（它的依賴），consumer 不必另外宣告。
@@ -500,14 +504,19 @@ export async function readIsaSources(isaPath: string): Promise<IsaSourceConfig[]
   const { default: yaml } = (await import(pathToFileURL(resolved).href)) as {
     default: { load(s: string): unknown }
   }
-  const raw = yaml.load(readFileSync(isaPath, 'utf8')) as any
-  const list = Array.isArray(raw?.config?.data?.source) ? raw.config.data.source : []
-  return list.map((s: any, i: number) => ({
-    name: typeof s?.name === 'string' ? s.name : `source-${i}`,
-    resourcePath: String(s?.resource_path ?? ''),
-    dbType: String(s?.db_type ?? 'embedded').toLowerCase(),
-    schema: typeof s?.schema === 'string' && s.schema.trim() ? s.schema.trim() : 'public',
-  }))
+  const raw = yaml.load(readFileSync(isaPath, 'utf8'))
+  const config = isRecord(raw) && isRecord(raw.config) ? raw.config : undefined
+  const data = config && isRecord(config.data) ? config.data : undefined
+  const list: unknown[] = Array.isArray(data?.source) ? data.source : []
+  return list.map((entry: unknown, i: number) => {
+    const s = isRecord(entry) ? entry : undefined
+    return {
+      name: typeof s?.name === 'string' ? s.name : `source-${i}`,
+      resourcePath: String(s?.resource_path ?? ''),
+      dbType: String(s?.db_type ?? 'embedded').toLowerCase(),
+      schema: typeof s?.schema === 'string' && s.schema.trim() ? s.schema.trim() : 'public',
+    }
+  })
 }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))

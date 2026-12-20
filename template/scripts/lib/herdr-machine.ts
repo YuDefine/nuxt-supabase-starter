@@ -8,10 +8,12 @@
 // helper. See vendor/snippets/herdr-session-handoff/README.md § Cross-machine dispatch.
 
 import { spawn, spawnSync } from 'node:child_process'
+import { spawnHerdrSync } from './herdr-retired.ts'
 import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { availableParallelism, homedir, loadavg } from 'node:os'
 import { join, resolve } from 'node:path'
 import { isRecord, parseJson } from './json-unknown.ts'
+import { readAwayMachines } from './peer-away.ts'
 import {
   cpuBusyBetween,
   cpuUsePerCore,
@@ -24,7 +26,12 @@ import {
   parseCpuPsi,
   parseCpuStatLine,
   parseDfUsedPct,
+  parseWorkloadMemHeadroomGb,
   SATURATED_LOAD_PER_CORE,
+  workloadHeadroomShort,
+  workloadHeadroomText,
+  belowFallbackFill,
+  fallbackOutweighed,
 } from './machine-cpu.ts'
 
 /**
@@ -35,7 +42,19 @@ import {
  * Chosen per call, NEVER through a global switch: one `--complete` reads the child on the peer and
  * wakes the parent at home in the same process.
  */
-export type HerdrTarget = string | { readonly bin: string; readonly machine: string }
+export type HerdrTarget =
+  | string
+  | { readonly bin: string; readonly machine?: string; readonly backend?: HerdrBackend }
+
+/**
+ * Which session engine a pane lives in. `herdr` (0.9.5) is the default; `hc` panes are
+ * addressed `tN` locally and `<machine>/tN` across machines (`lib/hc-backend.ts` `hcAddress`).
+ */
+export type HerdrBackend = 'herdr' | 'hc'
+
+export function herdrBackendOf(target: HerdrTarget): HerdrBackend {
+  return typeof target === 'string' ? 'herdr' : (target.backend ?? 'herdr')
+}
 
 export function herdrBinOf(target: HerdrTarget): string {
   return typeof target === 'string' ? target : target.bin
@@ -48,6 +67,8 @@ export function herdrMachineOf(target: HerdrTarget): string | undefined {
 /** `machine` absent (a local record) keeps the plain binary; a peer label wraps it. */
 export function herdrOn(target: HerdrTarget, machine: string | undefined): HerdrTarget {
   const bin = herdrBinOf(target)
+  const backend = herdrBackendOf(target)
+  if (backend === 'hc') return machine ? { bin, machine, backend } : { bin, backend }
   return machine ? { bin, machine } : bin
 }
 
@@ -120,6 +141,27 @@ export function peerMachineLabels(env: NodeJS.ProcessEnv = process.env): string[
 }
 
 export const MACHINE_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
+
+/**
+ * `--machine a,b`：指名一組候選機器、在其中依負載挑（同 `--machine auto` 的 `chooseLeastLoaded`，只是候選限這幾台）。
+ * 用在「要明寫機器、又不想固定寫一台」：例如排除某台的機制還沒上線前，明寫 `dev-1,dev-2` 讓兩台依負載分。
+ * 不含逗號回 null（照單一 label／auto 處理）；有逗號時每項 MUST 是 machine label（不收 auto）、去重後至少兩台。
+ */
+export function parseMachineCandidates(raw: string): string[] | { error: string } | null {
+  if (!raw.includes(',')) return null
+  const items = raw.split(',').map((item) => item.trim())
+  const bad = items.filter((item) => item === 'auto' || !MACHINE_LABEL_PATTERN.test(item))
+  if (bad.length)
+    return {
+      error: `--machine candidate list must be comma-separated Herdr machine labels (not auto); bad item(s): ${bad.map((item) => JSON.stringify(item)).join(', ')}`,
+    }
+  const unique = [...new Set(items)]
+  if (unique.length < 2)
+    return {
+      error: `--machine candidate list needs at least two distinct machines (got ${JSON.stringify(raw)}); name one machine without a comma`,
+    }
+  return unique
+}
 
 export function sshBin(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLADE_SSH_BIN?.trim() || 'ssh'
@@ -236,14 +278,72 @@ export function knownUnreachableMachine(
   return known.line
 }
 
+/** clade 自己不發 ssh 時回的那一行（`skippedSshResult`）帶的標記：外層 ssh client 不會印它，出現＝遠端行程印的。 */
+const SKIPPED_SSH_MARK = '本行程判 Host is down，未發 ssh'
+
+/** OpenSSH 連線失敗行點名的主機（`ssh: connect to host <H> port <N>: <why>`；舊字樣沒有 port 段）；沒點名回 null。 */
+function sshConnectFailureHost(line: string): string | null {
+  return (
+    /connect to host (\S+) port \d+:/u.exec(line)?.[1] ??
+    /connect to host ([^\s:]+):/u.exec(line)?.[1] ??
+    null
+  )
+}
+
+/** `ssh -G <machine>` 解析出的 HostName（只讀本機 ssh 設定、不連線）；解析不了回 null。 */
+function resolvedSshHostname(machine: string, env: NodeJS.ProcessEnv): string | null {
+  const r = spawnSync(sshBin(env), ['-G', machine], {
+    encoding: 'utf8',
+    timeout: 5_000,
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  if (r.status !== 0) return null
+  return /^hostname (\S+)$/imu.exec(r.stdout ?? '')?.[1]?.toLowerCase() ?? null
+}
+
+/**
+ * 255 的不可達字樣講的是不是「本機 → machine」這一跳。遠端指令自己就是 ssh 時（`dev-node.ts` 的 mesh 檢查
+ * `ssh dev-2 'ssh desk true'`），內層 ssh 連不上第三台也以 255 結束、印同一句，外層照樣轉出 255——只看 exit 碼
+ * 分不出來，要看那一行點名的主機（2026-12-10 06:31Z：desk 離線，dev-2→desk 的逾時把可達的 dev-2 記成不可達，
+ * TTL 內 dev-2 其餘檢查全被短路成紅，readiness 整台拒件、自動加派連 3 輪實派 0）。
+ * - 點名的主機是這台（label、FQDN 首段、或 `ssh -G` 解析出的 HostName）→ 是這一跳。
+ * - 沒點名主機（banner exchange 逾時等）→ 判不出是哪一跳，照舊算這台。
+ * - 每一行都點名別台、或只有 clade 自己的略過行（`SKIPPED_SSH_MARK`，遠端行程印的）→ 不是這一跳：
+ *   寧可下一次探測多撞一次 ConnectTimeout，NEVER 把可達的機器記成不可達。
+ */
+export function sshUnreachableNamesHop(
+  machine: string,
+  stderr: string,
+  env: NodeJS.ProcessEnv = process.env,
+  resolveHost: (machine: string, env: NodeJS.ProcessEnv) => string | null = resolvedSshHostname,
+): boolean {
+  const hop = machine.replace(/^[^@]*@/u, '').toLowerCase()
+  let resolved: string | null | undefined
+  for (const line of stderr.split('\n')) {
+    if (!isSshUnreachableText(line) || line.includes(SKIPPED_SSH_MARK)) continue
+    const host = sshConnectFailureHost(line)?.toLowerCase()
+    if (!host) return true
+    if (host === hop || host.split('.')[0] === hop) return true
+    if (resolved === undefined) resolved = resolveHost(machine, env)
+    if (resolved && resolved === host) return true
+  }
+  return false
+}
+
 /** ssh 結果是實體不可達 → 記下這台（TTL 內 sshRun 不再發 ssh）；回傳是否記下。 */
 export function noteSshOutcome(
   machine: string,
   result: { status: number | null; stdout: string; stderr: string; spawnError?: string },
   now: number = Date.now(),
+  env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  // ssh 自己的錯誤以 255 結束；遠端指令（如 peer 上 git fetch 連不到 GitHub）印同樣字樣但 exit 碼不同，不算
-  const sshDown = result.status === 255 && isSshUnreachableText(result.stderr)
+  // ssh 自己的錯誤以 255 結束；遠端指令（如 peer 上 git fetch 連不到 GitHub）印同樣字樣但 exit 碼不同，不算。
+  // 遠端指令本身是 ssh（巢狀一跳）時 exit 碼也是 255：再看點名的主機是不是這一跳（`sshUnreachableNamesHop`）
+  const sshDown =
+    result.status === 255 &&
+    isSshUnreachableText(result.stderr) &&
+    sshUnreachableNamesHop(machine, result.stderr, env)
   // spawn 逾時而且 ssh 一個字都沒印：ConnectTimeout 沒生效的連線卡住，或慢但可達的遠端指令（兩者看不出差別）
   const silentTimeout =
     (result.status === null || /ETIMEDOUT/u.test(result.spawnError ?? '')) &&
@@ -321,12 +421,28 @@ export function peerConfigDriftNote(
   if (env.CLADE_HERDR_PEERS !== undefined) return null
   const labels = registryNodeLabels(registryPath)
   if (!labels?.includes(machine)) return null
+  // 外出（HQ away 登記簿最後一列 out）的機器是被刻意排出 peers 的，不是漂移（dev-node 的預期名單同一判法）。
+  // 放在 registry 判斷之後：consumer 沒有 registry 時不會去讀登記簿。
+  if (readAwayMachines(env).has(machine)) return null
+  // registry 標 `dispatch_excluded` 的節點可被刻意移出 herdr-peers（容忍細節見 scripts/lib/herdr-peers-tolerance.ts；
+  // 這裡只看標記、不驗清單其餘部分）；叫人 bootstrap 反而會把它寫回去，所以這條提示不報。
+  if (registryNodeDispatchExcluded(registryPath, machine)) return null
   const self = localMachineLabel(env) ?? '<本機 label>'
   return `peers 設定漂移：registry 有 ${machine}、本機 herdr-peers 沒列（不是 ${machine} 掛了）→ node scripts/dev-node.ts bootstrap ${self} 重推 herdr-peers`
 }
 
 function defaultDevNodesRegistryPath(): string {
   return resolve(import.meta.dirname, '../../../registry/dev-nodes.json')
+}
+
+function registryNodeDispatchExcluded(path: string, machine: string): boolean {
+  try {
+    const doc = parseJson(readFileSync(path, 'utf8'))
+    if (!isRecord(doc) || !Array.isArray(doc.nodes)) return false
+    return doc.nodes.some((n) => isRecord(n) && n.label === machine && Boolean(n.dispatch_excluded))
+  } catch {
+    return false
+  }
 }
 
 function registryNodeLabels(path: string): string[] | null {
@@ -352,6 +468,8 @@ export function sshRun(
     now?: number
     /** 輪詢用的 peer 查詢帶 true：共用 master 連線（`peerSshOptions`）。 */
     control?: boolean
+    /** stdout／stderr 上限（bytes）；預設 8 MiB。 */
+    maxBuffer?: number
   } = {},
 ): SshResult {
   const env = options.env ?? process.env
@@ -368,7 +486,7 @@ export function sshRun(
       encoding: 'utf8',
       input: options.input ?? '',
       timeout: options.timeout ?? 30_000,
-      maxBuffer: 8 * 1024 * 1024,
+      maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
       env,
     },
   )
@@ -378,7 +496,7 @@ export function sshRun(
     stderr: result.stderr ?? '',
     ...(result.error ? { spawnError: result.error.message } : {}),
   }
-  noteSshOutcome(machine, out, options.now)
+  noteSshOutcome(machine, out, options.now, env)
   return out
 }
 
@@ -408,7 +526,7 @@ export function sshRunAsync(
         stderr,
         ...(spawnError ? { spawnError } : {}),
       }
-      noteSshOutcome(machine, out, options.now)
+      noteSshOutcome(machine, out, options.now, env)
       resolveResult(out)
     }
     const child = spawn(
@@ -449,6 +567,11 @@ export type MachineLoad = {
   mem_some_avg60?: number
   /** `agent-workloads.slice` memory PSI `some avg10`. Absent = no such slice / unreadable: the swap-in spike exemption then does not apply. */
   workload_mem_some_avg10?: number
+  /**
+   * `agent-workloads.slice` MemoryHigh − (MemoryCurrent − reclaimable page cache `file − shmem`), GiB (negative = already past MemoryHigh). Below one worker's
+   * estimate (`WORKER_MEM_ESTIMATE_GB`) the candidate is refused like memory thrash. Absent = unreadable / MemoryHigh=max: not judged.
+   */
+  workload_mem_headroom_gb?: number
   /** `/proc/meminfo` MemAvailable, GiB. Absent = not ranked on it. */
   mem_available_gb?: number
   /** MemAvailable / MemTotal, %. Absent = probe had no MemTotal; the PSI gates then keep their old (conservative) reading. */
@@ -461,6 +584,12 @@ export type MachineLoad = {
    * The default placement refuses rather than keep a dispatch on a machine at the load cap because of it.
    */
   unreachable?: true
+  /**
+   * The registry declares this node `dispatch_fallback` (it hosts the singletons and the control plane):
+   * `chooseLeastLoaded` ranks it after every candidate in the same pressure tier while a non-fallback candidate
+   * is still under the fill line (`belowFallbackFill`); once the others are filled, load is shared by CPU. Set by `placementLoads` (dispatch-exclusion.ts), never by hand.
+   */
+  fallback?: true
 }
 
 const PROBE_MARK = '@@clade-load@@'
@@ -502,6 +631,8 @@ export function parseLoadProbe(machine: string, local: boolean, stdout: string):
   if (memSome !== null) out.mem_some_avg60 = memSome
   const sliceSome = parseCpuPsi(slicePsi, 'avg10')
   if (sliceSome !== null) out.workload_mem_some_avg10 = sliceSome
+  const headroom = parseWorkloadMemHeadroomGb(slicePsi)
+  if (headroom !== null) out.workload_mem_headroom_gb = headroom
   const available = /^MemAvailable:\s+(\d+)\s+kB/mu.exec(memPsi)
   if (available) out.mem_available_gb = Number(available[1]) / 1024 ** 2
   const total = /^MemTotal:\s+(\d+)\s+kB/mu.exec(memPsi)
@@ -539,6 +670,8 @@ export function pressureReasons(load: MachineLoad): string[] {
     why.push(`memory PSI some avg60 ${load.mem_some_avg60!.toFixed(0)}`)
   if (load.mem_available_gb !== undefined && load.mem_available_gb < MEM_AVAILABLE_FLOOR_GB)
     why.push(`MemAvailable ${load.mem_available_gb.toFixed(1)}G`)
+  if (workloadHeadroomShort(load.workload_mem_headroom_gb))
+    why.push(workloadHeadroomText(load.workload_mem_headroom_gb!))
   return why
 }
 
@@ -606,7 +739,9 @@ export function withoutFullDisk(loads: MachineLoad[]): MachineLoad[] {
  * at memory thrash; within a tier the lowest CPU use (`cpuUsePerCore`, the watch's fill measure), then this
  * machine. An unreachable peer is skipped rather than failing the dispatch.
  * `overloaded` (the caller refuses an explicit `--machine auto`; the default placement keeps it here) is memory
- * thrash (`MEM_PRESSURE_AVG60`, one more pane on a swapping machine can take it down) or load1 per core at
+ * thrash (`MEM_PRESSURE_AVG60`, one more pane on a swapping machine can take it down), `agent-workloads.slice`
+ * headroom below one worker (`workloadHeadroomShort`: the next worker pushes the slice past MemoryHigh into MemoryMax
+ * before its PSI rises; the last gate `host-memory-gate.ts` refuses a kept-local pick on it), or load1 per core at
  * `LOAD_CAP_PER_CORE` (a machine that far over stops taking work while another is under it). Below the
  * cap, load1 per core only ranks.
  */
@@ -624,13 +759,36 @@ export function chooseLeastLoaded(candidates: MachineLoad[]): {
       MEM_PRESSURE_AVG60,
       load.mem_available_pct,
       load.workload_mem_some_avg10,
-    ) || load.per_core >= LOAD_CAP_PER_CORE
+    ) ||
+    load.per_core >= LOAD_CAP_PER_CORE ||
+    workloadHeadroomShort(load.workload_mem_headroom_gb)
   // 0 = under both pressure lines, 1 = over a ranking-only line, 2 = over the memory hard limit or the load cap
   const tier = (load: MachineLoad & { per_core: number }) =>
     refused(load) ? 2 : pressureReasons(load).length > 0 ? 1 : 0
+  // 回落節點只在還有「未填滿的非回落機器、且在最好那層」時排後；非回落機器都填到線（`belowFallbackFill`）就照 CPU 分攤
+  const demote = measured.some((l) => l.fallback !== true && tier(l) === 0 && belowFallbackFill(l))
+  // per_core 是探測時定的每核負載（有的夾具只有它沒有 load1／cores），相對比較讀它
+  const perCoreView = (l: MachineLoad & { per_core: number }) => ({
+    load1: l.per_core,
+    cores: 1,
+    cpu_busy_pct: l.cpu_busy_pct,
+  })
+  // 非回落機器都填到線後仍相對比較：回落機器同層內比任一非回落機器重（`fallbackOutweighed`）就繼續排後，不讓 CPU 封頂的讀值把超載的回落機器排前
+  const back = (l: MachineLoad & { per_core: number }) =>
+    l.fallback === true &&
+    (demote ||
+      fallbackOutweighed(
+        { m: perCoreView(l) },
+        measured
+          .filter((o) => o.fallback !== true && tier(o) === tier(l))
+          .map((o) => ({ m: perCoreView(o) })),
+      ))
+      ? 1
+      : 0
   const chosen = measured.toSorted(
     (a, b) =>
       tier(a) - tier(b) ||
+      back(a) - back(b) ||
       cpuUsePerCore(a)! - cpuUsePerCore(b)! ||
       Number(b.local) - Number(a.local),
   )[0]
@@ -710,7 +868,7 @@ export function readMachinePanesAndAgents(
   timeout = 15_000,
 ): { panes: unknown[]; agents: unknown[] } | { error: 'pane list failed' | 'agent list failed' } {
   const list = (what: 'pane' | 'agent'): unknown[] | null => {
-    const result = spawnSync(herdrBin, [...herdrLeadingArgs(machine), what, 'list'], {
+    const result = spawnHerdrSync(herdrBin, [...herdrLeadingArgs(machine), what, 'list'], {
       encoding: 'utf8',
       timeout,
       maxBuffer: 4 * 1024 * 1024,

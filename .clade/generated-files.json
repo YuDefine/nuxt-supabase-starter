@@ -2,6 +2,46 @@
   "schema": 1,
   "generated": [
     {
+      "id": "impeccable-upstream-c3ea1c79",
+      "paths": [
+        "template/.claude/skills/impeccable/scripts/detector/detect-antipatterns-browser.js",
+        "template/.claude/skills/impeccable/scripts/detector/rules/checks.mjs",
+        "template/.claude/skills/impeccable/scripts/live-browser.js"
+      ],
+      "evidence": {
+        "kind": "regenerate",
+        "command": [
+          "bash",
+          "-c",
+          "# Pre-declared on main before PR #83 restores physical dir template/.claude/skills/impeccable/ at pbakaus/impeccable@c3ea1c79 (oa-batches reads .clade/generated-files.json from base origin/main only; root .claude/skills/impeccable is v4.0.4 and intentionally excluded).\nset -euo pipefail; ref=c3ea1c79f53a6702db581e81c45c599aeb5e25e6; base=https://raw.githubusercontent.com/pbakaus/impeccable/$ref/.agents/skills/impeccable/scripts; dest=template/.claude/skills/impeccable/scripts; for p in detector/detect-antipatterns-browser.js detector/rules/checks.mjs live-browser.js; do curl -q -fsSL --retry 3 --max-time 120 --create-dirs \"$base/$p\" -o \"$dest/$p\"; done"
+        ]
+      }
+    },
+    {
+      "id": "clade-projection.template-.agents-skills-commit-scripts-claude-review-safe.sh",
+      "paths": [
+        "template/.agents/skills/commit/scripts/claude-review-safe.sh"
+      ],
+      "evidence": {
+        "kind": "projection",
+        "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
+        "clade_version": "1.13.123",
+        "sha256": "037dac7195f4ee12a11f2923bde69bf41b760dfbc3f6c02823cfe88df539d481"
+      }
+    },
+    {
+      "id": "clade-projection.template-.agents-skills-commit-scripts-lib-review-common.sh",
+      "paths": [
+        "template/.agents/skills/commit/scripts/lib/review-common.sh"
+      ],
+      "evidence": {
+        "kind": "projection",
+        "source": ".agents/skills/commit/scripts/lib/review-common.sh",
+        "clade_version": "1.13.123",
+        "sha256": "ff3548d43ab6de1080333263516671a3fd631f145e597d476eb7631767dc05b3"
+      }
+    },
+    {
       "id": "clade-projection.template-.claude-scripts-claude-review-safe.sh",
       "paths": [
         "template/.claude/scripts/claude-review-safe.sh"
@@ -9,8 +49,8 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
-        "clade_version": "1.13.110",
-        "sha256": "1eb40d5b5fe6b18a6d1d152e4551076f59556610d055e4f92822673f1eddc3c0"
+        "clade_version": "1.13.123",
+        "sha256": "037dac7195f4ee12a11f2923bde69bf41b760dfbc3f6c02823cfe88df539d481"
       }
     },
     {
@@ -21,56 +61,8 @@
       "evidence": {
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/lib/review-common.sh",
-        "clade_version": "1.13.110",
-        "sha256": "47d863f9fe0506c6550d3ff7c9828c6457c667ac09befd7c584af30cf1f671e5"
-      }
-    },
-    {
-      "id": "clade-projection.template-.claude-skills-clade-session-work-rules-agent-routing.routing-table.md",
-      "paths": [
-        "template/.claude/skills/clade-session-work/rules/agent-routing.routing-table.md"
-      ],
-      "evidence": {
-        "kind": "projection",
-        "source": ".agents/skills/clade-session-work/rules/agent-routing.routing-table.md",
-        "clade_version": "1.13.110",
-        "sha256": "55f6c372c15a141f5a597ead45f25d22b997d1254962aa8796d6efdbada80f14"
-      }
-    },
-    {
-      "id": "clade-projection.template-.claude-skills-commit-gates.md",
-      "paths": [
-        "template/.claude/skills/commit/gates.md"
-      ],
-      "evidence": {
-        "kind": "projection",
-        "source": ".agents/skills/commit/gates.md",
-        "clade_version": "1.13.110",
-        "sha256": "595cb425280f18a1668e90a3157e509931c8163017e13402102b378717c62e3c"
-      }
-    },
-    {
-      "id": "clade-projection.template-.claude-skills-commit-scripts-claude-review-safe.sh",
-      "paths": [
-        "template/.claude/skills/commit/scripts/claude-review-safe.sh"
-      ],
-      "evidence": {
-        "kind": "projection",
-        "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
-        "clade_version": "1.13.110",
-        "sha256": "1eb40d5b5fe6b18a6d1d152e4551076f59556610d055e4f92822673f1eddc3c0"
-      }
-    },
-    {
-      "id": "clade-projection.template-.claude-skills-commit-scripts-lib-review-common.sh",
-      "paths": [
-        "template/.claude/skills/commit/scripts/lib/review-common.sh"
-      ],
-      "evidence": {
-        "kind": "projection",
-        "source": ".agents/skills/commit/scripts/lib/review-common.sh",
-        "clade_version": "1.13.110",
-        "sha256": "47d863f9fe0506c6550d3ff7c9828c6457c667ac09befd7c584af30cf1f671e5"
+        "clade_version": "1.13.123",
+        "sha256": "ff3548d43ab6de1080333263516671a3fd631f145e597d476eb7631767dc05b3"
       }
     }
   ]

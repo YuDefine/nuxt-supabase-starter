@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-/* eslint-disable no-console */
-/* oxlint-disable no-console */
+/* eslint-disable no-console -- CLI 腳本需輸出終端狀態與 JSON 結果 */
+/* oxlint-disable no-console -- CLI 腳本需輸出終端狀態與 JSON 結果 */
 
 /**
  * /commit Step 6-A 發版序列中途失敗時，判定要從哪一步接著做。

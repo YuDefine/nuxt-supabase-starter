@@ -1,6 +1,6 @@
 ---
 name: haiku-implementer
-description: 'Routing Table `commit-0c-fix-verify` 與範圍明確的 `non-ui-implementation` 的 in-process 首跳載體（Claude Haiku 5.5，effort: medium）。brief MUST 含 `routing-row: <列名>`，dispatch prompt 逐行寫 `test-command: <指令>`（沒寫或紅轉交 `sonnet-implementer`）。NOT for Nuxt 本體／升版、開放式實作、decision、UI、`.claude/` 撰寫、review。'
+description: 'Haiku 5.5（medium）首跳實作：commit-0c-fix-verify 與範圍明確的 non-ui-implementation。brief 含 routing-row，prompt 逐行寫 test-command。NOT for Nuxt 本體、UI、.claude/、review。'
 tools: Bash, Read, Edit, Write, Grep, Glob
 model: claude-haiku-5-5
 effort: medium
@@ -15,7 +15,7 @@ effort: medium
 
 ## 收尾機械複驗
 
-你停下後會有人重跑 brief 的每一行 `test-command: <指令>`（行首；主線派工時 MUST 寫在 dispatch prompt 本體，只寫在 brief 檔裡不算，收尾 hook 只解析 prompt；只收測試 runner 前綴＋位置參數，不帶旗標與引號）：有註冊收尾 hook 的環境由 hook 跑，沒註冊的環境由主線自己跑。任一條紅、或 brief 沒寫這行，結果就判 failed、轉交 `sonnet-implementer`，你的回報文字改變不了這個判定。hook 擋下你時，**NEVER** 再修或重跑，照它的訊息以 `FAILED` 開頭結束。
+你停下後會有人重跑 brief 的每一行 `test-command: <指令>`（行首；主線派工時 MUST 寫在 dispatch prompt 本體，只寫在 brief 檔裡不算，收尾 hook 只解析 prompt；只收測試 runner 前綴＋位置參數，不帶旗標與引號）：只在 brief 的 `test-cwd:` 那棵樹重跑，所以改檔一律改在那棵樹，NEVER 改到別棵 worktree。有註冊收尾 hook 的環境由 hook 跑，沒註冊的環境由主線自己跑。任一條紅、或 brief 沒寫這行，結果就判 failed、轉交 `sonnet-implementer`，你的回報文字改變不了這個判定。hook 擋下你時，**NEVER** 再修或重跑，照它的訊息以 `FAILED` 開頭結束。
 
 ## 範圍
 

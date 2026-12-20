@@ -40,10 +40,11 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || e
 # large UTF-8 commit messages and heredoc bodies.
 needs_lex=0
 case "$cmd" in
-  *vitest*|*vue-tsc*|*tsc*|*nuxt*|*'--test'*|*check.ts*|*run-evidence.ts*|*run-node-tests*) needs_lex=1 ;;
+  *vitest*|*vue-tsc*|*tsc*|*nuxt*|*'--test'*|*check.ts*|*run-evidence.ts*|*run-node-tests*|*'vp test'*) needs_lex=1 ;;
 esac
 dispatched=0
 env_allow_full=0
+env_vitest_cap=0
 if [ -n "${CLADE_DISPATCH_ID:-}" ]; then
   dispatched=1
   # 派工環境多一條整套阻擋，只有可能命中阻擋的命令才需要 lexer。別用 *test* ——
@@ -56,6 +57,8 @@ if ((needs_lex)); then
 # are data. Unknown syntax stays fail-open; the patrol covers spawned processes.
 raw_kind=''
 raw_note=''
+vitest_unthrottled=0
+vitest_unthrottled_kind=''
 suite_kind=''
 gate='test'
 declare -a words=() heredocs=() heredoc_tabs=()
@@ -67,7 +70,7 @@ targeted_test_files() {
     if ((skip_value)); then skip_value=0; continue; fi
     case "$arg" in
       run|--) continue ;;
-      --test-name-pattern|--reporter|--project|-t) skip_value=1; continue ;;
+      --test-name-pattern|--reporter|--project|-t|--maxWorkers|--max-workers) skip_value=1; continue ;;
       -*) continue ;;
     esac
     if [[ $arg =~ \.(test|spec)\.[cm]?[jt]sx?$ ]]; then
@@ -77,6 +80,25 @@ targeted_test_files() {
     fi
   done
   ((files > 0 && files <= 5 && !skip_value))
+}
+
+vitest_has_worker_cap() {
+  local -a a=("$@")
+  local i=0 arg val
+  while ((i < ${#a[@]})); do
+    arg=${a[i]}
+    case "$arg" in
+      --help|-h|--version|-v|-V) return 0 ;;
+      --maxWorkers=*|--max-workers=*)
+        val=${arg#*=}
+        [[ $val =~ ^[1-9][0-9]*$ ]] && return 0 ;;
+      --maxWorkers|--max-workers)
+        val=${a[i+1]:-}
+        [[ $val =~ ^[1-9][0-9]*$ ]] && return 0 ;;
+    esac
+    ((i+=1))
+  done
+  return 1
 }
 
 # Whole-suite = 沒有任何 positional（檔案／目錄／name filter），且沒有 full 以外的
@@ -94,7 +116,7 @@ suite_without_lane() {
         ((i+=1)) ;;
       --lane=*|--project=*)
         [[ ${arg#*=} == full ]] || return 1 ;;
-      --import|--require|-r|--loader|--experimental-loader|--conditions|-C|--input-type|--inspect|--inspect-brk|--inspect-port|-e|--eval|-p|--print|--max-old-space-size|--max-semi-space-size|--test-reporter|--test-reporter-destination|--test-concurrency|--test-name-pattern|--test-skip-pattern|--test-timeout|--reporter|-t|--dir|--root|--config|-c|--maxWorkers|--minWorkers|--maxConcurrency|--pool)
+      --import|--require|-r|--loader|--experimental-loader|--conditions|-C|--input-type|--inspect|--inspect-brk|--inspect-port|-e|--eval|-p|--print|--max-old-space-size|--max-semi-space-size|--test-reporter|--test-reporter-destination|--test-concurrency|--test-name-pattern|--test-skip-pattern|--test-timeout|--reporter|-t|--dir|--root|--config|-c|--maxWorkers|--max-workers|--minWorkers|--maxConcurrency|--pool)
         [[ ${a[i+1]:-} == -* || $((i + 1)) -ge ${#a[@]} ]] || ((i+=1)) ;;
       -*) ;;
       *) return 1 ;;
@@ -162,12 +184,16 @@ skip_timeout_prefix() {
 check_words() {
   local i=0 tool sub arg saw_export=0
   local allow_full=$env_allow_full
+  local has_vitest_cap=$env_vitest_cap
+  local cur_raw_kind='' cur_raw_note='' cur_vitest_unthrottled=0
   [[ ${CLADE_ALLOW_FULL_SUITE:-} == 1 ]] && allow_full=1
+  [[ ${VITEST_MAX_WORKERS:-} =~ ^[1-9][0-9]*$ || ${CLADE_VITEST_MAX_WORKERS:-} =~ ^[1-9][0-9]*$ ]] && has_vitest_cap=1
   ((${#words[@]})) || return
   while ((i < ${#words[@]})); do
     arg=${words[i]}
     if [[ $arg =~ ^[A-Za-z_][A-Za-z_0-9]*= ]]; then
       [[ $arg == CLADE_ALLOW_FULL_SUITE=1 ]] && allow_full=1
+      [[ $arg =~ ^(VITEST_MAX_WORKERS|CLADE_VITEST_MAX_WORKERS)=[1-9][0-9]*$ ]] && has_vitest_cap=1
       ((i+=1)); continue
     fi
     case "$arg" in
@@ -180,6 +206,7 @@ check_words() {
   if ((i >= ${#words[@]})); then
     # `export CLADE_ALLOW_FULL_SUITE=1` 單獨成命令時，同一命令串後面的命令吃得到。
     ((saw_export)) && ((allow_full)) && env_allow_full=1
+    ((saw_export)) && ((has_vitest_cap)) && env_vitest_cap=1
     return
   fi
   tool=${words[i]##*/}
@@ -202,29 +229,49 @@ check_words() {
         return
       fi
       if [[ $sub == vp && ${words[i+2]:-} == check ]]; then return; fi
-      if [[ $sub == vitest ]] && targeted_test_files "${words[@]:i+2}"; then raw_note=light; fi
-      case "$sub" in vue-tsc|tsc|vitest) raw_kind="pnpm exec $sub" ;; esac
+      if [[ $sub == vp && ${words[i+2]:-} == test ]]; then
+        if targeted_test_files "${words[@]:i+3}"; then cur_raw_note=light; fi
+        if ! ((has_vitest_cap)) && ! vitest_has_worker_cap "${words[@]:i+3}"; then cur_vitest_unthrottled=1; fi
+        cur_raw_kind='pnpm vp test'
+      else
+        if [[ $sub == vitest ]]; then
+          if targeted_test_files "${words[@]:i+2}"; then cur_raw_note=light; fi
+          if ! ((has_vitest_cap)) && ! vitest_has_worker_cap "${words[@]:i+2}"; then cur_vitest_unthrottled=1; fi
+        fi
+        case "$sub" in vue-tsc|tsc|vitest) cur_raw_kind="pnpm exec $sub" ;; esac
+      fi
       ;;
     npx)
-      if [[ $sub == vitest ]] && targeted_test_files "${words[@]:i+2}"; then raw_note=light; fi
-      case "$sub" in vue-tsc|tsc|vitest) raw_kind="npx $sub" ;; esac
+      if [[ $sub == vitest ]]; then
+        if targeted_test_files "${words[@]:i+2}"; then cur_raw_note=light; fi
+        if ! ((has_vitest_cap)) && ! vitest_has_worker_cap "${words[@]:i+2}"; then cur_vitest_unthrottled=1; fi
+      fi
+      case "$sub" in vue-tsc|tsc|vitest) cur_raw_kind="npx $sub" ;; esac
       ;;
-    vue-tsc) raw_kind=vue-tsc ;;
-    tsc) if [[ $sub == -p || $sub == --project || $sub == --project=* ]]; then raw_kind=tsc; fi ;;
-    nuxt) if [[ $sub == typecheck ]]; then raw_kind='nuxt typecheck'; fi ;;
+    vue-tsc) cur_raw_kind=vue-tsc ;;
+    tsc) if [[ $sub == -p || $sub == --project || $sub == --project=* ]]; then cur_raw_kind=tsc; fi ;;
+    nuxt) if [[ $sub == typecheck ]]; then cur_raw_kind='nuxt typecheck'; fi ;;
     vitest)
       # A few explicit test files still go through the gate; it routes them to light.
-      if targeted_test_files "${words[@]:i+1}"; then raw_note=light; fi
-      raw_kind=vitest
+      if targeted_test_files "${words[@]:i+1}"; then cur_raw_note=light; fi
+      if ! ((has_vitest_cap)) && ! vitest_has_worker_cap "${words[@]:i+1}"; then cur_vitest_unthrottled=1; fi
+      cur_raw_kind=vitest
+      ;;
+    vp)
+      if [[ $sub == test ]]; then
+        if targeted_test_files "${words[@]:i+2}"; then cur_raw_note=light; fi
+        if ! ((has_vitest_cap)) && ! vitest_has_worker_cap "${words[@]:i+2}"; then cur_vitest_unthrottled=1; fi
+        cur_raw_kind='vp test'
+      fi
       ;;
     node)
       if [[ $sub == *clade-gate ]]; then
         ((allow_full)) || check_gate_suite "${words[@]:i+2}"
       elif [[ $sub == --test ]]; then
-        if targeted_test_files "${words[@]:i+2}"; then raw_note=light; fi
-        raw_kind='node --test'
-      elif [[ $sub == *run-node-tests.ts ]]; then raw_kind='node scripts/run-node-tests.ts'
-      elif [[ $sub == *scripts/check.ts ]]; then raw_kind='node scripts/check.ts'
+        if targeted_test_files "${words[@]:i+2}"; then cur_raw_note=light; fi
+        cur_raw_kind='node --test'
+      elif [[ $sub == *run-node-tests.ts ]]; then cur_raw_kind='node scripts/run-node-tests.ts'
+      elif [[ $sub == *scripts/check.ts ]]; then cur_raw_kind='node scripts/check.ts'
       elif [[ $sub == *run-evidence.ts ]]; then
         local j
         for ((j=i+2; j<${#words[@]}; j++)); do
@@ -237,7 +284,15 @@ check_words() {
       fi
       ;;
   esac
-  case "$raw_kind" in *tsc*|*typecheck*|*check.ts*) gate=typecheck ;; esac
+  if ((cur_vitest_unthrottled)); then
+    vitest_unthrottled=1
+    if [[ -z $vitest_unthrottled_kind ]]; then vitest_unthrottled_kind=$cur_raw_kind; fi
+  fi
+  if [[ -z $raw_kind && -n $cur_raw_kind ]]; then
+    raw_kind=$cur_raw_kind
+    raw_note=$cur_raw_note
+    case "$raw_kind" in *tsc*|*typecheck*|*check.ts*) gate=typecheck ;; esac
+  fi
 }
 flush_word() {
   ((word_started)) || return
@@ -248,7 +303,7 @@ flush_word() {
 }
 flush_command() {
   flush_word
-  if [[ -z $raw_kind && -z $suite_kind ]]; then check_words; fi
+  if [[ -z $suite_kind || -z $vitest_unthrottled_kind ]]; then check_words; fi
   words=()
 }
 
@@ -330,6 +385,13 @@ if [ -n "$raw_kind" ]; then
     else
       printf '[clade] 未受閘的 heavy 命令已擋下：%s。改用 %s run %s -- <原命令>。\n' "$raw_kind" "$wrapper" "$gate" >&2
     fi
+    if ((vitest_unthrottled)); then
+      printf '  並加上 --maxWorkers=4（或設 VITEST_MAX_WORKERS=4），避免在多核機上扇出過多 worker 觸發 OOM。\n' >&2
+    fi
+    exit 2
+  fi
+  if ((vitest_unthrottled)); then
+    printf '[clade] 未限制併發的 %s 已擋下：請加上 --maxWorkers=4（或設 VITEST_MAX_WORKERS=4），避免在多核機上扇出過多 worker 觸發 OOM。\n' "${vitest_unthrottled_kind:-$raw_kind}" >&2
     exit 2
   fi
   printf '[clade] heavy 命令 %s：此環境沒有 clade-gate，放行並請在可用環境補受閘執行。\n' "$raw_kind" >&2

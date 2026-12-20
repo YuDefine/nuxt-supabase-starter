@@ -59,6 +59,9 @@ drop_known_projection_hits() {
     case "$line" in
       "$target/scripts/pre-commit/consumer-root.sh:7:# consumer root ≠ git toplevel 的 consumer（monorepo 子目錄，如 nuxt-supabase-starter 的 \`template/\`）：") ;;
       "$target/scripts/pre-commit/runner.sh:41:# consumer root ≠ toplevel（nuxt-supabase-starter 的 template/）時，toplevel 是 monorepo 根，") ;;
+      # clade 投影 scripts/deploy-trigger-check.ts（v1.13.119 帶進）的 JSDoc 舉例同樣寫了字面 repo 名；
+      # 同上只放行這一行逐字內容，根治在 clade 來源。
+      "$target/scripts/deploy-trigger-check.ts:1763: * consumer 根（consumers.local 那一列）可以是 repo 的子目錄（nuxt-supabase-starter 的 \`template/\`）：") ;;
       *) printf '%s\n' "$line" ;;
     esac
   done

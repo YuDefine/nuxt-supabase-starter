@@ -46,18 +46,11 @@ URL 是正確的。
 | 瀏覽器 → service | 對外域名 | `runtimeConfig.public` |
 | 產生 storage 對外 URL 的固定 base | 對外域名，**獨立變數** | resolve 時 |
 
-```ts
-// nuxt.config.ts —— fallback 落在寫死的對外域名上
-supabaseStorageUrl:
-  process.env.NUXT_PUBLIC_SUPABASE_STORAGE_URL || 'https://<對外域名>',
-```
+例：`nuxt.config.ts` 的 `supabaseStorageUrl: process.env.NUXT_PUBLIC_SUPABASE_STORAGE_URL || 'https://<對外域名>'`——fallback 落在寫死的對外域名上。
 
 **NEVER** 把對外 URL base 的 fallback 串回 server 端變數：
 
-```ts
-// ❌ 每一個這樣的式子都是形態 2 的火藥
-const base = process.env.NUXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
-```
+❌ 例：`process.env.NUXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL`——每一個這樣的式子都是形態 2 的火藥。
 
 合格的判準是**失效方向**：漏設環境變數時，寫死對外域名的版本會「用了預設的正確值」，
 串回 server 端變數的版本會「安靜地把內網 host 寫進 DB」——後者改回設定不會修好既有列，
@@ -77,10 +70,7 @@ const base = process.env.NUXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
 
 在**跑 app 的那台機器上**：
 
-```bash
-node scripts/service-url-locality-audit.ts --runtime \
-  --env-file /etc/<app>/*.env --lan-probe http://<lan-ip>:<port>/rest/v1/
-```
+`node scripts/service-url-locality-audit.ts --runtime --env-file /etc/<app>/*.env --lan-probe http://<lan-ip>:<port>/rest/v1/`
 
 `OFF_LAN` = server 端 URL 解析到公網而本機身處 LAN。改完之後 **MUST** 用實測數字確認
 （例：`/api/health` 的 DB 段延遲前後對比），**NEVER** 只憑「設定改了」宣告修好。

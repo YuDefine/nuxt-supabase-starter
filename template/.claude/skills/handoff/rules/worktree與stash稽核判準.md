@@ -79,7 +79,7 @@ audit 寫進 HANDOFF.md 時每條 wt 後綴 `(mergeBackSafety: <landable|ptb-rec
 
 ### 3.2 Stash audit
 
-讀同一次 handoff-scan 輸出的 `worktreeStash.raw.stashes[]`（script 內部代跑 `stash-reconcile.ts --include-all --json`，並對 `stash-meta-*.json` sidecar（`.clade/stash/`，舊落點 `.spectra/`）做雙向比對）。
+讀同一次 handoff-scan 輸出的 `worktreeStash.raw.stashes[]`（script 內部代跑 `stash-reconcile.ts --include-all --json`，並對 `stash-meta-*.json` sidecar（`.clade/stash/`）做雙向比對）。
 
 對 `raw.stashes[*]` **每一筆**寫入 audit 段（不過濾 archived-only 或 stale>7d；user 要求「所有 stash 都有狀況與下一步建議」）：
 - ref（`stash@{N}`）

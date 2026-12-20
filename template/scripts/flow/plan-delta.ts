@@ -53,7 +53,7 @@ export function parseDeltaTable(text: string): TruthDelta[] {
     rows.push({
       id: cells[0],
       action: cells[1] as DeltaAction,
-      unit: cells[2],
+      unit: normalizeDeltaUnit(cells[2]),
       reason: cells[3],
       state: DELTA_STATES.has(cells[4] as DeltaState) ? (cells[4] as DeltaState) : 'proposed',
     })
@@ -87,7 +87,7 @@ export function parseTruthDeltaFile(markdown: string): TruthDelta[] {
     rows.push({
       id: kept?.groups?.id ?? `T${rows.length + 1}`,
       action: cells[0] as DeltaAction,
-      unit: cells[1],
+      unit: normalizeDeltaUnit(cells[1]),
       reason: kept?.groups?.rest || cells[2] || cells[3],
       state: 'applied',
       ...(cells[3].startsWith(MIGRATED_REASON_PREFIX) ? { migrated: true } : {}),
@@ -109,6 +109,7 @@ export const WORK_KINDS = [
   'refactor',
   'bug-covered',
   'acceptance-gap',
+  'other',
 ] as const
 export type WorkKind = (typeof WORK_KINDS)[number]
 
@@ -140,6 +141,38 @@ export interface RegressionAnchor {
   /** repo-relative truth feature 路徑。 */
   feature: string
   title: string
+}
+
+/**
+ * delta 路徑 → repo 相對的 posix 寫法：收掉 `.`、空段（`//`、開頭的 `/`＝repo 根，與 `join(root, path)`
+ * 同義）與 `..`。解析到 repo 外的路徑保留 `../` 開頭，由 `isDeltaPathOutsideRepo` 判、gate 拒收。
+ * 本層不 import：不用 `node:path`，自己做段落正規化。
+ */
+export function normalizeDeltaPath(path: string): string {
+  const out: string[] = []
+  for (const seg of path.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
+    else out.push(seg)
+  }
+  return out.join('/')
+}
+
+export function isDeltaPathOutsideRepo(unit: string): boolean {
+  const [path] = splitDeltaUnit(unit)
+  return path === '..' || path.startsWith('../')
+}
+
+/**
+ * 解析 delta 時正規化一次 unit 的路徑段，readiness、close、錨點、owner 分節全部讀同一個值，
+ * 不再各自處理寫法。路徑已是正規寫法時原樣回傳（不改動既有表格文字）。
+ */
+export function normalizeDeltaUnit(unit: string): string {
+  const [path, rest] = splitDeltaUnit(unit)
+  if (!path) return unit
+  const norm = normalizeDeltaPath(path)
+  if (norm === path) return unit
+  return unit.includes('->') ? `\`${norm}\` -> ${rest}` : `\`${norm}\``
 }
 
 /** unit 欄 → `[路徑, 單元]`，兩邊去掉反引號。沒有 `->` 時單元為空字串。 */
@@ -179,19 +212,22 @@ export function regressionAnchors(deltas: readonly TruthDelta[]): RegressionAnch
 }
 
 /**
- * 要求集：`full` 是現行完整 readiness（spec、plan acceptance、驗收指令…），`regression` 只要迴歸錨點。
+ * 要求集：`full` 是現行完整 readiness（spec、plan acceptance、驗收指令…），`regression` 只要迴歸錨點，
+ * `minimal` 見 `specs/truth/work-lifecycle.md` § Work kind。
  *
+ * - `other` → `minimal`
  * - `bug-covered` → `regression`
  * - `refactor` → 每一列錨點都是 NOOP（行為已被既有 scenario 釘住）時 `regression`；有任何 ADD 錨點
  *   （要新寫 scenario）或沒有錨點時 `full`（Charles 拍板）
  * - 其餘（含 `acceptance-gap`）與未宣告 → `full`
  */
-export type RequirementSet = 'full' | 'regression'
+export type RequirementSet = 'full' | 'regression' | 'minimal'
 
 export function requirementSet(
   kind: WorkKind | null,
   anchors: readonly RegressionAnchor[],
 ): RequirementSet {
+  if (kind === 'other') return 'minimal'
   if (kind === 'bug-covered') return 'regression'
   if (kind === 'refactor' && anchors.length > 0 && anchors.every((a) => a.action === 'NOOP')) {
     return 'regression'

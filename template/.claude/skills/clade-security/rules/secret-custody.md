@@ -13,6 +13,8 @@ when: "有 secret、token、credential 的值到你手上時"
 一個 secret 值以**任何**形式到你手上：user 在對話裡貼給你、你從某個系統讀出來、rotate 動作產生新值、
 或你在排查時從 API 回應拿到。不限 secret 種類（webhook secret / API token / DB 密碼 / 私鑰）。
 
+偵測：`capabilities/core/hooks/secret-shape-reminder.ts` 在使用者訊息與 Bash 輸出出現高訊號 secret 形狀時注入提醒（只提醒，不代寫）。
+
 ## 你的動作是（不是「你可以考慮」）
 
 1. **寫進保管處。** 找出該 secret 在本 repo 的指定保管處（見下節），把值寫進去。
@@ -45,18 +47,18 @@ when: "有 secret、token、credential 的值到你手上時"
 - ❌「要我做什麼請直接說」（值已經在手上，動作已由本規約定義，沒有要問的）
 - ❌ 只建議 rotate 就結束 —— rotate 是**額外**動作，不取代保管
 
+## 缺憑證先走取值路徑再問人
+
+需要某個憑證、手上沒有值時，**MUST** 先走完取值路徑再開口：① 引用該憑證的規則與 `HANDOFF.md`／`docs/` 已登記的 block id；② 上節 `notion-hub.ts resolve` 給的 Secret 頁連結，UI 才取得的 block 連結用 agent-browser（帶既有 profile）開頁；③ 值取到只進環境變數（`ntn-cookbook.md` § 讀 Secret）。三步都查不到才問 Charles，且一次列齊要哪幾個。`pre-bash-notion-secret-read-gate.sh` 擋下整頁讀取時 stderr 會直接印這條路徑。
+Charles 原話（2026-10-26／2026-11-01，corr c-0de07196，重講 4 次、規則後再犯 3 次）：「Notion 不是有 secret 頁嗎 還是那個 token 權限不夠? 你可以開 agent browser」「先看 notion, 沒有才 agent browser並確保這次要記錄 Notion」；另「為何不斷要我登入我登入三次了」（2026-11-03，c-c995fbfb：登入取得的長期 key 存 Notion，不要每次重登）。
+
 ## 「執行者是 <人名>」「user-only」的前提失效條款
 
 規約裡出現「執行者是 <人名>」「X 為 user-only」時，**MUST** 先判它的**前提**（值只在人手上、agent 取不到）是否還成立。
 
 **值一旦交到你手上，該前提消失，那條句子隨之失效** —— 改由你執行並回報。
 
-撰寫這類句子時（見 [[rule-authoring]]）**MUST** 把前提寫出來：
-
-```markdown
-- 執行者是 <人名> —— **前提**：值只在他手上，agent 取不到。
-  **值一旦交給 agent，本條失效**，改由 agent 執行並回報。
-```
+撰寫這類句子時（見 [[rule-authoring]]）**MUST** 把前提寫出來，例：「執行者是 <人名> —— **前提**：值只在他手上，agent 取不到。**值一旦交給 agent，本條失效**，改由 agent 執行並回報。」
 
 ## 保管紀錄本身要能被取回
 

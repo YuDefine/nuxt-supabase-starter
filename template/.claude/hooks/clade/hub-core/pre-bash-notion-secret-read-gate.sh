@@ -191,7 +191,10 @@ fi
   printf '⛔ notion-secret-read-gate：這條指令會整頁讀取 Notion Secret 頁或其子區塊（%s），值會印進 transcript。\n' "$shape"
   printf '%s\n' '正路（notion-hub references/ntn-cookbook.md § 讀 Secret）：只用「指定 block id → jq 取值 → export」，不列 children、不印區塊內容：'
   printf '%s\n' '  export X="$(timeout 30 ntn api "/v1/blocks/<block-id>" < /dev/null | jq -r '"'"'.[.type].rich_text | map(.plain_text) | join("")'"'"')"'
-  printf '%s\n' 'block id 不知道 → NEVER 列 children 找；向 Charles 要該區塊的「Copy link to block」連結（# 後 32 碼）。'
+  printf '%s\n' '缺憑證先走這條取值路徑，走完才准問人（Charles：「先看 notion, 沒有才 agent browser」「Notion 不是有 secret 頁嗎」）：'
+  printf '%s\n' '  1. 已登記的 block id 直接用：grep -rn "block" 引用該憑證的規則（例 cf-cli rules/安裝與認證判準.md Rule 2）與 HANDOFF.md／docs/；'
+  printf '%s\n' '  2. Secret 頁連結：node ~/offline/clade/vendor/scripts/lib/notion-hub.ts resolve --consumer-path .（secrets.repoUrl／secrets.orgUrl）；要在 UI 才取得的 block 連結改用 agent-browser（登入站，帶既有 profile）開該頁，不是請 Charles 登入；'
+  printf '%s\n' '  3. 以上都查不到才向 Charles 要該區塊「Copy link to block」連結（# 後 32 碼，一次列齊要哪幾個），拿到後登記進引用它的規則。NEVER 列 children 找 id。'
   printf '%s\n' '誤擋（commit 訊息／grep 同時寫了 Secret 頁 id 與 children）→ 訊息改用 Write 落檔再 -F，或不寫 id。'
 } >&2
 exit 2

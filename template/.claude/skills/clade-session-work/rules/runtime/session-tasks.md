@@ -52,7 +52,7 @@ new session`）。
 **launcher profile 是兜底上限，不是切點建議**（native launcher profile 由 Charles 2026-08-06 round 27 拍板；
 ccg profile 由 2026-08-31 的 auto-compact 實測收斂；ccx 同日退役，不再接受新 session）。它們的正當性**不**來自「官方建議這個數字」——
 官方不建議任何數字——而來自「predicate 全沒觸發時仍需要一條 hard stop」。**NEVER** 把 profile 讀成「跑到這裡就該切」，
-那會讓上表第五列（該續跑的那列）永遠輪不到。
+那會讓上表「深在同一個複雜問題中、history 有價值」的續跑列永遠輪不到。
 
 > **NEVER** 拿社群單一來源的數字推翻 user 拍板的門檻——一個曾據此提出的 300k→200k 下修提案，
 > 查證後理由整條不成立（實錄見 rationale）。
@@ -69,7 +69,7 @@ ccg profile 由 2026-08-31 的 auto-compact 實測收斂；ccx 同日退役，�
 
 | 可觀察 predicate | MUST |
 | --- | --- |
-| session context 越過**該 launcher 的 soft tier** | **NEVER** 開新的**大**工作段（新的 change / 新的多檔重構 / 新的 spectra phase / **invoke 一個本 session 還沒載過的 skill**）；手上這件做完就收。**小 item 照做**——單檔文字修正、補一條 TD、勾一個 checkbox、回答一個問題不受本級限制 |
+| session context 越過**該 launcher 的 soft tier** | **NEVER** 開新的**大**工作段（新的 change / 新的多檔重構 / **invoke 一個本 session 還沒載過的 skill**）；手上這件做完就收。**小 item 照做**——單檔文字修正、補一條 TD、勾一個 checkbox、回答一個問題不受本級限制 |
 | session context 越過**該 launcher 的 hard tier** | **現在**收工，走下面 § 收工三步（先派、後登記、再收工）。手上若是不可分割的驗證迴圈，跑完那一輪就切。**NEVER 用 `/compact` 續跑代替收工**——這一級唯一的出口是 `relay`／`fanout`，判準見 [[session-tasks.operations]] § 收工訊息契約 的門檻閘 |
 | 正在跑不可分割的驗證迴圈（單一 test run / 單一 migration） | 跑完再切。**NEVER** 拿「等一下還有事要做」把它延伸成新工作段 |
 

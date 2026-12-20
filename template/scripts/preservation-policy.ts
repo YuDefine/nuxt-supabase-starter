@@ -1103,7 +1103,7 @@ export function validateProfile(profile: ConsumerProfile): void {
     throw new Error(
       `Preservation profile ${profile.id} contains unknown evidence (${unknownFields.join(', ')}); ` +
         'destructive transitions retain the source. Resolve each field from an inventory on the ' +
-        'owning host and fill the consumer entry in preservation-profiles.ts (the <consumer-j> ' +
+        'owning host and fill the consumer entry in preservation-profiles.ts (the <consumer-i> ' +
         'entry documents the evidence format); until then the source may only be retired via ' +
         'handoff-retire',
     )
@@ -1125,7 +1125,7 @@ export function validateProfile(profile: ConsumerProfile): void {
     throw new Error(
       `Preservation profile ${profile.id} has resources no preservation adapter can capture yet ` +
         `(${unresolvedResources.join(', ')}); resource preservation adapters are required before ` +
-        'a source can be removed (specs/plans/W-2026-09-29-preservation-resource-adapters)',
+        'a source can be removed (W-2026-09-29-preservation-resource-adapters; closed plan, see git history)',
     )
 }
 

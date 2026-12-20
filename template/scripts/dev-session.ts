@@ -117,6 +117,7 @@ import {
   verifyVisibleIdentity,
 } from './herdr-visible-identity.ts'
 import { chooseDevWorkspace, labelBelongsToOtherRepo } from './lib/dev-workspace.ts'
+import { confirmExit, listeningPortsOf, readProcTable, treeOf } from './lib/proc-tree.ts'
 import {
   applyIdleStates,
   buildIdleReport,
@@ -141,6 +142,8 @@ import { DEV_PORT_BAND } from './lib/worktree-dev-port.ts'
 const LEASE_DIR = tmpdir()
 const READY_TIMEOUT_MS = 90_000
 const READY_POLL_MS = 1_500
+/** 前景連續停在 shell 這麼久才判 dev 已退出（shell 初始化可能數秒）。 */
+const EXIT_CONFIRM_MS = 10_000
 
 /** agent 租約未指定 `--ttl` 時的預設租期。人類 holder 不套用（無界）。 */
 const DEFAULT_TTL_MS = 10 * 60_000
@@ -205,6 +208,12 @@ function herdrUnavailableReason() {
     probe = { error: { code: 'ENOENT' } }
   }
   if (probe?.error?.code === 'ENOENT') {
+    // herdr 已退役（2026-12-02）：PATH 之外它的安裝位置也沒有 binary＝不是環境問題，是 herdr 已不存在，dev-session 沒有持久層可用。
+    if (!existsSync(join(homedir(), '.local', 'bin', 'herdr')))
+      return (
+        'herdr 已退役（binary 不存在，PATH 與 ~/.local/bin 都找不到）：dev-session 以 herdr 為持久層，目前沒有可用的持久層，不會啟動 dev server。\n' +
+        '改用 hc terminal 長駐啟動，或請主管確認 dev-session 的 hc 版本進度。'
+      )
     return (
       '`herdr` 不在本行程的 PATH（不是沒安裝 —— 呼叫端環境沒帶到它的安裝目錄，' +
       '典型：systemd service 未設 Environment=PATH= 含 ~/.local/bin）。\n' +
@@ -629,36 +638,20 @@ async function httpAlive(port) {
 }
 
 /**
- * 這個 cwd 裡現在有誰在聽。用來抓「請求 3070、實際綁 3000」——只盯請求 port 會把它
- * 退化成 90s 逾時，外觀與還在編譯完全相同。
+ * 本 Tab 啟動的程序現在聽哪些 port。用來抓「請求 3070、實際綁 3000」——只盯請求 port 會把它
+ * 退化成 90s 逾時，外觀與還在編譯完全相同。判不出程序樹（`pids` 為 null）回空：沒有歸屬證據
+ * 就沒有東西可以當 stray。
  */
-function listeningPortsForCwd(cwd) {
-  if (!cwd) return []
-  let wanted = cwd
-  try {
-    wanted = realpathSync(cwd)
-  } catch {
-    /* keep cwd */
-  }
-  const raw = sh('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pPn'])
-  if (!raw) return []
-  const ports = []
-  let pid = null
-  for (const line of raw.split('\n')) {
-    if (line.startsWith('p')) {
-      pid = line.slice(1)
-      continue
-    }
-    if (!line.startsWith('n') || !pid) continue
-    const m = line.match(/:(\d+)\s*$/)
-    if (!m) continue
-    try {
-      if (realpathSync(`/proc/${pid}/cwd`) === wanted) ports.push(Number(m[1]))
-    } catch {
-      /* pid 已消失或沒權限讀 cwd */
-    }
-  }
-  return [...new Set(ports)]
+function listeningPortsFor(pids) {
+  if (!pids) return []
+  const raw = sh('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pn'])
+  return raw ? listeningPortsOf(raw, pids) : []
+}
+
+/** pane shell 的程序樹；問不到 herdr 或讀不到 /proc 回 null。 */
+function paneTreePids(paneId) {
+  const info = herdrJson(['pane', 'process-info', '--pane', paneId])?.result?.process_info
+  return typeof info?.shell_pid === 'number' ? treeOf(info.shell_pid, readProcTable()) : null
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -798,9 +791,9 @@ export function ownsPort(territory, port) {
 }
 
 /**
- * 這個 cwd 落在哪個 consumer 的地盤。取**最長**匹配 root：`~/offline/<consumer-i>` 與
- * `~/offline/<consumer-i>` 兩個 root 都是 registry 成員，短的先命中就會把
- * platform 的 worktree 判成 <consumer-i> 的。
+ * 這個 cwd 落在哪個 consumer 的地盤。取**最長**匹配 root：`~/offline/<consumer-h>` 與
+ * `~/offline/<consumer-h>` 兩個 root 都是 registry 成員，短的先命中就會把
+ * platform 的 worktree 判成 <consumer-h> 的。
  */
 export function territoryForCwd(territories, cwd) {
   if (!cwd) return null
@@ -943,8 +936,8 @@ export async function reclaimSquatter(port, firstPid) {
  * **保護判準與 classifySquatter 同一組常數**（`RECLAIM_NEVER_*` / `DEV_SERVER_CMD_RE`）：
  * 同一個 cwd 底下不是只有 dev server，在這裡自己寫第二套「哪些不能殺」等於保證兩邊有一天會漂開。
  */
-export async function killStrayListeners(cwd, requestedPort) {
-  const stray = listeningPortsForCwd(cwd).filter((p) => p !== requestedPort)
+export async function killStrayListeners(ownPids, requestedPort) {
+  const stray = listeningPortsFor(ownPids).filter((p) => p !== requestedPort)
   const killed = []
   const spared = []
   for (const p of stray) {
@@ -1812,6 +1805,7 @@ async function runLaunch(o, meta, port) {
     return
   }
   const start = Date.now()
+  let shellSince = null
   while (Date.now() - start < READY_TIMEOUT_MS) {
     await sleep(READY_POLL_MS)
     if (portListening(port)) {
@@ -1834,15 +1828,26 @@ async function runLaunch(o, meta, port) {
     }
     // 請求 A、聽到 B：上游靜默換 port 了。**殺掉再 fail** —— 留著它就是留下一個佔著
     // 別人號碼的常駐衝突源（見 killStrayListeners 的成因段）。
-    const strayPorts = listeningPortsForCwd(o.cwd).filter((p) => p !== port)
+    const ownPids = paneTreePids(tab.paneId)
+    const strayPorts = listeningPortsFor(ownPids).filter((p) => p !== port)
     if (strayPorts.length) {
-      const { killed, spared } = await killStrayListeners(o.cwd, port)
+      const { killed, spared } = await killStrayListeners(ownPids, port)
       const msg = `請求 ${port}、聽到 ${strayPorts[0]}（上游沒有 strictPort，靜默換了號碼）`
       err(`⚠ ${msg}`)
       for (const k of killed) err(`  已殺掉綁錯號碼的 listener：port ${k.port}（PID ${k.pid}）`)
       for (const sp of spared) err(`  保留 port ${sp.port}（PID ${sp.pid}）：${sp.why}`)
       err(`  真因通常是請求的 ${port} 當時被別人佔著。session ${sessionName} 保留供檢查：`)
       err(`  herdr tab focus ${tab.tabId}（看 dev 卡在哪）`)
+      process.exit(1)
+    }
+    // dev 已退出（postinstall 失敗等）就把 pane 尾巴當錯誤印出來，不等到逾時。
+    const exit = confirmExit(shellSince, devProcessAlive(tab.paneId), Date.now(), EXIT_CONFIRM_MS)
+    shellSince = exit.since
+    if (exit.exited) {
+      err(`⚠ dev 在 port ${port} ready 前就退出了。pane 最後 30 行：`)
+      const tail = sh('herdr', ['pane', 'read', tab.paneId, '--source', 'recent', '--lines', '30'])
+      for (const line of (tail || '（讀不到 pane 內容）').split('\n')) err(`  | ${line}`)
+      err(`  session ${sessionName} 保留供檢查：herdr tab focus ${tab.tabId}`)
       process.exit(1)
     }
   }

@@ -1,6 +1,5 @@
 // 🔒 LOCKED — managed by clade · Source: vendor/scripts/flow/acceptance-verdicts.ts · 改這裡無效，下次 propagate 會覆寫；請改 $CLADE_HOME/vendor/scripts/flow/acceptance-verdicts.ts
 // clade flow acceptance verdicts — plan 驗收場景 × 最新 verdict × 新鮮度
-// （W-2026-09-16-control-panel-redesign tasks 0.4、system-analysis §5）
 //
 // 一個 plan 的 `features/acceptance/**/*.feature` 是「做完長什麼樣」的唯一來源；跑出來的結果住在
 // 兩種地方：機器跑的 cucumber JSON report（SpecFormula／cucumber-js `--format json:`、

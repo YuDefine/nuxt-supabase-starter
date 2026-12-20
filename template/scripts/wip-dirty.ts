@@ -35,11 +35,13 @@
 
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -48,7 +50,10 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readGitStatus, type GitStatusEntry } from './lib/git-status-z.ts'
+import { isCladeAiControlPlaneGitignoreCreation } from './lib/runtime-gitignore-drift.ts'
 import { isLockedProjectionPathFor } from './locked-projection.ts'
+
+export { isCladeAiControlPlaneGitignoreCreation }
 
 // 這裡的 git 呼叫一律以 cwd 定位 repo：剝掉繼承的 `GIT_*`（hook 內常帶 GIT_DIR／GIT_INDEX_FILE），
 // 否則呼叫端用隔離 env 跑的 porcelain 與本檔的 `git show HEAD:` 可能讀到不同 repo。
@@ -394,12 +399,649 @@ export function isCladePiSettingsCreation(
   return Object.keys(piSettingsWithoutClade(cur, cladeRoot)).length === 0
 }
 
+/**
+ * clade 受管的原生 hook 註冊：command 以 `: --hook-id cap-<id> ;` 開頭（claude-capability-hooks.ts
+ * `capabilityHookCommand` 投影出去的形狀）。與 scripts/lib/settings-governance.ts `CLADE_HOOK_RE` 同一份字面值
+ * （本檔零依賴不能 import，test/wip-dirty-bootstrap-drift.test.ts 比對 regex source 防漂移）。
+ * marker 只認得出「這是 hook 註冊」，不證明 handler 內容還是投影寫的那份——handler 要另外過 `isProjectedCapHandler`。
+ */
+export const CLADE_SETTINGS_HOOK_RE = /^\s*:\s+--hook-id\s+cap-[a-z0-9-]+\s+;(?:\s|$)/u
+const CLADE_PLUGIN_KEY_RE = /@clade$/u
+const CLAUDE_SETTINGS_PATH = '.claude/settings.json'
+const SETTINGS_HOOK_ID_RE = /^\s*:\s+--hook-id\s+(cap-[a-z0-9-]+)\s+;(?:\s|$)/u
+
+/**
+ * 本樹自己的投影收據路徑：必須是只有一條路徑指到的一般檔，且解析後仍落在本樹的 `.clade/projections/`。
+ * 檔案或任一層上層目錄是 symlink、或檔案與別處共用 inode（hardlink）→ null：不當證據，也不寫。
+ */
+function ownReceiptPath(repoRoot: string, name: string): string | null {
+  const path = join(repoRoot, '.clade', 'projections', name)
+  try {
+    const st = lstatSync(path)
+    if (!st.isFile() || st.nlink !== 1) return null
+    return realpathSync(path) === join(realpathSync(repoRoot), '.clade', 'projections', name)
+      ? path
+      : null
+  } catch {
+    return null
+  }
+}
+
+type HookEntries = Record<string, { sha256: string }>
+
+const HOOK_LEDGER_NAME = 'hooks.json'
+/** 還原 settings 途中的舊收據條目；只在還原被中斷時留得下來。 */
+const HOOK_PENDING_NAME = 'hooks.restore-pending'
+
+function sha256Of(text: string): string {
+  return createHash('sha256').update(text).digest('hex')
+}
+
+/**
+ * 上一次還原在「收據已改寫」之後中斷時留下的舊條目。只在收據仍逐字等於那次寫入的內容時有效：
+ * 投影端之後改寫過收據，這份就作廢。
+ */
+function readInterruptedEntries(repoRoot: string, ledgerText: string): HookEntries {
+  const path = ownReceiptPath(repoRoot, HOOK_PENDING_NAME)
+  if (!path) return {}
+  try {
+    const pending = JSON.parse(readFileSync(path, 'utf8'))
+    return pending?.ledgerSha256 === sha256Of(ledgerText) ? { ...pending.entries } : {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * hook 所有權收據（`.clade/projections/hooks.json`）的 claude entries：id → 登記的 handler 雜湊。
+ * `interrupted` 是中斷的還原留下的舊條目（`readInterruptedEntries`）。讀不到／壞掉給 null。
+ */
+function readHookLedger(repoRoot: string): {
+  path: string
+  text: string
+  state: any
+  entries: HookEntries
+  interrupted: HookEntries
+} | null {
+  const path = ownReceiptPath(repoRoot, HOOK_LEDGER_NAME)
+  if (!path) return null
+  try {
+    const text = readFileSync(path, 'utf8')
+    const state = JSON.parse(text)
+    const entries = state?.targets?.claude?.entries
+    if (state?.schemaVersion !== 1 || !entries || typeof entries !== 'object') return null
+    return { path, text, state, entries, interrupted: readInterruptedEntries(repoRoot, text) }
+  } catch {
+    return null
+  }
+}
+
+function handlerHash(handler: unknown): string {
+  return createHash('sha256').update(canonicalJson(handler)).digest('hex')
+}
+
+function capHandlerId(handler: unknown): string | null {
+  if (!handler || typeof handler !== 'object') return null
+  const command = (handler as { command?: unknown }).command
+  if (typeof command !== 'string') return null
+  return SETTINGS_HOOK_ID_RE.exec(command)?.[1] ?? null
+}
+
+/** 每個 `cap-` handler 的 id → 整個 handler 物件（canonical 字串）；同 id 出現多次時各自保留。 */
+function capHandlersOf(settings: Record<string, unknown>): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>()
+  const hooks = settings.hooks
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return found
+  for (const groups of Object.values(hooks)) {
+    if (!Array.isArray(groups)) continue
+    for (const group of groups) {
+      if (!group || typeof group !== 'object' || !Array.isArray(group.hooks)) continue
+      for (const handler of group.hooks) {
+        const id = capHandlerId(handler)
+        if (id === null) continue
+        const set = found.get(id) ?? new Set<string>()
+        set.add(canonicalJson(handler))
+        found.set(id, set)
+      }
+    }
+  }
+  return found
+}
+
+/**
+ * 工作樹側的 `cap-` handler 是不是 clade 投影寫的、使用者沒動過：位元組等於收據登記的雜湊（投影端
+ * `mergeNativeHookEntries` 的三方比對同一把尺），或等於 HEAD 版同 id 的 handler（沒改過、不是本地編輯）。
+ * 保留 marker 但改了後面命令的 handler 兩者皆否，那是使用者的編輯（投影端會判 `modified managed hook conflict`）。
+ */
+function isProjectedCapHandler(
+  handler: unknown,
+  ledger: ReturnType<typeof readHookLedger>,
+  headHandlers: Map<string, Set<string>>,
+): boolean {
+  const id = capHandlerId(handler)
+  if (id === null) return false
+  const hash = handlerHash(handler)
+  if (ledger?.entries[id]?.sha256 === hash || ledger?.interrupted[id]?.sha256 === hash) return true
+  return headHandlers.get(id)?.has(canonicalJson(handler)) ?? false
+}
+
+/**
+ * `.claude/settings.json` 去掉 clade 擁有的 `<name>@clade` plugin 條目與可剝的 `cap-` 原生 hook 註冊後的其餘部分
+ * （settings-governance.ts `withoutCladePlugins`＋`withoutCladeHooks` 的子集；permissions 基線條目要 import
+ * 基線清單，這裡不認——那種 drift 照擋，方向是 fail closed）。`isStrippable` 決定哪些 `cap-` handler 算 clade 的：
+ * HEAD 側全剝（已提交的狀態），工作樹側只剝證明為投影原樣的。剔光的 matcher 群組／event／hooks 一併拿掉。
+ */
+function claudeSettingsWithoutClade(
+  settings: Record<string, unknown>,
+  isStrippable: (handler: unknown) => boolean,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...settings }
+  const plugins = next.enabledPlugins
+  if (plugins && typeof plugins === 'object' && !Array.isArray(plugins)) {
+    next.enabledPlugins = Object.fromEntries(
+      Object.entries(plugins).filter(([k]) => !CLADE_PLUGIN_KEY_RE.test(k)),
+    )
+  }
+  const hooks = next.hooks
+  if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return next
+  const kept: Record<string, unknown> = {}
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) {
+      kept[event] = groups
+      continue
+    }
+    const keptGroups = groups.flatMap((group) => {
+      if (!group || typeof group !== 'object' || !Array.isArray(group.hooks)) return [group]
+      const handlers = group.hooks.filter((h: unknown) => !isStrippable(h))
+      if (handlers.length === group.hooks.length) return [group]
+      return handlers.length ? [{ ...group, hooks: handlers }] : []
+    })
+    if (keptGroups.length) kept[event] = keptGroups
+  }
+  if (Object.keys(kept).length) next.hooks = kept
+  else delete next.hooks
+  return next
+}
+
+/** 檔案型態與 HEAD 一致：還原會把 symlink／執行位元一起丟掉，所以工作樹必須是一般檔且 exec 位與 HEAD 相同。 */
+function fileModeMatchesHead(wtPath: string, filePath: string): boolean {
+  let headMode: string
+  try {
+    headMode = execFileSync('git', ['ls-tree', '-z', 'HEAD', '--', filePath], {
+      cwd: wtPath,
+      env: cwdScopedGitEnv,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).split(/\s/u)[0]
+  } catch {
+    return false
+  }
+  if (headMode !== '100644' && headMode !== '100755') return false
+  try {
+    const st = lstatSync(join(wtPath, filePath))
+    // git 只看 owner 執行位元決定 100644／100755
+    return st.isFile() && ((st.mode & 0o100) !== 0) === (headMode === '100755')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `.claude/settings.json` 與 HEAD 只差 clade 投影的 `cap-` hook 註冊／`@clade` plugin 條目（propagate 就地改寫，
+ * 下一輪 propagate 重寫回來）。比 parse 後的結構，鍵序與排版不算差異；任一側 parse 不出來＝否。
+ * 要求：檔案型態（一般檔、exec 位）與 HEAD 相同；工作樹側每個被剝掉的 handler 必須是投影原樣（收據雜湊或 HEAD 同款）。
+ */
+export function isCladeSettingsHookDrift(wtPath: string, filePath: string): boolean {
+  if (filePath !== '.claude/settings.json') return false
+  const headText = gitShowHead(wtPath, filePath)
+  let curText: string
+  try {
+    curText = readFileSync(join(wtPath, filePath), 'utf8')
+  } catch {
+    return false
+  }
+  if (headText === null || headText === curText) return false
+  const head = parsePiSettings(headText)
+  const cur = parsePiSettings(curText)
+  if (!head || !cur) return false
+  if (!fileModeMatchesHead(wtPath, filePath)) return false
+  const ledger = readHookLedger(wtPath)
+  const headHandlers = capHandlersOf(head)
+  return (
+    canonicalJson(claudeSettingsWithoutClade(head, (h) => capHandlerId(h) !== null)) ===
+    canonicalJson(
+      claudeSettingsWithoutClade(cur, (h) => isProjectedCapHandler(h, ledger, headHandlers)),
+    )
+  )
+}
+
+/**
+ * 還原 `.claude/settings.json`（工作樹 → HEAD）要連帶寫進 hook 收據的內容。只動**這次還原改到的** `cap-` 條目：
+ * HEAD 沒有的拿掉（不拿掉，下一輪投影把它當「使用者刪的」報 `deleted managed hook conflict`），HEAD 版不同的改記
+ * HEAD 的雜湊。其餘條目（runtime hook、前後沒變的 `cap-`）一律原樣。沒有要改的 → null。
+ */
+function planHookLedgerRestore(
+  repoRoot: string,
+): { path: string; previous: string; previousEntries: HookEntries; next: string } | null {
+  const ledger = readHookLedger(repoRoot)
+  if (!ledger) return null
+  const headText = gitShowHead(repoRoot, CLAUDE_SETTINGS_PATH)
+  const head = headText === null ? null : parsePiSettings(headText)
+  const cur = parsePiSettings(readFileSync(join(repoRoot, CLAUDE_SETTINGS_PATH), 'utf8'))
+  if (!head || !cur) return null
+  const previousEntries: HookEntries = structuredClone(ledger.entries)
+  const before = capHandlersOf(cur)
+  const after = capHandlersOf(head)
+  let dirty = false
+  for (const [id, entry] of Object.entries(ledger.entries)) {
+    const was = [...(before.get(id) ?? [])]
+    const now = [...(after.get(id) ?? [])]
+    if (canonicalJson(was) === canonicalJson(now)) continue
+    const restored = now.at(-1)
+    if (restored === undefined) delete ledger.entries[id]
+    else entry.sha256 = createHash('sha256').update(restored).digest('hex')
+    dirty = true
+  }
+  const next = `${JSON.stringify(ledger.state, null, 2)}\n`
+  // 續跑中斷的還原時算出來的就是現有內容：回 null，留著上次的舊條目不覆寫
+  return dirty && next !== ledger.text
+    ? { path: ledger.path, previous: ledger.text, previousEntries, next }
+    : null
+}
+
+/** 同目錄暫存檔＋rename：寫到一半失敗不留半份收據，也不改到與別處共用 inode 的 hardlink。 */
+function replaceFile(path: string, content: string, mode = lstatSync(path).mode & 0o777): void {
+  const tmp = `${path}.${process.pid}.tmp`
+  try {
+    writeFileSync(tmp, content, { flag: 'wx' })
+    chmodSync(tmp, mode)
+    renameSync(tmp, path)
+  } catch (error) {
+    rmSync(tmp, { force: true })
+    throw error
+  }
+}
+
+function readTextOrNull(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function dropHookPending(repoRoot: string): void {
+  const path = ownReceiptPath(repoRoot, HOOK_PENDING_NAME)
+  if (path) rmSync(path, { force: true })
+}
+
+/**
+ * settings 與它的收據一起還原。兩個檔無法一次原子寫入，所以順序是：舊條目另存 → 改寫收據 → 還原 settings →
+ * 刪掉另存檔。任一步之後行程被殺，settings 若仍是 dirty，重跑靠另存的舊條目照樣認得出投影 handler。
+ * 收據先寫：反過來先還原 settings，中斷後重跑已無 dirty 路徑，收據永遠停在舊狀態。
+ * checkout 失敗時看 settings 的實際內容、不看退出碼：一個 byte 都沒動才把收據寫回原樣。
+ */
+function restoreSettingsWithHookLedger(repoRoot: string): void {
+  const settings = join(repoRoot, CLAUDE_SETTINGS_PATH)
+  const dirtyText = readFileSync(settings, 'utf8')
+  const plan = planHookLedgerRestore(repoRoot)
+  if (plan) {
+    replaceFile(
+      join(dirname(plan.path), HOOK_PENDING_NAME),
+      `${JSON.stringify({ ledgerSha256: sha256Of(plan.next), entries: plan.previousEntries })}\n`,
+      lstatSync(plan.path).mode & 0o777,
+    )
+    replaceFile(plan.path, plan.next)
+  }
+  try {
+    checkoutHead(repoRoot, CLAUDE_SETTINGS_PATH)
+  } catch (error) {
+    if (plan && readTextOrNull(settings) === dirtyText) {
+      replaceFile(plan.path, plan.previous)
+      dropHookPending(repoRoot)
+    }
+    throw error
+  }
+  dropHookPending(repoRoot)
+}
+
+/** 還原不跑 repo 的 hook：`post-checkout` 在檔案已還原後回非零，會讓這一步被誤判成沒做。 */
+function checkoutHead(repoRoot: string, path: string): void {
+  execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', 'HEAD', '--', path], {
+    cwd: repoRoot,
+    env: cwdScopedGitEnv,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+}
+
+/**
+ * untracked 的單一檔案、刪了不丟任何工作：
+ *   - `CLAUDE.md`：HEAD 沒有、工作樹只有 sync-rules seed 的那一行 pointer（`isLockedProjectionPathFor` 的 HEAD 缺檔分支），
+ *     下一輪 sync-rules 重種；
+ *   - `.impeccable/hook.cache.json`：impeccable hook 的快取（`TOOL_CACHE_NOISE_PATHSPECS`），內容形狀須對得上產生端快取；手寫同名檔照擋。
+ */
+export function isRemovableUntrackedNoise(repoRoot: string, filePath: string): boolean {
+  if (filePath === '.impeccable/hook.cache.json')
+    return isUntrackedToolCacheFile(repoRoot, filePath)
+  if (filePath !== 'CLAUDE.md') return false
+  try {
+    if (!lstatSync(join(repoRoot, filePath)).isFile()) return false
+  } catch {
+    return false
+  }
+  return isLockedProjectionPathFor(repoRoot, filePath)
+}
+
 /** bootstrap 對 consumer 樹的 tracked 檔改寫（只認 worktree 側的 modified；還原回 HEAD 後下次 bootstrap 重寫）。 */
 export function isCladeBootstrapDrift(wtPath: string, filePath: string): boolean {
   return (
     isCladePnpmSettingsDrift(wtPath, filePath) ||
     isCladePiSettingsDrift(wtPath, filePath) ||
-    isCladeHookBlockDrift(wtPath, filePath)
+    isCladeHookBlockDrift(wtPath, filePath) ||
+    isCladeSettingsHookDrift(wtPath, filePath)
+  )
+}
+
+/** clade 治理腳本（gitignore-governance.ts）在 consumer `.gitignore` 寫入或退役的固定條目。 */
+const CLADE_GITIGNORE_MANAGED_LINE_RE =
+  /^(?:# Clade local runtime state|\.claude\/\.commit\.(?:lock|recovery).*|!?\.clade(?:\/.*)?|!?\.agents(?:\/.*)?|!?\.codex(?:\/.*)?|!?\.pi(?:\/.*)?|\.evlog\/|\.nostics\.log|\.codebase-memory\/|\*\*\/screenshots\/\*\.(?:png|jpg|jpeg|webp|gif|svg|avif|bmp|tif|tiff|md|json))$/u
+
+/**
+ * `.gitignore` 與 HEAD 的增刪行是否**全部**屬於 clade 治理條目（`gitignore-governance.ts` 寫入或退役）。
+ * 夾帶任何一行非 clade 條目的新增、修改或刪除一律回 false（fail closed）。
+ */
+export function isCladeGitignoreDrift(wtPath: string, filePath: string): boolean {
+  if (filePath !== '.gitignore') return false
+  const head = gitShowHead(wtPath, filePath)
+  let cur: string
+  try {
+    cur = readFileSync(join(wtPath, filePath), 'utf8')
+  } catch {
+    return false
+  }
+  if (head === null || head === cur) return false
+  const countLines = (text: string): Map<string, number> => {
+    const m = new Map<string, number>()
+    for (const raw of text.replace(/\r\n/gu, '\n').split('\n')) {
+      const line = raw.trim()
+      if (!line) continue
+      m.set(line, (m.get(line) ?? 0) + 1)
+    }
+    return m
+  }
+  const hMap = countLines(head)
+  const cMap = countLines(cur)
+  const keys = new Set([...hMap.keys(), ...cMap.keys()])
+  let deltaCount = 0
+  for (const line of keys) {
+    const diff = (cMap.get(line) ?? 0) - (hMap.get(line) ?? 0)
+    if (diff === 0) continue
+    deltaCount += Math.abs(diff)
+    if (!CLADE_GITIGNORE_MANAGED_LINE_RE.test(line)) return false
+  }
+  return deltaCount > 0
+}
+
+function isCladeManagedHookEntry(entry: unknown): boolean {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+  const cmd = (entry as Record<string, unknown>).command
+  return (
+    typeof cmd === 'string' && (/: --hook-id\b/u.test(cmd) || /\.claude\/hooks\/clade\//u.test(cmd))
+  )
+}
+
+function stripCladeManagedHooks(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const rec = value as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(rec).toSorted()) {
+    if (key !== 'hooks') {
+      out[key] = canonicalizeJson(rec[key])
+      continue
+    }
+    const hooksVal = rec.hooks
+    if (!hooksVal || typeof hooksVal !== 'object' || Array.isArray(hooksVal)) {
+      out.hooks = canonicalizeJson(hooksVal)
+      continue
+    }
+    const cleanedEvents: Record<string, unknown> = {}
+    for (const ev of Object.keys(hooksVal as Record<string, unknown>).toSorted()) {
+      const groups = (hooksVal as Record<string, unknown>)[ev]
+      if (!Array.isArray(groups)) {
+        cleanedEvents[ev] = canonicalizeJson(groups)
+        continue
+      }
+      const keptGroups: unknown[] = []
+      for (const group of groups) {
+        if (!group || typeof group !== 'object' || Array.isArray(group)) {
+          keptGroups.push(canonicalizeJson(group))
+          continue
+        }
+        const gRec = group as Record<string, unknown>
+        if (!Array.isArray(gRec.hooks)) {
+          keptGroups.push(canonicalizeJson(group))
+          continue
+        }
+        const keptHooks = gRec.hooks.filter((h) => !isCladeManagedHookEntry(h))
+        if (keptHooks.length === 0) continue
+        const nextGroup: Record<string, unknown> = {}
+        for (const gk of Object.keys(gRec).toSorted()) {
+          nextGroup[gk] =
+            gk === 'hooks' ? keptHooks.map(canonicalizeJson) : canonicalizeJson(gRec[gk])
+        }
+        keptGroups.push(nextGroup)
+      }
+      if (keptGroups.length > 0) cleanedEvents[ev] = keptGroups
+    }
+    if (Object.keys(cleanedEvents).length > 0) out.hooks = cleanedEvents
+  }
+  return out
+}
+
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJson)
+  if (!value || typeof value !== 'object') return value
+  const rec = value as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(rec).toSorted()) out[key] = canonicalizeJson(rec[key])
+  return out
+}
+
+/**
+ * `.claude/settings.json` 與 HEAD 的差異是否**全部**來自 clade 投影注入的 hook 條目
+ * （`command` 帶 `: --hook-id` 或 `.claude/hooks/clade/`）。任何其他設定／權限／自訂 hook 變動一律 false。
+ */
+export function isCladeClaudeSettingsDrift(wtPath: string, filePath: string): boolean {
+  if (filePath !== '.claude/settings.json') return false
+  const head = gitShowHead(wtPath, filePath)
+  let cur: string
+  try {
+    cur = readFileSync(join(wtPath, filePath), 'utf8')
+  } catch {
+    return false
+  }
+  if (head === null || head === cur) return false
+  let headObj: unknown
+  let curObj: unknown
+  try {
+    headObj = JSON.parse(head)
+    curObj = JSON.parse(cur)
+  } catch {
+    return false
+  }
+  if (
+    !headObj ||
+    typeof headObj !== 'object' ||
+    Array.isArray(headObj) ||
+    !curObj ||
+    typeof curObj !== 'object' ||
+    Array.isArray(curObj)
+  ) {
+    return false
+  }
+  if (JSON.stringify(canonicalizeJson(headObj)) === JSON.stringify(canonicalizeJson(curObj))) {
+    return false
+  }
+  return (
+    JSON.stringify(stripCladeManagedHooks(headObj)) ===
+    JSON.stringify(stripCladeManagedHooks(curObj))
+  )
+}
+
+// 與 scripts/lib/cbm-retirement.ts 的退場 MCP server 判準逐字對齊（本檔零依賴、不能 import scripts/lib）。
+const RETIRED_MCP_SERVER_NAME_RE = /^(?:codebase-memory(?:-mcp)?|cbm|code-review-graph)$/u
+const RETIRED_MCP_SERVER_BINARY_RE =
+  /(?:^|[/\\\s])(?:codebase-memory-mcp|code-review-graph)(?:$|[\s"'])/u
+
+function isRetiredCladeMcpServer(name: string, entry: unknown): boolean {
+  if (RETIRED_MCP_SERVER_NAME_RE.test(name)) return true
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+  const { command, args } = entry as { command?: unknown; args?: unknown }
+  const parts = [
+    typeof command === 'string' ? command : '',
+    ...(Array.isArray(args) ? args.filter((arg): arg is string => typeof arg === 'string') : []),
+  ]
+  return parts.some((part) => RETIRED_MCP_SERVER_BINARY_RE.test(part))
+}
+
+function stripRetiredCladeMcpServers(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(obj).toSorted()) {
+    if (key !== 'mcpServers') {
+      out[key] = canonicalizeJson(obj[key])
+      continue
+    }
+    const servers = obj.mcpServers
+    if (!servers || typeof servers !== 'object' || Array.isArray(servers)) {
+      out.mcpServers = canonicalizeJson(servers)
+      continue
+    }
+    const kept: Record<string, unknown> = {}
+    for (const name of Object.keys(servers as Record<string, unknown>).toSorted()) {
+      const entry = (servers as Record<string, unknown>)[name]
+      if (!isRetiredCladeMcpServer(name, entry)) kept[name] = canonicalizeJson(entry)
+    }
+    out.mcpServers = kept
+  }
+  return out
+}
+
+/**
+ * `.mcp.json` 與 HEAD 的差異是否**全部**來自退場 clade MCP server（如 `codebase-memory-mcp`／
+ * `code-review-graph`）的增刪。任何其他 server 或 top-level key 有差異一律回 false（fail closed）。
+ */
+export function isCladeMcpJsonDrift(wtPath: string, filePath: string): boolean {
+  if (filePath !== '.mcp.json') return false
+  const head = gitShowHead(wtPath, filePath)
+  let cur: string
+  try {
+    const full = join(wtPath, filePath)
+    if (!lstatSync(full).isFile()) return false
+    cur = readFileSync(full, 'utf8')
+  } catch {
+    return false
+  }
+  if (head === null || head === cur) return false
+  let headObj: unknown
+  let curObj: unknown
+  try {
+    headObj = JSON.parse(head)
+    curObj = JSON.parse(cur)
+  } catch {
+    return false
+  }
+  if (
+    !headObj ||
+    typeof headObj !== 'object' ||
+    Array.isArray(headObj) ||
+    !curObj ||
+    typeof curObj !== 'object' ||
+    Array.isArray(curObj)
+  ) {
+    return false
+  }
+  if (JSON.stringify(canonicalizeJson(headObj)) === JSON.stringify(canonicalizeJson(curObj))) {
+    return false
+  }
+  return (
+    JSON.stringify(stripRetiredCladeMcpServers(headObj as Record<string, unknown>)) ===
+    JSON.stringify(stripRetiredCladeMcpServers(curObj as Record<string, unknown>))
+  )
+}
+
+/**
+ * untracked 的 `.husky/pre-commit`（HEAD 沒有）內容扣掉開頭 shebang 與空行後**只剩**
+ * `# >>> clade drift-guard >>> ... # <<< clade drift-guard <<<` 區塊＝clade bootstrap 新建的 hook。
+ * 區塊外夾帶任何其他指令或第二組區塊一律回 false（fail closed）。
+ */
+export function isCladeHookFileCreation(wtPath: string, filePath: string): boolean {
+  if (filePath !== '.husky/pre-commit') return false
+  if (gitShowHead(wtPath, filePath) !== null) return false
+  let cur: string
+  try {
+    const full = join(wtPath, filePath)
+    if (!lstatSync(full).isFile()) return false
+    cur = readFileSync(full, 'utf8')
+  } catch {
+    return false
+  }
+  const text = cur.replace(/\r\n/gu, '\n')
+  const start = '# >>> clade drift-guard >>>'
+  const end = '# <<< clade drift-guard <<<'
+  const from = text.indexOf(start)
+  if (from === -1 || (from > 0 && text[from - 1] !== '\n')) return false
+  if (text[from + start.length] !== '\n') return false
+  const to = text.indexOf(end, from + start.length + 1)
+  if (to === -1 || text[to - 1] !== '\n') return false
+  const endPos = to + end.length
+  if (endPos < text.length && text[endPos] !== '\n') return false
+  // 整個檔（含區塊內與區塊後）不得出現第二組 start 或 end marker。
+  if (text.indexOf(start, from + start.length) !== -1 || text.indexOf(end, endPos) !== -1) {
+    return false
+  }
+  const before = text.slice(0, from)
+  const after = text.slice(endPos)
+  if (after.trim() !== '') return false
+  const beforeLines = before
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  if (beforeLines.length === 0) return true
+  return beforeLines.length === 1 && text.startsWith('#!') && beforeLines[0].startsWith('#!')
+}
+
+/**
+ * 已落地／empty 樹專屬的 bootstrap／投影治理漂移（只用於回收判定，不放寬未落地樹的 merge-back／stop-wip-guard）：
+ * 包含 pnpm-workspace.yaml bootstrap 代補行、`.pi/settings.json` 版本釘、`.gitignore` clade 治理條目、
+ * `.claude/settings.json` clade hook 條目、`.mcp.json` 退場 server 清除，以及 untracked 的
+ * control-plane runtime `.gitignore`（`isCladeAiControlPlaneGitignoreCreation`）／`.husky/pre-commit` clade-only 新建檔。
+ */
+export function isLandedBootstrapDrift(
+  wtPath: string,
+  filePath: string,
+  kind?: 'modified' | 'untracked',
+): boolean {
+  if (kind === 'untracked') {
+    return (
+      isCladeAiControlPlaneGitignoreCreation(wtPath, filePath) ||
+      isCladeHookFileCreation(wtPath, filePath)
+    )
+  }
+  if (kind === 'modified') {
+    return (
+      isCladeBootstrapDrift(wtPath, filePath) ||
+      isCladeGitignoreDrift(wtPath, filePath) ||
+      isCladeClaudeSettingsDrift(wtPath, filePath) ||
+      isCladeMcpJsonDrift(wtPath, filePath)
+    )
+  }
+  return (
+    isCladeBootstrapDrift(wtPath, filePath) ||
+    isCladeGitignoreDrift(wtPath, filePath) ||
+    isCladeClaudeSettingsDrift(wtPath, filePath) ||
+    isCladeMcpJsonDrift(wtPath, filePath) ||
+    isCladeAiControlPlaneGitignoreCreation(wtPath, filePath) ||
+    isCladeHookFileCreation(wtPath, filePath)
   )
 }
 
@@ -433,6 +1075,17 @@ export function isIgnorableWorktreeDrift(repoRoot, path, kind) {
 export const TOOL_CACHE_NOISE_PATHSPECS = Object.freeze(['.pi', '.impeccable/hook.cache.json'])
 
 /**
+ * 工具快取噪音裡「逐字是單一檔」的那幾條（不含 `.pi`：它的 untracked 情形由較嚴的
+ * `isCladePiSettingsCreation` 判，只含 clade 條目才移除）。PR 樹同步（`--restore-projection-drift`）
+ * 把 untracked 的這幾檔當可移除：內容是產生端快取，刪了下次 hook 重寫，不損失工作。
+ * 沒有它時 consumer PR 樹只因 impeccable hook 寫了快取就判 tree-dirty，守門轉 needs-harvest，
+ * 那件 PR 修補永遠派不出。路徑相等不證明內容來自產生端：移除前還要過 `isToolCacheContent`（內容形狀驗證）。
+ */
+export const TOOL_CACHE_NOISE_FILES = Object.freeze(
+  TOOL_CACHE_NOISE_PATHSPECS.filter((p) => p !== '.pi'),
+)
+
+/**
  * 已落地樹的交付噪音（W-2026-10-01-worktree-accumulation-root-cause §3 C3／C4）：產生端寫進樹、
  * 卻不屬於該樹工作的 bytes——主持者 brief 與 session 清單（consumer 的 `tasks/`；clade home 的
  * `specs/coordinator/`、`specs/sessions/`）、ledger 追加（`vendor/ledger/signals.jsonl`）、
@@ -451,12 +1104,13 @@ export const LANDED_DELIVERY_NOISE_PATHSPECS = Object.freeze([
   'vendor/ledger/signals.jsonl',
   'vendor/review-gui-web',
   'vendor/ai-quota',
+  '.clade/break-receipts',
   ...TOOL_CACHE_NOISE_PATHSPECS,
 ])
 
 /**
  * 已落地樹的 append-only ledger（同為落地專屬噪音，**不**進 `isIgnorableWorktreeDrift`）：
- * 樹裡的 `vendor/ledger/{signals,candidates,outcomes,digest-runs,pitfall-detector-runs}.jsonl` 只比 HEAD 多了追加行，而那些行
+ * 樹裡的 `vendor/ledger/{signals,candidates,outcomes,digest-runs,pitfall-detector-runs,stretch-challenge-runs}.jsonl` 只比 HEAD 多了追加行，而那些行
  * 已逐字存在於 landing base（`origin/main`）上的同一份檔——內容沒有任何會隨樹消失的 bytes，
  * 於是不算待救的 user WIP。只有 `blockingStatusPaths`／`countUserDirty` 在呼叫端**明確帶
  * `landedBaseRef`**（呼叫端已證明該樹 merged／squash-merged）時才放行；merge-back／stop-wip-guard
@@ -468,6 +1122,7 @@ export const LANDED_LEDGER_APPEND_PATHS = Object.freeze([
   'vendor/ledger/outcomes.jsonl',
   'vendor/ledger/digest-runs.jsonl',
   'vendor/ledger/pitfall-detector-runs.jsonl',
+  'vendor/ledger/stretch-challenge-runs.jsonl',
 ])
 
 /** porcelain XY 碼是否為純修改（` M`／`M `／`MM`）；刪除、新增、rename、衝突都不是。 */
@@ -636,8 +1291,16 @@ export function blockingStatusPaths(
   entries: readonly GitStatusEntry[],
   discardPathspecs: readonly string[] = [],
   landedBaseRef?: string,
+  opts?: { landedBootstrap?: boolean },
 ): string[] {
-  const blocking = entries.filter((entry) => entryBlocks(repoRoot, entry, discardPathspecs))
+  let blocking = entries.filter((entry) => entryBlocks(repoRoot, entry, discardPathspecs))
+  if (opts?.landedBootstrap) {
+    blocking = blocking.filter((entry) => {
+      if (entry.origPath) return true
+      const kind = entry.code === '??' ? 'untracked' : 'modified'
+      return !isLandedBootstrapDrift(repoRoot, entry.path, kind)
+    })
+  }
   // 已落地樹專屬（呼叫端明確帶 landedBaseRef）：剩下的 dirty **全部**都是「ledger 純追加且已在 base」
   // 才整批放行；混著任何其他 dirty 就照原本計數（NEVER 為了回收放寬 dirty 條件）。
   // 刻意放在 isIgnorableWorktreeDrift 之外：它是 merge-back／stop-wip-guard 的共用判準，不能放寬。
@@ -761,7 +1424,8 @@ function readOwnershipLedger(
 ): { path: string; state: any; files: Record<string, string> } | null {
   const accepts = OWNERSHIP_LEDGER_ROOTS[name]
   if (!accepts) return null
-  const path = join(repoRoot, '.clade', 'projections', name)
+  const path = ownReceiptPath(repoRoot, name)
+  if (!path) return null
   try {
     const state = JSON.parse(readFileSync(path, 'utf8'))
     if (state?.schemaVersion !== 1 || !state.files || typeof state.files !== 'object') return null
@@ -801,7 +1465,8 @@ export function ownedProjectionHashes(repoRoot: string): Map<string, string> {
 
 /** 拆掉的受管 symlink 從 `claude.skill-links.json` 拿掉（路徑已不在、或已被還原成真目錄才動；還是 symlink 的條目不碰）。 */
 function reconcileSkillLinkLedger(repoRoot: string, paths: readonly string[]): void {
-  const file = join(repoRoot, SKILL_LINKS_LEDGER)
+  const file = ownReceiptPath(repoRoot, basename(SKILL_LINKS_LEDGER))
+  if (!file) return
   let state: any
   try {
     state = JSON.parse(readFileSync(file, 'utf8'))
@@ -823,7 +1488,7 @@ function reconcileSkillLinkLedger(repoRoot: string, paths: readonly string[]): v
       dirty = true
     }
   }
-  if (dirty) writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`)
+  if (dirty) replaceFile(file, `${JSON.stringify(state, null, 2)}\n`)
 }
 
 /**
@@ -857,7 +1522,7 @@ export function reconcileOwnershipLedgers(repoRoot: string, paths: readonly stri
     }
     if (!dirty) continue
     if (typeof ledger.state.delivery === 'string') delete ledger.state.delivery
-    writeFileSync(ledger.path, `${JSON.stringify(ledger.state, null, 2)}\n`)
+    replaceFile(ledger.path, `${JSON.stringify(ledger.state, null, 2)}\n`)
   }
 }
 
@@ -894,7 +1559,9 @@ const SKILL_LINK_PATH_RE = /^\.claude\/skills\/([A-Za-z0-9][A-Za-z0-9._-]*)$/u
 export function ownedSkillLinks(repoRoot: string): Map<string, string> {
   const links = new Map<string, string>()
   try {
-    const state = JSON.parse(readFileSync(join(repoRoot, SKILL_LINKS_LEDGER), 'utf8'))
+    const file = ownReceiptPath(repoRoot, basename(SKILL_LINKS_LEDGER))
+    if (!file) return new Map()
+    const state = JSON.parse(readFileSync(file, 'utf8'))
     if (state?.schemaVersion !== 1 || !state.links || typeof state.links !== 'object') return links
     for (const [rel, target] of Object.entries(state.links)) {
       const name = SKILL_LINK_PATH_RE.exec(rel)?.[1]
@@ -923,13 +1590,76 @@ export function isOwnedSkillLink(
 }
 
 /**
+ * 內容是不是 impeccable hook 寫的快取。形狀驗證只能擋「手寫的筆記／測試資料」、證明不了出處，所以走封閉白名單：
+ * 每一層的 key 集合都固定（多一個未知 key 就 false，手寫的 `notes` 欄位進不來）、sessions 與 files 不得為空、
+ * 值型別逐欄比對。白名單取自實樹 20 份 `.impeccable/hook.cache.json`（299 個檔案條目）的實際欄位，
+ * 對不上一律 false，照擋保留（fail closed）。
+ */
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+const onlyKeys = (o: Record<string, unknown>, allowed: string[]) =>
+  Object.keys(o).every((k) => allowed.includes(k))
+
+function isCacheFileEntry(f: unknown): boolean {
+  if (!isPlainObject(f) || !onlyKeys(f, ['editCount', 'findings', 'stopBaseline', 'cleanAcked']))
+    return false
+  if (typeof f.editCount !== 'number' || !Number.isFinite(f.editCount)) return false
+  if (!Array.isArray(f.findings) || !f.findings.every((x) => typeof x === 'string')) return false
+  if ('cleanAcked' in f && typeof f.cleanAcked !== 'boolean') return false
+  if ('stopBaseline' in f) {
+    const sb = f.stopBaseline
+    if (!isPlainObject(sb) || !onlyKeys(sb, ['version', 'engine', 'counts'])) return false
+    if (typeof sb.version !== 'number' || typeof sb.engine !== 'string') return false
+    if (!isPlainObject(sb.counts) || !Object.values(sb.counts).every((n) => typeof n === 'number'))
+      return false
+  }
+  return true
+}
+
+function isCacheSession(s: unknown): boolean {
+  if (!isPlainObject(s) || !onlyKeys(s, ['updatedAt', 'files', 'designNoteShown', 'footerShown']))
+    return false
+  if (typeof s.updatedAt !== 'number' || !Number.isFinite(s.updatedAt)) return false
+  for (const k of ['designNoteShown', 'footerShown'])
+    if (k in s && typeof s[k] !== 'boolean') return false
+  if (!isPlainObject(s.files)) return false
+  const entries = Object.entries(s.files)
+  return entries.length > 0 && entries.every(([p, f]) => p.length > 0 && isCacheFileEntry(f))
+}
+
+export function isToolCacheContent(path: string, text: string): boolean {
+  if (path !== '.impeccable/hook.cache.json') return false
+  try {
+    const v = JSON.parse(text)
+    if (!isPlainObject(v) || !onlyKeys(v, ['version', 'sessions']) || v.version !== 1) return false
+    if (!isPlainObject(v.sessions)) return false
+    const sessions = Object.values(v.sessions)
+    return sessions.length > 0 && sessions.every(isCacheSession)
+  } catch {
+    return false
+  }
+}
+
+/** untracked 的工具快取單檔（`TOOL_CACHE_NOISE_FILES` 逐字相等、是一般檔不是目錄或 symlink，且內容形狀是產生端快取）。 */
+function isUntrackedToolCacheFile(repoRoot: string, path: string): boolean {
+  if (!TOOL_CACHE_NOISE_FILES.includes(path)) return false
+  try {
+    const abs = join(repoRoot, path)
+    return lstatSync(abs).isFile() && isToolCacheContent(path, readFileSync(abs, 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+/**
  * `--restore-projection-drift` 的分類：porcelain（不帶 `-z` 的換行格式，同 `onlyToolManagedDrift`）每一行
  * 拆成「可還原」「可移除」與「擋住」三堆。可還原＝已追蹤、只有修改／刪除的狀態碼，且路徑是 clade-managed 投影
  * （`isLockedProjectionPathFor`，與 merge-back／wip-dirty 同一份判準）、tool-managed flip、bootstrap 改寫
- * （`isCladeBootstrapDrift`：pnpm-workspace 代補行、`.pi/settings.json` 的 clade 條目、hook 區塊），或內容仍是
+ * （`isCladeBootstrapDrift`：pnpm-workspace 代補行、`.pi/settings.json` 的 clade 條目、hook 區塊、
+ * `.claude/settings.json` 的 `cap-` hook 註冊），或內容仍是
  * 所有權清單（`.clade/projections/*.json`）記的那一份（`isOwnedProjectionResidue`；已刪除的清單內路徑也算）。
- * 可移除＝untracked 的單一檔案、內容仍是所有權清單記的那一份，或只含 clade 條目的 `.pi/settings.json`
- * （HEAD 沒有它，不丟任何東西）。
+ * 可移除＝untracked 的單一檔案、內容仍是所有權清單記的那一份，只含 clade 條目的 `.pi/settings.json`
+ * （HEAD 沒有它，不丟任何東西），或 `isRemovableUntrackedNoise`（只有 pointer 的 CLAUDE.md、形狀對得上產生端的 `.impeccable/hook.cache.json`；手寫同名檔照擋）。
  * rename／staged-add／衝突、被收合的 untracked 目錄、內容被改過的清單內檔案一律擋住。
  * 被 quotePath 跳脫的非 ASCII 路徑對不上投影清單 → 落在擋住那堆，方向是 fail closed。
  */
@@ -950,7 +1680,8 @@ export function classifyRestorableDrift(
       if (
         isOwnedProjectionResidue(repoRoot, path, owned) ||
         isOwnedSkillLink(repoRoot, path, skillLinks) ||
-        isCladePiSettingsCreation(repoRoot, path)
+        isCladePiSettingsCreation(repoRoot, path) ||
+        isRemovableUntrackedNoise(repoRoot, path)
       )
         removable.push(path)
       else blocking.push(path)
@@ -978,7 +1709,8 @@ export function classifyRestorableDrift(
 /**
  * `--restore-projection-drift` 的本體：髒項**全部**是投影漂移（clade-managed 投影、所有權清單內的殘檔、
  * tool-managed flip 或 bootstrap 改寫）時，逐檔 `git checkout HEAD --` 還原（index＋worktree 都回 HEAD），
- * untracked 的清單內殘檔與只含 clade 條目的 `.pi/settings.json` 直接移除，並把 `.clade/projections` 清單與磁碟對齊（`reconcileOwnershipLedgers`），exit 0。
+ * untracked 的清單內殘檔、只含 clade 條目的 `.pi/settings.json`、只有 pointer 的 CLAUDE.md 與形狀合格的 `.impeccable/hook.cache.json` 直接移除，
+ * 並把 `.clade/projections` 清單（含 `hooks.json` 的 hook 收據）與磁碟對齊（`reconcileOwnershipLedgers`），exit 0。
  * 夾帶任何其它髒項 → 不動任何檔（全有或全無）、stdout 逐行印出擋住的路徑、exit 1；git／還原失敗 exit 2。
  * 還原只是回到 HEAD：投影本來就由 propagate 重生，NEVER 因此丟掉非投影改動。
  */
@@ -991,6 +1723,14 @@ function restoreProjectionDrift(repoRoot: string, porcelainOut: string): number 
   // 受管 symlink 先拆：`.claude/skills/<n>` 還是 symlink 時，底下 tracked 實體檔的 `git checkout HEAD --`
   // 會穿過 link 寫進 `.agents/skills/<n>/`（或被 git 拒絕），拆完才還原得回真正的目錄。
   const unlinked = new Set<string>()
+  // settings 與 hook 收據成對還原，排在任何其它改動之前
+  if (restorable.includes(CLAUDE_SETTINGS_PATH)) {
+    try {
+      restoreSettingsWithHookLedger(repoRoot)
+    } catch {
+      return 2
+    }
+  }
   for (const path of removable) {
     try {
       // symlink 要 unlink：`rmSync` 對指向目錄的 symlink 會 EISDIR
@@ -1003,12 +1743,9 @@ function restoreProjectionDrift(repoRoot: string, porcelainOut: string): number 
     }
   }
   for (const path of restorable) {
+    if (path === CLAUDE_SETTINGS_PATH) continue // 已連同收據還原
     try {
-      execFileSync('git', ['checkout', 'HEAD', '--', path], {
-        cwd: repoRoot,
-        env: cwdScopedGitEnv,
-        stdio: ['ignore', 'ignore', 'pipe'],
-      })
+      checkoutHead(repoRoot, path)
     } catch {
       return 2
     }
@@ -1057,7 +1794,33 @@ export function countUserDirty(repoRoot, landedBaseRef?: string): number | null 
   } catch {
     return null
   }
-  return blockingStatusPaths(repoRoot, entries, [], landedBaseRef).length
+  return blockingStatusPaths(repoRoot, entries, [], landedBaseRef, {
+    landedBootstrap: Boolean(landedBaseRef),
+  }).length
+}
+
+/**
+ * 與 CLI `--landed-noise-only` 共用的 fail-closed 判定：剔除可忽略漂移／bootstrap 漂移後，
+ * 剩餘 dirty 是否全落在 LANDED_DELIVERY_NOISE_PATHSPECS 內。讀不到 status 回 null（NEVER 當成乾淨）。
+ */
+export function isLandedNoiseOnly(
+  repoRoot: string,
+  landedBaseRef?: string,
+): { ok: boolean; blocking: string[]; hasDirty: boolean } | null {
+  let entries
+  try {
+    entries = readGitStatus(repoRoot, { env: readOnlyGitEnv, untracked: 'all' })
+  } catch {
+    return null
+  }
+  const blocking = blockingStatusPaths(
+    repoRoot,
+    entries,
+    LANDED_DELIVERY_NOISE_PATHSPECS,
+    landedBaseRef,
+    { landedBootstrap: true },
+  )
+  return { ok: blocking.length === 0, blocking, hasDirty: entries.length > 0 }
 }
 
 // CLI mode — 給 bash hook 用（exit code 表示有無 user WIP）。
@@ -1081,14 +1844,37 @@ function invokedAsCli() {
  * exit 0：是（含完全乾淨）；exit 1：有其他 dirty（stdout 列出）；exit 2：git 失敗（呼叫端保留）。
  * rename 行兩端都要在清單內。
  */
-function noiseOnlyCli(repoRoot: string, pathspecs: readonly string[]): number {
+function parseNoiseOnlyArgs(
+  argv: readonly string[],
+): { repoRoot: string; baseRef?: string } | null {
+  let repoRoot = ''
+  let baseRef: string | undefined
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--base') {
+      const val = argv[i + 1]
+      if (!val) return null
+      baseRef = val
+      i++
+    } else if (!repoRoot) {
+      repoRoot = argv[i]
+    }
+  }
+  return { repoRoot: repoRoot || process.cwd(), baseRef }
+}
+
+function noiseOnlyCli(
+  repoRoot: string,
+  pathspecs: readonly string[],
+  landedBootstrap = false,
+  landedBaseRef?: string,
+): number {
   let entries
   try {
-    entries = readGitStatus(repoRoot, { env: readOnlyGitEnv })
+    entries = readGitStatus(repoRoot, { env: readOnlyGitEnv, untracked: 'all' })
   } catch {
     return 2
   }
-  const rest = blockingStatusPaths(repoRoot, entries, pathspecs)
+  const rest = blockingStatusPaths(repoRoot, entries, pathspecs, landedBaseRef, { landedBootstrap })
   if (rest.length > 0) process.stdout.write(`${rest.join('\n')}\n`)
   return rest.length > 0 ? 1 : 0
 }
@@ -1098,14 +1884,18 @@ if (invokedAsCli() && process.argv[2] === '--landed-noise-pathspecs') {
   process.exit(0)
 }
 if (invokedAsCli() && process.argv[2] === '--landed-noise-only') {
-  process.exit(noiseOnlyCli(process.argv[3] || process.cwd(), LANDED_DELIVERY_NOISE_PATHSPECS))
+  const parsed = parseNoiseOnlyArgs(process.argv.slice(3))
+  if (!parsed) process.exit(2)
+  process.exit(noiseOnlyCli(parsed.repoRoot, LANDED_DELIVERY_NOISE_PATHSPECS, true, parsed.baseRef))
 }
 if (invokedAsCli() && process.argv[2] === '--tool-noise-pathspecs') {
   process.stdout.write(`${TOOL_CACHE_NOISE_PATHSPECS.join(',')}\n`)
   process.exit(0)
 }
 if (invokedAsCli() && process.argv[2] === '--tool-noise-only') {
-  process.exit(noiseOnlyCli(process.argv[3] || process.cwd(), TOOL_CACHE_NOISE_PATHSPECS))
+  const parsed = parseNoiseOnlyArgs(process.argv.slice(3))
+  if (!parsed) process.exit(2)
+  process.exit(noiseOnlyCli(parsed.repoRoot, TOOL_CACHE_NOISE_PATHSPECS, true, parsed.baseRef))
 }
 // `--tool-managed-only <repoRoot>`：stdin 收 `git status --porcelain` 輸出（呼叫端可先自行
 // 過濾，例如排除 append-only ledger），每一行髒項都是 tool-managed drift 時 stdout 印
@@ -1127,7 +1917,7 @@ if (invokedAsCli() && process.argv[2] === '--restore-tool-managed') {
 }
 // `--restore-projection-drift <repoRoot>`：stdin 同上；髒項全為 clade-managed 投影、tool-managed flip、
 // bootstrap 改寫，或內容仍是 `.clade/projections` 所有權清單所記的殘檔才處理（見 `restoreProjectionDrift`）：
-// 已追蹤的還原回 HEAD、untracked 的清單內檔案與只含 clade 條目的 `.pi/settings.json` 刪除，並同步改寫清單；否則不動任何檔並在 stdout 列出擋住的路徑（exit 1）。
+// 已追蹤的還原回 HEAD、untracked 的清單內檔案、只含 clade 條目的 `.pi/settings.json`、pointer-only 的 CLAUDE.md 與形狀合格的 `.impeccable/hook.cache.json` 刪除，並同步改寫清單；否則不動任何檔並在 stdout 列出擋住的路徑（exit 1）。
 // 舊版對端不認得 flag 時落進預設 CLI、fail-open exit 0 不還原——呼叫端的第二次 porcelain 複核仍會擋下。
 if (invokedAsCli() && process.argv[2] === '--restore-projection-drift') {
   process.exit(restoreProjectionDrift(process.argv[3] || process.cwd(), readFileSync(0, 'utf8')))

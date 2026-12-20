@@ -16,18 +16,27 @@
 #   status  唯讀：逐行印出 lock dir 內每個 lock 的持有者（TD-1072，見下方 print_status）
 #
 # env:
-#   CLADE_HEAVY_GATE_SLOTS   整台機器同時執行上限（預設 2，clamp 到 1..8）
+#   CLADE_HEAVY_GATE_SLOTS   整台機器同時執行上限／active fail-safe 靜態值（預設 2，clamp 到 1..20）
+#   CLADE_GATE_PROC_LOCKS    kernel 鎖表位置（預設 /proc/locks；測試指到空檔模擬「鎖表看不到 flock 持有者」的主機：
+#                            此時持有數退回靜態 1..N，admission 的 memory_ok 仍照讀、急件仍 fail-closed）
 #   CLADE_GATE_LOCK_DIR      lock 檔目錄（預設 ${XDG_RUNTIME_DIR:-/tmp}/clade-gates）
-#   CLADE_GATE_WAIT_TIMEOUT  wait 模式最長等待秒數（預設 1800）
+#   CLADE_GATE_ADMISSION_FILE  heavy-admission 控制器現況檔（預設 <lock dir 解析根>/admission.json；
+#                            新鮮 mode=active 時 effective 是名額，否則退回 CLADE_HEAVY_GATE_SLOTS）
+#   CLADE_HEAVY_ADMISSION_STALE_S  admission.json 新鮮窗口秒數（預設 90）
+#   CLADE_HEAVY_GATE_ADMIT_WAIT_S  全機准入鎖 heavy-admit.lock 單輪等待秒數（預設 5；逾時視同本輪沒名額）
+#   CLADE_GATE_WAIT_TIMEOUT  wait 模式最長等待秒數（預設 3600；值非數字時退回 1800）
 #   CLADE_GATE_SLOT_HELD     外層已持有 heavy slot＋repo lock；本層直接 exec，不重複上鎖（防自我死鎖）。
 #                            只有 heavy 路徑會 export 它——light 沒持有 heavy 資源，NEVER 替巢狀 gate 宣稱已持有
 #   CLADE_GATE_LIGHT_HELD    外層已持有 light slot；只讓巢狀的 light 直接 exec，巢狀 heavy 照常取鎖
 #   CLADE_GATE_SLOT_METRICS  設為檔案路徑時，取到 slot 後 append 一行 JSON
-#                            {key,mode,class,lane,slots,slot_wait_ms}（lane＝general|expedite）（opt-in，未設不寫；寫失敗不影響 gate）
+#                            {key,mode,class,lane,slots,admission,slot_wait_ms}（lane＝general|expedite；admission＝名額來源 admission|static|static-admission-invalid）（opt-in，未設不寫；寫失敗不影響 gate）
 #   CLADE_GATE_CLASS         heavy（預設）| light。由 clade-gate 判定後設定，本層讀完即 unset（W-2026-09-24-gate-slot-light-lane）
 #   CLADE_LIGHT_GATE_SLOTS   light 類整台機器同時執行上限（預設 2，clamp 到 1..8）
 #   CLADE_GATE_URGENT        1＝這趟 heavy 指令屬 flow 判定的急件（由 clade-gate 設定，本層讀完即 unset；
-#                            light 類忽略）。急件可取 expedite 保留名額、CPU 權重高於一般重指令（§ expedite lane）
+#                            light 類忽略）。急件可取 expedite 保留名額、CPU 權重高於一般重指令（§ expedite lane）；
+#                            active admission 的 memory_ok=false 時急件不能取 expedite、只照一般池 effective 走（FR-022）
+#   CLADE_GATE_LABEL         heavy gate label（typecheck/test/build…，由 clade-gate 設定，本層讀完即 unset）；
+#                            heavy 的 systemd scope 命名為 clade-gate-<label>-<pid>.scope 供控制器取 memory.peak
 #   CLADE_HEAVY_GATE_EXPEDITE_SLOTS  保留名額數（機器層設定；預設 0＝不啟用，行為與沒有保留名額時完全相同；clamp 0..4）
 #   CLADE_HEAVY_GATE_STARVE_S        一般重指令的等待上限秒數（預設 900）；等滿後急件不得再插隊
 #   CLADE_HEAVY_GATE_URGENT_CPU_WEIGHT  急件 scope 的 CPUWeight（預設 50，clamp 1..10000）
@@ -43,6 +52,10 @@
 # 兩層鎖：
 #   1. repo lock  —— 同一個 repo 同時只跑一個 heavy gate（去重：pre-push 與 post-edit 撞在一起）
 #   2. slot lock  —— 整台機器同時只跑 N 個 heavy gate（跨 repo 總量上限）
+#
+# /proc/locks 可用（且看得到 flock 持有者，見 _proc_locks_ok）時，heavy slot 的准入一律在 heavy-admit.lock 內先數全機持有數再取格：
+# active 掃 1..20（N 縮小後留在高號格的持有者仍算），shadow／fallback 靜態路徑同樣掃全機，
+# 不會因為 heavy-1 空著就超發；舊版副本不含 heavy-admit.lock 時，switch.ts 的 FR-027 前提檢查會拒絕切 active。
 #
 # light 類（W-2026-09-24-gate-slot-light-lane）：少數檔的定點測試不取上面兩層，改取獨立的 light-<i>.lock semaphore。
 # 動機：heavy slot 降到 1 之後（TD-685），重跑 5 個小測試檔要排在別 repo 的整套 suite 後面，
@@ -88,6 +101,9 @@ unset CLADE_GATE_CLASS
 GATE_URGENT=0
 [ "${CLADE_GATE_URGENT:-}" = 1 ] && GATE_URGENT=1
 unset CLADE_GATE_URGENT
+# heavy 指令類別（typecheck/test/build…）由 clade-gate 帶進來，只給具名 scope 用；讀完即 unset。
+GATE_LABEL=${CLADE_GATE_LABEL:-heavy}
+unset CLADE_GATE_LABEL
 OUTPUT_HEARTBEAT=${CLADE_GATE_OUTPUT_HEARTBEAT:-}
 HANG_REPORT=${CLADE_GATE_HANG_REPORT:-}
 unset CLADE_GATE_OUTPUT_HEARTBEAT CLADE_GATE_HANG_REPORT
@@ -122,6 +138,8 @@ _default_lock_dir() {
   printf '/tmp/clade-gates'
 }
 LOCK_DIR=${CLADE_GATE_LOCK_DIR:-$(_default_lock_dir)}
+# kernel 鎖表位置（預設 /proc/locks；測試可指到空檔模擬「看不到 flock 持有者」的環境）。
+PROC_LOCKS=${CLADE_GATE_PROC_LOCKS:-/proc/locks}
 [ "$mode" = status ] || mkdir -p "$LOCK_DIR" 2>/dev/null || exec "$@"
 
 # 上限 clamp（heavy 20、light 8）與 CI 併發設定的 SoT：scripts/test-lanes/lane-capacity.json
@@ -197,8 +215,11 @@ fi
 print_status() {
   local i lock
   printf 'lock_dir=%s\tslots=%s\n' "$LOCK_DIR" "$SLOTS"
-  for i in $(seq 1 "$SLOTS"); do
-    print_lock_status "$LOCK_DIR/heavy-$i.lock" "slot=$i/$SLOTS"
+  # active 名額縮小後，高號格可能仍有持有者；status 也掃到 hard clamp 20（不存在的格不印，避免噪音）。
+  for i in $(seq 1 20); do
+    if [ "$i" -le "$SLOTS" ] || [ -f "$LOCK_DIR/heavy-$i.lock" ] || [ -f "$LOCK_DIR/heavy-$i.lock.holder" ]; then
+      print_lock_status "$LOCK_DIR/heavy-$i.lock" "slot=$i/$SLOTS"
+    fi
   done
   # 保留名額只印有持有者的（同 light；heavy 行的 free/held 語義不變）。
   for i in $(seq 1 "$EXPEDITE_SLOTS"); do
@@ -237,14 +258,34 @@ valid_holder_pid() {
 # 0 = held，1 = free，2 = 判不出（沒有 /proc/locks 或 stat 不是 GNU 形式）。
 kernel_lock_state() {
   local lock=$1 dev ino key
-  [ -r /proc/locks ] || return 2
+  [ -r "$PROC_LOCKS" ] || return 2
   dev=$(stat -c '%d' "$lock" 2>/dev/null) || return 2
   ino=$(stat -c '%i' "$lock" 2>/dev/null) || return 2
   case "$dev$ino" in '' | *[!0-9]*) return 2 ;; esac
   # glibc dev_t 解碼；/proc/locks 以 `%02x:%02x:%lu` 印 major:minor:inode。
   key=$(printf '%02x:%02x:%s' "$(((dev >> 8) & 0xfff))" "$(((dev & 0xff) | ((dev >> 12) & 0xfff00)))" "$ino")
-  grep -q "FLOCK .* $key " /proc/locks && return 0
+  grep -q "FLOCK .* $key " "$PROC_LOCKS" && return 0
   return 1
+}
+
+# /proc/locks 能不能真的看見本機 flock 持有者。取鎖的是 `flock` 子行程（取完即結束），持有者在 kernel 鎖表裡是
+# 已死的 owner pid；在非 init pid namespace 的 /proc（例如 WSL2 的 CI runner：pidns 不是 init）裡，
+# 死 owner 翻不出 pid 而整列被濾掉，鎖表有內容卻永遠看不到任何 gate／flock 持有者——拿它數持有數會恆為 0 而超發。
+# 所以用跟 gate 取鎖同一種手法（flock 子行程）佔一個探測檔、再問 kernel_lock_state；看不到就視同沒有 /proc/locks。
+# 每個 gate-slot 行程只探一次（結果快取在 _PROC_LOCKS_OK）。
+_proc_locks_ok() {
+  [ -r "$PROC_LOCKS" ] || return 1
+  if [ -z "${_PROC_LOCKS_OK:-}" ]; then
+    local probe="$LOCK_DIR/.locks-probe.$$"
+    _PROC_LOCKS_OK=0
+    # exec 帶 2>/dev/null 會把本 shell 的 stderr 永久導掉，所以用群組包住再導。
+    if : >>"$probe" 2>/dev/null && { exec 7>>"$probe"; } 2>/dev/null; then
+      if flock -n 7 && kernel_lock_state "$probe"; then _PROC_LOCKS_OK=1; fi
+      exec 7>&-
+    fi
+    rm -f "$probe" 2>/dev/null || true
+  fi
+  [ "$_PROC_LOCKS_OK" = 1 ]
 }
 
 print_lock_status() {
@@ -613,25 +654,253 @@ _live_waiter() {
   return 1
 }
 
+# ── 控制器切換為生效（P2，W-2026-10-23-canary-psi-heavy-gate-urgent-expedite-lane 決策 2／FR-027～FR-031）──────────────
+# admission.json 的 mode 是 "active" 且 ts 在 CLADE_HEAVY_ADMISSION_STALE_S（初值 90 秒）內時，一般重指令的名額 N 取該檔的 effective
+# （含控制器內的記憶體硬保險絲，FR-010）；檔不存在、解析失敗、逾期、mode 不是 active、沒有 /proc/locks，一律用靜態值
+# CLADE_HEAVY_GATE_SLOTS（FR-028／FR-029，NEVER 退到下限、上限或最後一次輸出）。每次准入嘗試都重讀，所以名額變動只影響之後才申請的（FR-030）。
+# 讀檔只用 bash 內建字串操作與 date，不呼叫 node／jq。檔案位置與 controller 同一套解析：CLADE_HEAVY_ADMISSION_RUNTIME_DIR，否則預設 lock dir。
+ADMISSION_FILE=${CLADE_GATE_ADMISSION_FILE:-${CLADE_HEAVY_ADMISSION_RUNTIME_DIR:-$(_default_lock_dir)}/admission.json}
+ADMISSION_STALE_S=${CLADE_HEAVY_ADMISSION_STALE_S:-90}
+case "$ADMISSION_STALE_S" in
+  '' | *[!0-9]* | 0) ADMISSION_STALE_S=90 ;;
+esac
+# 全機准入協定版本（switch.ts 的 FR-027 前提以這一行判定副本相容；NEVER 只放在註解裡）。
+# 2＝兩條 lane 共用 heavy-admit.lock 內的單一准入判定、取格只在 1..N、heavy scope 具名 clade-gate-<label>-<pid>。
+# 例外：kernel 鎖表看不到 flock 持有者的主機（_proc_locks_ok 失敗）不走准入鎖，取格退回靜態 1..N；
+# 但新鮮 active 的 memory_ok 保險絲照讀（false 時以 sidecar 數全機持有數、達 effective 不放行；見 acquire_slot 靜態段，stderr 註記一次）。
+HEAVY_ADMISSION_PROTOCOL=2
+
+# 讀 admission.json。回 0＝新鮮且完整的 active，設 ADM_N（1..20）與 ADM_MEMOK（true／false／unknown）；
+# 回 1＝不是 active（檔不存在、mode 不是 active、沒有 /proc/locks）；回 2＝自稱 active 但不完整或逾期（FR-029 稽核要看得到）。
+# 完整性：控制器以原子 rename 寫整個物件；括號沒有全部配對收尾（截斷檔）、缺欄、effective 後面不是 ',' 一律不算 active。
+# 只看檔尾字樣不夠：截在 urgent_index 某一筆的 worktrees 陣列之後，檔尾一樣是 ']}'。
+
+# JSON.stringify 的單行物件是否收尾完整：去掉跳脫序列與字串後，只剩的括號必須能全部配對消掉。
+# 完整物件的任何真前綴都至少留一個未收的 '{'（截在字串中間則另外留下一個 '"'）。
+_json_brackets_closed() {
+  local skel prev
+  skel=$(printf '%s' "$1" | LC_ALL=C sed -e 's/\\.//g' -e 's/"[^"]*"//g' | LC_ALL=C tr -cd '{}[]"') || return 1
+  while [ -n "$skel" ]; do
+    prev=$skel
+    skel=${skel//'{}'/}
+    skel=${skel//'[]'/}
+    [ "$skel" != "$prev" ] || return 1
+  done
+  return 0
+}
+
+_admission_read() {
+  local txt head ts n rest tsec now
+  ADM_N=
+  ADM_MEMOK=unknown
+  # 只要求鎖表檔在（沒有 /proc/locks＝沒有 Linux 控制器可言）；它看不看得到 flock 持有者（_proc_locks_ok）只決定「數持有數」
+  # 能不能用，不影響控制器寫的 memory_ok——記憶體保險絲（FR-022）在鎖表看不到持有者的主機上照樣要生效。
+  [ -r "$PROC_LOCKS" ] || return 1
+  [ -r "$ADMISSION_FILE" ] || return 1
+  txt=$(cat "$ADMISSION_FILE" 2>/dev/null) || return 1
+  # 只看 urgent_index 之前的頂層欄位（索引內的字串不能冒充 mode／effective）。
+  head=${txt%%\"urgent_index\"*}
+  case "$head" in *'"mode":"active"'*) ;; *) return 1 ;; esac
+  case "$txt" in '{'*'"urgent_index":['*']}') ;; *) return 2 ;; esac
+  _json_brackets_closed "$txt" || return 2
+  case "$head" in *'"ts":"'*) ;; *) return 2 ;; esac
+  case "$head" in *'"effective":'*) ;; *) return 2 ;; esac
+  ts=${head#*\"ts\":\"}
+  ts=${ts%%\"*}
+  rest=${head#*\"effective\":}
+  n=${rest%%[!0-9]*}
+  case "$n" in '' | *[!0-9]*) return 2 ;; esac
+  case "${rest#"$n"}" in ,*) ;; *) return 2 ;; esac
+  tsec=$(date -d "$ts" +%s 2>/dev/null) || return 2
+  now=$(date +%s)
+  [ "$tsec" -le $((now + ADMISSION_STALE_S)) ] && [ $((now - tsec)) -le "$ADMISSION_STALE_S" ] || return 2
+  n=$((10#$n))
+  [ "$n" -lt 1 ] && n=1
+  [ "$n" -gt 20 ] && n=20
+  case "$head" in *'"memory_ok":true'*) ADM_MEMOK=true ;; *'"memory_ok":false'*) ADM_MEMOK=false ;; esac
+  ADM_N=$n
+  return 0
+}
+
+# FR-029：admission 自稱 active 卻逾期或不完整而退回靜態值時，每次呼叫在 stderr 留一行（metrics 另記 admission 來源）。
+_admission_fallback_noted=0
+_admission_fallback_note() {
+  [ "$_admission_fallback_noted" = 1 ] && return 0
+  _admission_fallback_noted=1
+  printf 'gate-slot: admission.json 自稱 active 但逾期或不完整（%s），本次改用靜態名額 N=%s（FR-029）\n' "$ADMISSION_FILE" "$SLOTS" >&2
+}
+
+# 鎖表盲區（acquire_slot 靜態段）讀到新鮮 active 時，每次呼叫在 stderr 留一行：effective 只在 memory_ok=false 時當上限。
+_admission_blind_noted=0
+_admission_blind_note() {
+  [ "$_admission_blind_noted" = 1 ] && return 0
+  _admission_blind_noted=1
+  printf 'gate-slot: kernel 鎖表看不到 flock 持有者，heavy 取格用靜態 N=%s；admission effective=%s 只在 memory_ok=false 時當全機上限（memory_ok=%s）\n' "$SLOTS" "$ADM_N" "$ADM_MEMOK" >&2
+}
+
+# 急件在 active 下能不能取 expedite（FR-022，fail-closed）：只有新鮮 active 明確 memory_ok=true 才可以；
+# false（保險絲觸發）與 unknown（控制器量不到記憶體）都不行。不是 active 時照 P1 靜態語義，可以取。
+# ADM_FUSE=1 是「鎖表看不到持有者、持有數退回靜態 1..N，但 admission 新鮮 active 的 memory_ok 仍要看」的路徑（acquire_slot 靜態段）。
+ADM_FUSE=0
+_expedite_allowed() {
+  [ "$ADMISSION_SOURCE" = admission ] || [ "$ADM_FUSE" = 1 ] || return 0
+  [ "$ADM_MEMOK" = true ]
+}
+
+# 取 <prefix>-1..<n> 中第一個 kernel 認定空著、且 flock -n 成功的格（fd 11..30 對應 1..20）。
+# 只在 1..N 內取：與不取准入鎖的舊版（同樣只掃 1..N）爭的是同一批格，flock 的互斥保證兩版並存時 1..N 內最多 N 個。
+_take_first_free() {
+  local prefix=$1 n=$2 i fd lock st
+  for i in $(seq 1 "$n"); do
+    lock="$LOCK_DIR/$prefix-$i.lock"
+    : >>"$lock" 2>/dev/null || continue
+    kernel_lock_state "$lock"
+    st=$?
+    [ "$st" = 0 ] && continue
+    fd=$((10 + i))
+    eval "exec $fd>>\"\$lock\"" 2>/dev/null || continue
+    if flock -n "$fd"; then
+      record_holder "$lock"
+      return 0
+    fi
+    eval "exec $fd>&-" 2>/dev/null || true
+  done
+  return 1
+}
+
+# 全機持有中的 <prefix>-1..<max> 數（NEVER 用 flock -n 探測）。
+# /proc/locks 說 held 就算；它沒列出時再認 sidecar（valid_holder_pid：pid 活著且真的開著這把鎖）：
+# 非 init pid namespace（LXC／docker 裡的 runner）的 /proc/locks 不列「取鎖行程已結束」的 flock，
+# 而 gate-slot 的鎖正是由已結束的 `flock` 子行程取的——只看 /proc/locks 會把持有者數成 0、超額放行。
+_held_count() {
+  local prefix=$1 max=$2 i lock c=0
+  for i in $(seq 1 "$max"); do
+    lock="$LOCK_DIR/$prefix-$i.lock"
+    [ -e "$lock" ] || continue
+    if kernel_lock_state "$lock" || valid_holder_pid "$lock" >/dev/null; then c=$((c + 1)); fi
+  done
+  printf '%s' "$c"
+}
+
+# heavy 類的一次准入嘗試（有 /proc/locks 時；決策 2／FR-022／FR-027～FR-030）。
+# 兩條 lane 共用一個判定：取全機准入鎖 heavy-admit.lock 之後，才在鎖內讀 admission、決定 N 與記憶體判定、數持有者、取格；
+# 鎖外 NEVER 先讀上限（等鎖期間控制器可能已把 N 調小）。
+#   N：新鮮完整的 active 取 effective，否則靜態 CLADE_HEAVY_GATE_SLOTS（FR-028）。
+#   一般池：heavy-1..20 的全機持有數 < N 才放行（高號格持有者也算，N 縮小時不搶佔、FR-030）；
+#           只有 active 的 memory_ok=false（effective 是記憶體容得下的全機總量）時 expedite 持有者才一併計入。
+#   保留池：急件且 _expedite_allowed 才取 expedite-1..EXPEDITE_SLOTS；取不到再走一般池。
+#   取格只在 1..N（見 _take_first_free）。取不到准入鎖（逾時）＝本輪沒名額。
+# $1＝1 是急件。回 0＝取到（GOT_LANE），1＝沒名額。
+_admit_heavy() {
+  local urgent=$1 rc held
+  ACTIVE_SLOTS=$SLOTS
+  : >>"$LOCK_DIR/heavy-admit.lock" 2>/dev/null || return 1
+  exec 8>>"$LOCK_DIR/heavy-admit.lock" || return 1
+  if ! flock -w "${CLADE_HEAVY_GATE_ADMIT_WAIT_S:-5}" 8; then
+    exec 8>&-
+    return 1
+  fi
+  if [ -n "${CLADE_HEAVY_GATE_TEST_HOLD_ADMIT_MS:-}" ]; then sleep "$(awk -v ms="$CLADE_HEAVY_GATE_TEST_HOLD_ADMIT_MS" 'BEGIN{printf "%.3f", ms/1000}')"; fi
+  _admission_read
+  rc=$?
+  if [ "$rc" = 0 ]; then
+    ACTIVE_SLOTS=$ADM_N
+    ADMISSION_SOURCE=admission
+  else
+    ADMISSION_SOURCE=static
+    if [ "$rc" = 2 ]; then
+      ADMISSION_SOURCE=static-admission-invalid
+      _admission_fallback_note
+    fi
+  fi
+  if [ "$urgent" = 1 ]; then
+    if _expedite_allowed && _take_first_free expedite "$EXPEDITE_SLOTS"; then
+      GOT_LANE=expedite
+      exec 8>&-
+      return 0
+    fi
+    if _live_waiter general 1; then
+      exec 8>&-
+      return 1
+    fi
+  fi
+  held=$(_held_count heavy 20)
+  if [ "$ADMISSION_SOURCE" = admission ] && [ "$ADM_MEMOK" = false ]; then
+    held=$((held + $(_held_count expedite 4)))
+  fi
+  if [ -n "${CLADE_HEAVY_GATE_TEST_AFTER_COUNT_MS:-}" ]; then sleep "$(awk -v ms="$CLADE_HEAVY_GATE_TEST_AFTER_COUNT_MS" 'BEGIN{printf "%.3f", ms/1000}')"; fi
+  if [ "$held" -lt "$ACTIVE_SLOTS" ] && _take_first_free heavy "$ACTIVE_SLOTS"; then
+    exec 8>&-
+    return 0
+  fi
+  exec 8>&-
+  return 1
+}
+
 # 一次取名額的嘗試；成功回 0（GOT_LANE=expedite|general）。
 acquire_slot() {
+  local urgent=0
   GOT_LANE=general
-  if [ "$EXPEDITE_ON" = 1 ] && [ "$LANE_URGENT" = 1 ]; then
-    # 急件先看保留名額；滿了才看一般名額，而且有等滿上限的一般登記時不取一般名額（FR-019，雙向讓位的急件一側）。
-    if _scan_pool expedite "$EXPEDITE_SLOTS"; then
+  [ "$EXPEDITE_ON" = 1 ] && [ "$LANE_URGENT" = 1 ] && urgent=1
+  if [ "$EXPEDITE_ON" = 1 ] && [ "$urgent" = 0 ]; then
+    # 一般重指令：有活著的急件在等、而且自己還沒等滿上限就讓出這一輪（雙向讓位的一般一側）。
+    # try 模式沒有登記、永遠沒等滿，所以也會讓位（BUSY）；急件不會被 post-edit 的短 try 搶走名額。
+    # 急件在 active 下取不到 expedite（記憶體不足或量不到）時和一般重指令搶同一個 N，不讓位（避免讓給註定排在同池的急件而餓等 STARVE_S）。
+    # 這只是讓位的啟發式；名額判定本身在 _admit_heavy 的准入鎖內。
+    if _live_waiter urgent && ! _self_starved; then
+      ADMISSION_SOURCE=static
+      _admission_read && ADMISSION_SOURCE=admission
+      _expedite_allowed && return 1
+    fi
+  fi
+  if [ "$SLOT_PREFIX" = heavy ] && _proc_locks_ok; then
+    _admit_heavy "$urgent"
+    return
+  fi
+  # 沒有 /proc/locks、或它看不到 flock 持有者（macOS、非 init pidns 的 WSL／LXC 等）：鎖表數不到持有者，取格退回 P1 的
+  # 「1..N 取第一個空格」（N＝靜態值）。但控制器的 memory_ok 與鎖表無關，新鮮 active 時記憶體保險絲（FR-010／FR-022）照樣生效：
+  #   急件 memory_ok 非 true 不取 expedite（fail-closed）；
+  #   memory_ok=false 時 effective 是控制器夾到「執行中數量」的全機上限（lib.ts memory-fuse-cap），以 sidecar
+  #   （_held_count 的 valid_holder_pid）數 heavy＋expedite 全機持有數，達 effective 就不放新的進來（與 _admit_heavy 同語意）。
+  # memory_ok 非 false 時 effective 不當上限（盲區的 1..N 取格才是互斥保證），stderr 註記一次。
+  # 「數持有數 → 取格 → 寫 sidecar」要在 heavy-admit.lock 內一氣呵成（與 _admit_heavy 同一把鎖）：
+  # 否則兩支並發申請各自數到 0、分別取到 heavy-1／heavy-2 而同時執行，繞過 memory_ok=false 的 effective 上限（0-A F-021a2ccea0）。
+  # 只有 memory_ok=false 的保險絲路徑才需要這把鎖（其餘盲區取格靠 1..N 的 flock 互斥，不碰准入鎖）。
+  local _blind_rc
+  _acquire_static_pool "$urgent"
+  _blind_rc=$?
+  { exec 8>&-; } 2>/dev/null || true # 不能寫成 exec 8>&- 2>/dev/null：那會把本 shell 的 stderr 永久導掉
+  return "$_blind_rc"
+}
+
+# 鎖表盲區／無 /proc/locks 的取格本體；memory_ok=false 時自己取 heavy-admit.lock（fd 8，由 acquire_slot 收尾釋放）。$1＝1 是急件。
+_acquire_static_pool() {
+  local urgent=$1
+  ADMISSION_SOURCE=static
+  ADM_FUSE=0
+  ACTIVE_SLOTS=$SLOTS
+  [ "$SLOT_PREFIX" = heavy ] || ACTIVE_SLOTS=$LIGHT_SLOTS
+  if [ "$SLOT_PREFIX" = heavy ] && _admission_read; then
+    ADM_FUSE=1
+    _admission_blind_note
+    if [ "$ADM_MEMOK" = false ]; then
+      : >>"$LOCK_DIR/heavy-admit.lock" 2>/dev/null || return 1
+      exec 8>>"$LOCK_DIR/heavy-admit.lock" || return 1
+      flock -w "${CLADE_HEAVY_GATE_ADMIT_WAIT_S:-5}" 8 || return 1
+      # 鎖內重讀：等鎖期間控制器可能已改 N／memory_ok（與 _admit_heavy 同：鎖外 NEVER 先讀上限）。
+      _admission_read || ADM_FUSE=0
+    fi
+  fi
+  if [ "$urgent" = 1 ]; then
+    if _expedite_allowed && _scan_pool expedite "$EXPEDITE_SLOTS"; then
       GOT_LANE=expedite
       return 0
     fi
     _live_waiter general 1 && return 1
-    _scan_pool "$SLOT_PREFIX" "$ACTIVE_SLOTS"
-    return
   fi
-  if [ "$EXPEDITE_ON" = 1 ]; then
-    # 一般重指令：有活著的急件在等、而且自己還沒等滿上限就讓出這一輪（雙向讓位的一般一側）。
-    # try 模式沒有登記、永遠沒等滿，所以也會讓位（BUSY）；急件不會被 post-edit 的短 try 搶走名額。
-    if _live_waiter urgent && ! _self_starved; then
-      return 1
-    fi
+  if [ "$ADM_FUSE" = 1 ] && [ "$ADM_MEMOK" = false ] &&
+    [ $(($(_held_count heavy 20) + $(_held_count expedite 4))) -ge "$ADM_N" ]; then
+    return 1
   fi
   _scan_pool "$SLOT_PREFIX" "$ACTIVE_SLOTS"
 }
@@ -645,20 +914,27 @@ if ! acquire_slot; then
   fi
   # 只有「每個 slot 都是祖先持有」才是死局；其餘 slot 是別的 gate 持有，自己會放。
   _slot_locks=()
-  for si in $(seq 1 "$ACTIVE_SLOTS"); do _slot_locks+=("$LOCK_DIR/$SLOT_PREFIX-$si.lock"); done
+  # 生效模式的持有者可能在 N 以外的高號格（N 縮小後），掃整個 1..20；靜態模式維持 1..N。
+  # 鎖表盲區＋新鮮 active（ADM_FUSE=1）時持有者同樣可能在高號格（admission effective／靜態 N 與持有者取格時不同），也掃 1..20。
+  _range=$ACTIVE_SLOTS
+  [ "$SLOT_PREFIX" = heavy ] && { _proc_locks_ok || [ "$ADM_FUSE" = 1 ]; } && _range=20
+  # 盲區＋memory_ok=false 時 acquire_slot 以 effective（ADM_N）擋人，祖先自等的死局門檻也要用同一個數。
+  _self_limit=$ACTIVE_SLOTS
+  [ "$ADM_FUSE" = 1 ] && [ "$ADM_MEMOK" = false ] && [ "$ADM_N" -lt "$_self_limit" ] && _self_limit=$ADM_N
+  for si in $(seq 1 "$_range"); do _slot_locks+=("$LOCK_DIR/$SLOT_PREFIX-$si.lock"); done
   _self_held=0
   for _slot_lock in "${_slot_locks[@]}"; do
     _self=$(ancestor_holder "$_slot_lock") && _self_held=$((_self_held + 1)) && _self_last=$_self
   done
-  if [ "$_self_held" -ge "$ACTIVE_SLOTS" ]; then refuse_self_wait "${_self_last% *}" "${_self_last##* }"; fi
+  if [ "$_self_held" -ge "$_self_limit" ]; then refuse_self_wait "${_self_last% *}" "${_self_last##* }"; fi
   _wait_register
   deadline=$(($(date +%s) + WAIT_TIMEOUT))
   until acquire_slot; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
       # 印所有 slot lock 的 holder 診斷
-      for si in $(seq 1 "$ACTIVE_SLOTS"); do
+      for si in $(seq 1 "$_range"); do
         slot_lock="$LOCK_DIR/$SLOT_PREFIX-$si.lock"
-        [ -f "$slot_lock" ] && print_holder_diag "$slot_lock" "$SLOT_PREFIX slot $si/$ACTIVE_SLOTS holder (slot acquire timed out after ${WAIT_TIMEOUT}s, key=$safe_key)"
+        [ -f "$slot_lock" ] && print_holder_diag "$slot_lock" "$SLOT_PREFIX slot $si/$ACTIVE_SLOTS holder (slot acquire timed out after ${WAIT_TIMEOUT}s, key=$safe_key, admission=${ADMISSION_SOURCE:-static})"
       done
       exit "$BUSY"
     fi
@@ -682,8 +958,8 @@ fi
 # 本行程已不存在，NEVER 為了量 run time 改成背景執行（會丟掉 TTY 與 process group）。
 if [ -n "${CLADE_GATE_SLOT_METRICS:-}" ] && [ -n "$_wait_started_ms" ]; then
   _waited_ms=$(($(_now_ms) - _wait_started_ms))
-  printf '{"key":"%s","mode":"%s","class":"%s","lane":"%s","slots":%s,"slot_wait_ms":%s}\n' \
-    "$safe_key" "$mode" "$GATE_CLASS" "${GOT_LANE:-general}" "$ACTIVE_SLOTS" "$_waited_ms" >>"$CLADE_GATE_SLOT_METRICS" 2>/dev/null || true
+  printf '{"key":"%s","mode":"%s","class":"%s","lane":"%s","slots":%s,"admission":"%s","slot_wait_ms":%s}\n' \
+    "$safe_key" "$mode" "$GATE_CLASS" "${GOT_LANE:-general}" "$ACTIVE_SLOTS" "${ADMISSION_SOURCE:-static}" "$_waited_ms" >>"$CLADE_GATE_SLOT_METRICS" 2>/dev/null || true
 fi
 
 # ── holder 端自願上界 ──────────────────────────────────────────────────────
@@ -957,13 +1233,19 @@ if mem_scope_available; then
   # 數字權重所有 systemd 版本都認得，所以急件不受 <252 的限制。
   # 沒有任何重指令 slice 載入時（gate_slice_args 為空）scope 會落在預設 slice、與互動 session 平起平坐，
   # 數字權重會把 300ms 的 TUI 喚醒延遲帶回來——此時急件不升權，維持 idle（急件仍享有保留名額，只是 CPU 不加權）。
+  gate_unit_args=()
+  if [ "$GATE_CLASS" = heavy ]; then
+    _gate_unit_label=$(printf '%s' "$GATE_LABEL" | tr -c 'A-Za-z0-9_.-' '-')
+    [ -n "$_gate_unit_label" ] || _gate_unit_label=heavy
+    gate_unit_args=(--unit="clade-gate-${_gate_unit_label}-$$")
+  fi
   gate_cpu_args=()
   if [ "$LANE_URGENT" = 1 ] && [ "${#gate_slice_args[@]}" -gt 0 ]; then
     gate_cpu_args=(-p "CPUWeight=$URGENT_CPU_WEIGHT")
   elif [ "$(systemctl --version 2>/dev/null | awk 'NR == 1 { print $2 + 0 }')" -ge 252 ] 2>/dev/null; then
     gate_cpu_args=(-p CPUWeight=idle)
   fi
-  exec systemd-run --user --scope -q "${gate_slice_args[@]}" "${gate_cpu_args[@]}" \
+  exec systemd-run --user --scope -q "${gate_unit_args[@]}" "${gate_slice_args[@]}" "${gate_cpu_args[@]}" \
     -p MemoryHigh="$GATE_MEM_HIGH" -p MemoryMax="$GATE_MEM_MAX" -p MemorySwapMax=0 \
     "$@"
 fi

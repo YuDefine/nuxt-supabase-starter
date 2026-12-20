@@ -20,7 +20,7 @@
  *
  * CLI:
  *   node scan.mjs [--staged|--all] [--layer pre-commit|ratchet|all] [--ratchet]
- *                 [--write-baseline] [--json] [--help]
+ *                 [--write-baseline] [--prune-managed-baseline] [--json] [--help]
  *
  *   --staged          掃 git diff --cached --name-only --diff-filter=ACM
  *   --all             掃 git ls-files（全 tracked 檔；預設，--staged/--all 未給時走這個）
@@ -34,6 +34,12 @@
  *                     --ratchet／--write-baseline 不計 clade 投影（managed）檔：檔頭有 `🔒 LOCKED — managed
  *                     by clade` banner，或在 `.claude/skills/`／`.agents/skills/` 投影根目錄下；判定只看 checkout 後就有的
  *                     東西（檔頭、路徑），不讀 gitignored 的 projection ledger——本機與 CI 才判得一致；baseline 只管 consumer 自家檔
+ *   --prune-managed-baseline
+ *                     不重掃、不審視 consumer 自家 entry；只把既有 baseline 裡「有證據」是 clade 投影
+ *                     的 entry 移除（檔頭 banner，或 skills 根目錄下且在 `.clade/projections` 所有權清單內；
+ *                     目錄前綴不算證據），rule key 即使清空也保留 `{}`（收斂證據不丟）。
+ *                     baseline 是 symlink 時拒寫（exit 0、skipped=baseline-symlink）。輸出 JSON 一律帶
+ *                     `mode: "prune-managed-baseline"`，caller 靠它辨認這支 scan.ts 真的跑了 prune
  *   --json            機器可讀 JSON 輸出到 stdout；未給則人讀 markdown 輸出到 stderr
  *
  * fileGlob 支援：
@@ -83,10 +89,16 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isRecord } from '../scripts/lib/json-unknown.ts'
+import {
+  createPruneOwnership,
+  isManagedBaselineFile,
+  pruneManagedBaselineEntries,
+  serializeReviewBaseline,
+} from '../scripts/lib/review-rules-managed-baseline.ts'
 import { isLockedProjectionPathFor } from '../scripts/locked-projection.ts'
 
 class UsageError extends Error {}
@@ -414,24 +426,13 @@ function scan(rules: Rule[], files: string[], readFile: ReadFile): Violation[] {
 // 在 consumer 端改不了（下次 propagate 覆寫），clade 升版後它們的命中數會變動，
 // 計進 baseline 就等於每次升版都擋死 consumer 的 push。
 // 判定來源只取 checkout 後就有的東西，本機與 CI（fresh checkout）才會判出同一個結果：
-//   1. 檔頭 banner：前 3 行內有註解行含 signature（sync-vendor／sync-rules 注入；與
-//      `scripts/lib/vendor-banner.ts` 的 BANNER_HEADER_LINES 同值，改一邊 MUST 同改另一邊）
+//   1. 檔頭 banner：前 3 行內有註解行含 signature（sync-vendor／sync-rules 注入；
+//      判定本體在 `vendor/scripts/lib/review-rules-managed-baseline.ts`）
 //   2. 投影根目錄：`.claude/skills/`、`.agents/skills/`（skill 投影檔不注 banner；consumer 端這兩個
 //      目錄是工具鏈檔，不是業務碼，整個目錄排除）
 // **NEVER 讀 `.clade/projections/*.json` ledger 當第三個來源**：它在 consumer 端 gitignored
 // （scripts/sync-rules.ts），CI 的 fresh checkout 沒有，加進來會讓 baseline（本機寫、不含這些檔）
 // 與 CI 實測不一致 → 本機綠、CI 紅。
-const MANAGED_SIGNATURE = '🔒 LOCKED — managed by clade'
-const MANAGED_PROJECTION_ROOT_RE = /^\.(claude|agents)\/skills\//
-const MANAGED_HEADER_LINES = 3
-const MANAGED_COMMENT_LINE_RE = /^\s*(\/\/|#|<!--|\/\*|\*)/
-
-function hasManagedBanner(text: string) {
-  return text
-    .split('\n', MANAGED_HEADER_LINES)
-    .some((line) => MANAGED_COMMENT_LINE_RE.test(line) && line.includes(MANAGED_SIGNATURE))
-}
-
 /** 把違規裡屬於 managed 檔的剔掉，回傳剩下的與被剔掉的檔數。只在 ratchet／write-baseline 用。 */
 function dropManagedViolations(violations: Violation[], readFile: ReadFile) {
   if (violations.length === 0) return { kept: violations, managedFiles: 0 }
@@ -439,14 +440,7 @@ function dropManagedViolations(violations: Violation[], readFile: ReadFile) {
   const isManaged = (file: string) => {
     const cached = verdict.get(file)
     if (cached !== undefined) return cached
-    let managed = MANAGED_PROJECTION_ROOT_RE.test(file)
-    if (!managed) {
-      try {
-        managed = hasManagedBanner(readFile(file))
-      } catch {
-        managed = false
-      }
-    }
+    const managed = isManagedBaselineFile(file, readFile)
     verdict.set(file, managed)
     return managed
   }
@@ -736,6 +730,7 @@ function usage() {
 用法：
   node scan.mjs [--staged|--all] [--layer pre-commit|ratchet|all] [--ratchet]
                 [--include <glob>]... [--root <dir>] [--write-baseline] [--json] [--help]
+  node scan.mjs --prune-managed-baseline [--root <dir>] [--json]  # 清 baseline 內 managed 檔 entry
   node scan.mjs --relevant-from <file> [--layer ...]   # 這批 changed paths 值不值得掃（exit 0=值得 / 3=不值得）
 
 範例：
@@ -776,7 +771,16 @@ function main() {
 
   const wantRatchet = argv.includes('--ratchet')
   const wantWriteBaseline = argv.includes('--write-baseline')
+  const wantPruneManagedBaseline = argv.includes('--prune-managed-baseline')
   const wantJson = argv.includes('--json')
+  if (
+    wantPruneManagedBaseline &&
+    (wantRatchet || wantWriteBaseline || wantStaged || wantAll || argv.includes('--relevant-from'))
+  ) {
+    throw new UsageError(
+      '--prune-managed-baseline 不可與 --ratchet／--write-baseline／--staged／--all／--relevant-from 同時指定',
+    )
+  }
 
   const relevantIdx = argv.indexOf('--relevant-from')
   const relevantFrom = relevantIdx >= 0 ? (argv[relevantIdx + 1] ?? '') : ''
@@ -791,6 +795,87 @@ function main() {
   }
 
   const consumerRoot = resolveConsumerRoot(rootArg || undefined)
+
+  if (wantPruneManagedBaseline) {
+    const baselinePath = join(consumerRoot, 'review-rules-baseline.json')
+    if (!existsSync(baselinePath)) {
+      const skipped = {
+        mode: 'prune-managed-baseline',
+        path: baselinePath,
+        changed: false,
+        skipped: 'baseline-missing',
+        removedEntries: 0,
+        removedFiles: [],
+      }
+      if (wantJson) process.stdout.write(`${JSON.stringify(skipped)}\n`)
+      else
+        process.stderr.write(
+          `ℹ️  review-rules-baseline.json 不存在，無 managed entry 可清：${baselinePath}\n`,
+        )
+      process.exitCode = 0
+      return
+    }
+
+    // baseline 是 symlink（常見於多 repo 共用同一份）：就地改寫會落到 checkout 外、consumer 的
+    // git diff 看不到。拒寫，交給 consumer 自己處理。
+    if (lstatSync(baselinePath).isSymbolicLink()) {
+      const skipped = {
+        mode: 'prune-managed-baseline',
+        path: baselinePath,
+        changed: false,
+        skipped: 'baseline-symlink',
+        removedEntries: 0,
+        removedFiles: [],
+      }
+      if (wantJson) process.stdout.write(`${JSON.stringify(skipped)}\n`)
+      else
+        process.stderr.write(
+          `ℹ️  review-rules-baseline.json 是 symlink，拒絕改寫（會落到 checkout 外）：${baselinePath}\n`,
+        )
+      process.exitCode = 0
+      return
+    }
+
+    let baseline: Baseline
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(baselinePath, 'utf8'))
+      if (!isRecord(parsed)) throw new Error('top-level value is not an object')
+      baseline = parsed as Baseline
+    } catch (err) {
+      process.stderr.write(
+        `✘ review-rules-baseline.json 解析失敗，拒絕改寫：${(err as Error).message}\n`,
+      )
+      process.exitCode = 3
+      return
+    }
+
+    const readFile: ReadFile = (f) => readFileSync(join(consumerRoot, f), 'utf8')
+    const { pruned, removed } = pruneManagedBaselineEntries(
+      baseline,
+      createPruneOwnership(consumerRoot, readFile),
+    )
+    if (removed.length > 0) writeFileSync(baselinePath, serializeReviewBaseline(pruned), 'utf8')
+    const removedFiles = [...new Set(removed.map((r) => r.file))].toSorted()
+    const result = {
+      mode: 'prune-managed-baseline',
+      path: baselinePath,
+      changed: removed.length > 0,
+      removedEntries: removed.length,
+      removedFiles,
+    }
+    if (wantJson) {
+      process.stdout.write(`${JSON.stringify(result)}\n`)
+    } else {
+      process.stderr.write(
+        removed.length > 0
+          ? `✅ baseline managed entry 已清：${baselinePath}（移除 ${removed.length} 筆／${removedFiles.length} 檔）\n`
+          : `✅ baseline 無 managed 檔 entry：${baselinePath}\n`,
+      )
+    }
+    process.exitCode = 0
+    return
+  }
+
   const patternsPath = join(consumerRoot, 'vendor', 'review-rules', 'patterns.json')
 
   if (!existsSync(patternsPath)) {

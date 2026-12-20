@@ -1,10 +1,13 @@
 import {
   cpSync,
+  type Dirent,
   existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { randomBytes } from 'node:crypto'
@@ -13,6 +16,7 @@ import { applyEvlogPreset } from './evlog-preset'
 import { getModuleById } from './features'
 import { applyOverlay } from './overlays'
 import { applyStripManifest, loadStripManifest } from './strip-manifest'
+import { THEME_REQUIRED_FEATURE, applyTheme, loadTheme } from './themes'
 import {
   DB_STACKS_WITHOUT_SUPABASE,
   DEFAULT_DB_STACK,
@@ -31,6 +35,8 @@ export interface AssembleProjectOptions {
    * 既有的 `.gitignore` 聯集，而不是直接覆蓋掉它。
    */
   mergeExistingGitignore?: boolean
+  /** 主題檔位 id（themes/<id>.json）；寫死進 app.config.ts / main.css / nuxt.config.ts。 */
+  theme?: string
 }
 
 export function assembleProject(
@@ -42,6 +48,13 @@ export function assembleProject(
   dbStack: DbStack = DEFAULT_DB_STACK,
   options: AssembleProjectOptions = {},
 ): void {
+  // 主題只對 Nuxt UI 生效：沒有 ui feature 就在寫第一個檔之前拒絕（CLI 端已自動補 ui）。
+  if (options.theme && !selectedFeatureIds.includes(THEME_REQUIRED_FEATURE)) {
+    throw new Error(
+      `主題檔位 ${options.theme} 需要 ${THEME_REQUIRED_FEATURE} feature（@nuxt/ui），目前 features 沒有它`,
+    )
+  }
+
   // 1. Copy base template
   const existingGitignore =
     options.mergeExistingGitignore && existsSync(join(targetDir, '.gitignore'))
@@ -111,6 +124,11 @@ export function assembleProject(
   // 10. Replace template placeholders
   replacePlaceholders(targetDir, projectName)
 
+  // 10b. 主題檔位（plans/82 S1）：在 nuxt.config.ts 生成之後、strip 之前寫入。
+  if (options.theme) {
+    applyTheme(targetDir, loadTheme(options.theme))
+  }
+
   // 11. Apply evlog preset (overlay file set on top of starter template)
   // baseline 是 default — starter template 自家已含 baseline wiring (M3b.1)，
   // 所以 baseline 套等於再次覆蓋（idempotent）。如需 d-pattern-audit / nuxthub-ai
@@ -178,7 +196,7 @@ function mergeGitignore(gitignorePath: string, existingContent: string): void {
   writeFileSync(gitignorePath, `${base}\n# --- nuxt-supabase-starter ---\n${added.join('\n')}\n`)
 }
 
-function copyDirectory(src: string, dest: string): void {
+export function copyDirectory(src: string, dest: string): void {
   if (!existsSync(src)) return
 
   const entries = readdirSync(src, { withFileTypes: true })
@@ -188,13 +206,7 @@ function copyDirectory(src: string, dest: string): void {
 
     if (entry.name === '.gitkeep') continue
 
-    if (entry.isDirectory()) {
-      mkdirSync(destPath, { recursive: true })
-      copyDirectory(srcPath, destPath)
-    } else {
-      mkdirSync(dirname(destPath), { recursive: true })
-      cpSync(srcPath, destPath)
-    }
+    copyEntry(entry, srcPath, destPath, copyDirectory)
   }
 }
 
@@ -207,13 +219,28 @@ function copyDirectoryFiltered(src: string, dest: string, exclude: Set<string>):
     const srcPath = join(src, entry.name)
     const destPath = join(dest, entry.name)
 
-    if (entry.isDirectory()) {
-      mkdirSync(destPath, { recursive: true })
-      copyDirectoryFiltered(srcPath, destPath, exclude)
-    } else {
-      mkdirSync(dirname(destPath), { recursive: true })
-      cpSync(srcPath, destPath)
-    }
+    copyEntry(entry, srcPath, destPath, (from, to) => copyDirectoryFiltered(from, to, exclude))
+  }
+}
+
+/**
+ * symlink 一律解參照成實體內容：clade 的 skill 版型把 `.claude/skills/<n>` 做成指向
+ * `.agents/skills/<n>` 的目錄 symlink，而新專案不一定帶 `.agents/`（只選 claude-code 時
+ * 沒有），照抄 link 會斷鏈。斷鏈的來源讓 statSync 直接丟錯，NEVER 靜默略過。
+ */
+function copyEntry(
+  entry: Dirent,
+  srcPath: string,
+  destPath: string,
+  recurse: (src: string, dest: string) => void,
+): void {
+  const stat = entry.isSymbolicLink() ? statSync(srcPath) : entry
+  if (stat.isDirectory()) {
+    mkdirSync(destPath, { recursive: true })
+    recurse(srcPath, destPath)
+  } else {
+    mkdirSync(dirname(destPath), { recursive: true })
+    cpSync(entry.isSymbolicLink() ? realpathSync(srcPath) : srcPath, destPath)
   }
 }
 

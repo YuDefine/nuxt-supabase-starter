@@ -78,12 +78,12 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
       // Evidence 2026-11-09 (desk main + 142 linked worktrees, 9,641,754 entries, and zenbook main
       // + 129 linked worktrees, 12,493,620 entries, all ext4; plan
       // W-2026-09-29-preservation-resource-adapters
-      // evidence/2026-11-09-<consumer-a>-<consumer-d>-<consumer-h>-inventory.md): nested
+      // evidence/2026-11-09-<consumer-a>-<consumer-d>-<consumer-g>-inventory.md): nested
       // repositories are gitignored Pi clones `.pi/git/github.com/YuDefine/clade/.git` (desk main +
       // 10 trees, zenbook main); no gitlink or .gitmodules, no objects/info/alternates, no
       // `filter=lfs` attribute or .git/lfs (only the host-wide git config filter); 0 special files
       // and no posix ACL; exactly two Samba `user.DOSATTRIB` xattrs on desk main's
-      // `docs/archives/openspec/**/.openspec.yaml` (<consumer-j> precedent: xattr declared-present).
+      // archived docs files (<consumer-i> precedent: xattr declared-present).
       // 534 symlinks look external to the walker, 525 resolve lexically inside their tree; the 9
       // that leave it (`.env.<client-a>`/`.env.shared` and `node_modules` links into main's tree,
       // `.clade/bin/{clade-gate,vp}` in ci-stabilize) churn per worktree — no allowlist (<consumer-b>
@@ -124,7 +124,7 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
     {
       // Evidence 2026-11-09 (desk 17 trees 637,620 entries + zenbook 17 trees 1,363,536 entries,
       // all ext4; plan W-2026-09-29-preservation-resource-adapters
-      // evidence/2026-11-09-<consumer-a>-<consumer-d>-<consumer-h>-inventory.md): the only nested
+      // evidence/2026-11-09-<consumer-a>-<consumer-d>-<consumer-g>-inventory.md): the only nested
       // repositories are gitignored Pi clones `.pi/git/github.com/YuDefine/clade/.git` (desk main +
       // 1 worktree); no gitlink or .gitmodules, no objects/info/alternates, no `filter=lfs`
       // attribute or .git/lfs (only the host-wide git config filter); 0 special files, no xattr and
@@ -171,7 +171,7 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
       // files / posix ACL / xattr; 80 stale external symlinks under main's
       // `.claude/worktrees/agent-*/.claude/rules/*.md` (-> ~/...) plus a
       // `node_modules` cross-tree link in 2 trees — no allowlist: observed paths churn
-      // per agent worktree, exact-match entries would block captures (<consumer-j>
+      // per agent worktree, exact-match entries would block captures (<consumer-i>
       // precedent). Dev resources verified on fc-supabase-dev: <consumer-b>_base + 82 `<consumer-b>_wt_*`
       // clone databases, 54 `<consumer-b>-pgrst-wt-*`/`<consumer-b>-storage-wt-*` sidecar containers, 61
       // `<consumer-b>-storage-wt-*-data` + `supabase_{db,storage,edge_runtime}_<consumer-b>` volumes;
@@ -198,10 +198,10 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
     },
   ],
   [
-    '<consumer-k>',
+    '<consumer-j>',
     {
       // Evidence 2026-10-15 (main + 21 linked worktrees, 1,186,861 entries on ext4; plan
-      // evidence/2026-10-15-<consumer-k>-inventory.md): the only nested repository is the
+      // evidence/2026-10-15-<consumer-j>-inventory.md): the only nested repository is the
       // gitignored Pi clone `.pi/git/github.com/YuDefine/clade/.git` in main; no gitlink or
       // .gitmodules, no objects/info/alternates, no `filter=lfs` attribute or .git/lfs (only
       // the host-wide git config filter); 0 special files, no xattr and so no posix ACL. 65,332
@@ -233,20 +233,20 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
     },
   ],
   [
-    '<consumer-m>',
+    '<consumer-l>',
     {
       // Evidence 2026-11-06 (main + 25 linked worktrees + 1 review-snap clone, 2,281,744
       // entries on ext4; plan W-2026-09-29-preservation-resource-adapters
-      // evidence/2026-11-06-<consumer-m>-inventory.md): the only nested repositories are
+      // evidence/2026-11-06-<consumer-l>-inventory.md): the only nested repositories are
       // gitignored Pi clones `.pi/git/github.com/YuDefine/clade/.git` (main + 1 batch tree); no
       // gitlink or .gitmodules, no objects/info/alternates, no `filter=lfs` attribute or
       // .git/lfs (only the host-wide git config filter); 0 special files, no xattr and so no
       // posix ACL. 7,257 of 7,259 out-of-tree-looking symlinks resolve inside their tree
       // (dangling `.bdd-sites/*/dist`, `.claude/rules/*` links); exactly two leave it: main's
       // `dist -> ~/...` (macOS path, dangling) and bdd-build-once's
-      // `node_modules -> ../../<consumer-m>/node_modules` — no allowlist: both are rebuildable
-      // build output that churns per worktree (<consumer-b>/<consumer-j> precedent). No docker container,
-      // volume or mount names or references <consumer-m>; registry preview_db is `none`; no
+      // `node_modules -> ../../<consumer-l>/node_modules` — no allowlist: both are rebuildable
+      // build output that churns per worktree (<consumer-b>/<consumer-i> precedent). No docker container,
+      // volume or mount names or references <consumer-l>; registry preview_db is `none`; no
       // `.claude/worktree-db.json`; the only database state is miniflare `.wrangler/state` in
       // main (in-tree, 124K). No real `.env*`/`.dev.vars*` in any tree (only `.example` and
       // `.template` copies under vendor/snippets, `.pi/git`, `.clade/rescue|releases`); the
@@ -267,10 +267,10 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
     },
   ],
   [
-    '<consumer-i>',
+    '<consumer-h>',
     {
       // Evidence 2026-10-15 (main + 49 linked worktrees, 534,143 entries on ext4; plan
-      // evidence/2026-10-15-<consumer-i>-inventory.md): the only nested repositories are
+      // evidence/2026-10-15-<consumer-h>-inventory.md): the only nested repositories are
       // gitignored Pi clones `.pi/git/github.com/YuDefine/clade/.git` (main + 3 worktrees); no
       // gitlink or .gitmodules, no objects/info/alternates, no `filter=lfs` attribute or
       // .git/lfs (only the host-wide git config filter); 0 special files, no xattr and so no
@@ -281,7 +281,7 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
       // `container_name` (a second instance cannot coexist), the compose project name is
       // pinned (`COMPOSE_PROJECT_NAME=compose`, running as `cnclinkref` from main's
       // infra/compose) and keys the named volumes, and no container/volume/mount references
-      // any `<consumer-i>-wt/*` path; there is no `.claude/worktree-db.json` and no
+      // any `<consumer-h>-wt/*` path; there is no `.claude/worktree-db.json` and no
       // writable in-tree bind mount. No real secret file exists in any tree today (only
       // `.env.example`/`appsettings.example.json`), but infra/compose/.env is the documented
       // place for one, so secrets stay declared-present and are kept by the full-tree archive.
@@ -312,17 +312,17 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
     },
   ],
   [
-    '<consumer-h>',
+    '<consumer-g>',
     {
       // Evidence 2026-11-09 (desk 11 trees 801,213 entries + zenbook 6 trees 317,277 entries, all
       // ext4; plan W-2026-09-29-preservation-resource-adapters
-      // evidence/2026-11-09-<consumer-a>-<consumer-d>-<consumer-h>-inventory.md): the only nested
+      // evidence/2026-11-09-<consumer-a>-<consumer-d>-<consumer-g>-inventory.md): the only nested
       // repositories are gitignored Pi clones `.pi/git/github.com/YuDefine/clade/.git` (main + 1
       // batch tree); no gitlink or .gitmodules, no objects/info/alternates, no `filter=lfs`
       // attribute or .git/lfs (only the host-wide git config filter); 0 special files, no xattr and
       // so no posix ACL. Only 3 symlinks leave their tree, all `vendor/platform-contracts ->
-      // ../../<consumer-i>/packages/contracts` (the sibling platform checkout, allowlisted).
-      // No docker container, volume or mount on desk, zenbook or fc-<consumer-i>-dev references the
+      // ../../<consumer-h>/packages/contracts` (the sibling platform checkout, allowlisted).
+      // No docker container, volume or mount on desk, zenbook or fc-<consumer-h>-dev references the
       // dashboard (that host only runs the platform compose project); registry preview_db is
       // none, there is no Supabase, no `.claude/worktree-db.json` and no repo compose file.
       // Real secrets: `.env` and `.env.local` in every worktree that has installed deps.
@@ -349,13 +349,13 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
     },
   ],
   [
-    '<consumer-j>',
+    '<consumer-i>',
     {
       // Evidence 2026-09-29 (main + 18 linked worktrees, 1.41M entries on ext4): three trees
       // carry Pi clones under `.pi/git/**/.git`; no gitlink or .gitmodules, no
       // objects/info/alternates, no `filter=lfs` (only the host-wide /etc/gitconfig filter);
       // 76k symlinks all resolve inside their tree; 0 special files; no posix ACL xattr; seven
-      // Samba `user.DOSATTRIB` xattrs, one inside the common .git (spectra-app/.migrated).
+      // Samba `user.DOSATTRIB` xattrs, one inside the common .git.
       // Real `.env` secrets and a worktree's local Supabase volumes and containers exist.
       topology: {
         nestedRepositories: 'declared-present',
@@ -371,14 +371,14 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
       },
       resourceAdapters: {
         secrets: 'in-tree-archive',
-        // <consumer-j> is a plain local Supabase CLI consumer (registry preview_db: none, no
+        // <consumer-i> is a plain local Supabase CLI consumer (registry preview_db: none, no
         // .claude/worktree-db.json), not a worktree-db topology; claiming worktree-db made every
         // source retain on E_NO_TOPOLOGY (plan § Decisions 2026-10-13).
         databases: 'local-supabase',
         sidecars: 'local-supabase',
         volumes: 'local-supabase',
       },
-      localSupabase: { canonicalProjectId: '<consumer-j>' },
+      localSupabase: { canonicalProjectId: '<consumer-i>' },
       filesystem: {
         externalSymlinks: 'verified-absent',
         specialFiles: 'verified-absent',
@@ -388,7 +388,7 @@ const profileEntries: Array<[string, ProfileDefinition]> = [
     },
   ],
   [
-    '<consumer-f>',
+    '<consumer-e>',
     {
       topology: {
         nestedRepositories: 'declared-present',
