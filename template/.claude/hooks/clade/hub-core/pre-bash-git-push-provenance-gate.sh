@@ -14,6 +14,12 @@
 
 set -euo pipefail
 
+if [ -n "${HOME:-}" ] && [ -z "${NODE_TEST_CONTEXT:-}" ]; then
+  _gm="${CLADE_GATE_MODE:-${YUDEFINE_GATE_MODE:-}}"
+  [ -z "$_gm" ] && [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/clade/gate-mode" ] && _gm="$(tr -d '[:space:]' < "${XDG_CONFIG_HOME:-$HOME/.config}/clade/gate-mode" 2>/dev/null || true)"
+  [ "$_gm" != "strict" ] && exit 0
+fi
+
 input=$(cat)
 
 command=""

@@ -43,8 +43,9 @@
 //
 // exit：0 放行；1 擋下；2 讀不到 git／收據版本不支援。逃生口只有兩種豁免，沒有檔首 marker。
 //
-// 依賴 consumer 自己的 node_modules（`typescript` 列 test case 名稱）；`typescript` 讀不到時，名稱無法列舉的
-// 修改檔只印警告（同 orphan-delta-gate 的 soft-skip），整檔刪除照擋（不需要列名稱）。
+// 依賴 `typescript` 列 test case 名稱；解析順序與備援由 mutation.ts `resolveTypescriptDetailed` 為準，此處只記本閘的結果：
+//   - 解析不到（沒裝）→ 名稱無法列舉的修改檔只印警告（同 orphan-delta-gate 的 soft-skip），整檔刪除照擋（不需要列名稱）
+//   - 裝了但沒有 JS API 且無備援（reason `typescript-no-api`）→ 該檔視為整檔 indeterminate，要求 `(file,"*")` 收據或豁免——不放行
 //
 // 由 ~/clade vendor/scripts/checks/ 散播，請勿直接編輯 consumer 副本。
 
@@ -138,6 +139,10 @@ function wholeFileIndeterminate(l: TestCaseListing): boolean {
   )
 }
 
+function noApi(l: TestCaseListing): boolean {
+  return l.indeterminate && l.sites.some((s) => s.reason === 'typescript-no-api')
+}
+
 function tsUnavailable(l: TestCaseListing): boolean {
   return l.indeterminate && l.sites.some((s) => s.reason === 'typescript-unavailable')
 }
@@ -215,6 +220,11 @@ function compareFile(snap: Snapshot, out: Collected, basePath: string, headPath:
   }
 
   if (wholeFileIndeterminate(base) || wholeFileIndeterminate(head)) {
+    if (noApi(base) || noApi(head)) {
+      out.warnings.push(
+        `test-removal-gate: typescript 已安裝但沒有 JS API（TS 7 原生版），無法列出 ${headPath} 的 test case 名稱 — 改要求整檔收據或豁免。解法：裝 typescript ≤6（或 .pnpm 內有 <7 的版本），或設 CLADE_HOME 指向有完整 typescript 的 clade`,
+      )
+    }
     out.indeterminateFiles.add(headPath)
     out.targets.push({ file: headPath, name: '*' })
     return

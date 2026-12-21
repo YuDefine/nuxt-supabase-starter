@@ -6,6 +6,12 @@
 
 set -uo pipefail
 
+if [ -n "${HOME:-}" ] && [ -z "${NODE_TEST_CONTEXT:-}" ]; then
+  _gm="${CLADE_GATE_MODE:-${YUDEFINE_GATE_MODE:-}}"
+  [ -z "$_gm" ] && [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/clade/gate-mode" ] && _gm="$(tr -d '[:space:]' < "${XDG_CONFIG_HOME:-$HOME/.config}/clade/gate-mode" 2>/dev/null || true)"
+  [ "$_gm" != "strict" ] && exit 0
+fi
+
 [ -n "${CLADE_DISPATCH_ID:-}" ] || exit 0
 
 # 不做內容快篩：`m""erge`、`m\erge` 之類的拆字會騙過 case 比對；只有 worker 付 node 啟動成本

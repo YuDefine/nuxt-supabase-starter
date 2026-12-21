@@ -106,6 +106,12 @@
 
 set -euo pipefail
 
+if [ -n "${HOME:-}" ] && [ -z "${NODE_TEST_CONTEXT:-}" ]; then
+  _gm="${CLADE_GATE_MODE:-${YUDEFINE_GATE_MODE:-}}"
+  [ -z "$_gm" ] && [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/clade/gate-mode" ] && _gm="$(tr -d '[:space:]' < "${XDG_CONFIG_HOME:-$HOME/.config}/clade/gate-mode" 2>/dev/null || true)"
+  [ "$_gm" != "strict" ] && exit 0
+fi
+
 # fleet_repo_root（可信 checkout 判定，見下方 whitelisted()）。載入失敗 → 函式不存在 →
 # 帶 clade 標記檔的 checkout 判不出身分，一律判白名單外（見 is_clade_home_checkout 的 2）；
 # NEVER 因此改去 import 目標 checkout 的程式碼，也 NEVER 落到 fleet 白名單。

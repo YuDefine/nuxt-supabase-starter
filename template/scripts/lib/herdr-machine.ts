@@ -585,6 +585,12 @@ export type MachineLoad = {
    */
   unreachable?: true
   /**
+   * Set by `withoutAbsentCwd` on a candidate dropped because `--cwd` (this absolute path) is not a directory there
+   * (the probe answered "absent", unlike `unreachable`). Structured twin of the `error` text, so the placement record
+   * can count the drops (`placement.dropped_peers`).
+   */
+  cwd_absent?: string
+  /**
    * The registry declares this node `dispatch_fallback` (it hosts the singletons and the control plane):
    * `chooseLeastLoaded` ranks it after every candidate in the same pressure tier while a non-fallback candidate
    * is still under the fill line (`belowFallbackFill`); once the others are filled, load is shared by CPU. Set by `placementLoads` (dispatch-exclusion.ts), never by hand.

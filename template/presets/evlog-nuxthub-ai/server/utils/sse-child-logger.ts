@@ -66,7 +66,8 @@ export function forkChildLogger<T extends object = Record<string, unknown>>(
   // 單一 assertion：set 的 payload 與 Partial<T> 不對齊（M3a-agentic-rag 修正）
   const childFields: Parameters<typeof child.set>[0] = {
     operation: options.operation,
-    _parentRequestId: typeof parentCtx.requestId === 'string' ? parentCtx.requestId : undefined,
+    _parentRequestId:
+      typeof parentCtx.requestId === 'string' ? parentCtx.requestId : undefined,
     user: options.user,
     ...options.metadata,
     ...options.fields,

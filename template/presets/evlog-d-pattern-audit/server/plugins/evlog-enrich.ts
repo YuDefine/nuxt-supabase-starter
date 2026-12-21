@@ -79,11 +79,14 @@ export default defineNitroPlugin((nitroApp) => {
 // 來源：request.cf 屬性（非 HTTP headers）；只在 Cloudflare Workers 環境有
 // ────────────────────────────────────────────────────────────────────────
 function cfGeoEnricher(event: H3Event) {
-  const cf = (event.context.cloudflare?.request as { cf?: Record<string, unknown> } | undefined)?.cf
+  const cf = (
+    event.context.cloudflare?.request as { cf?: Record<string, unknown> } | undefined
+  )?.cf
   if (!cf) return
 
-  const requestLog = (event.context as { log?: { set: (fields: Record<string, unknown>) => void } })
-    .log
+  const requestLog = (
+    event.context as { log?: { set: (fields: Record<string, unknown>) => void } }
+  ).log
   if (!requestLog || typeof requestLog.set !== 'function') return
 
   requestLog.set({

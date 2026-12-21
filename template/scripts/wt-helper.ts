@@ -158,7 +158,15 @@ import {
   reconcileLandedProjectionState,
   reconcileRebasedProjectionState,
 } from './lib/projection-ledger-reconcile.ts'
-import { describeEnsureResult, runWtEnvBootstrap } from './lib/wt-env-bootstrap-runner.ts'
+import {
+  WT_ADD_EXIT_TREE_BUILT_BOOTSTRAP_FAILED,
+  describeEnsureResult,
+  formatBootstrapFailureLine,
+  formatEnsureRepairCommand,
+  runWtEnvBootstrap,
+} from './lib/wt-env-bootstrap-runner.ts'
+
+export { WT_ADD_EXIT_TREE_BUILT_BOOTSTRAP_FAILED }
 import { landWorktreePatch } from './lib/wt-patch-landing.ts'
 import {
   bridgeRequested,
@@ -480,8 +488,8 @@ function makeSlugSafe(s) {
  * 目錄／branch 尾段是否就是這個（已 `makeSlugSafe` 小寫化的）slug。
  *
  * `makeSlugSafe` 先 `toLowerCase()`，但 consumer 名帶大寫時，auto-dispatch 開出的樹目錄與 branch
- * 保留大寫（`<consumer-e>-wt/auto-<consumer-e>-td-010`、`session/…-auto-<consumer-e>-td-010`）。尾段比對若逐字比，
- * 這些樹用任何寫法的 slug 都找不到（`No session worktree found for slug: auto-<consumer-e>-td-010`）。
+ * 保留大寫（`CPMS-wt/auto-CPMS-td-010`、`session/…-auto-CPMS-td-010`）。尾段比對若逐字比，
+ * 這些樹用任何寫法的 slug 都找不到（`No session worktree found for slug: auto-cpms-td-010`）。
  * 兩邊都小寫後比；`suffix` 帶前導的 `/` 或 `-`。
  */
 function endsWithSlug(value, suffix, cleanSlug) {
@@ -537,7 +545,7 @@ function parseWorktreeList(porcelain) {
  * 「main checkout 不在 main 上」時分岔 —— 這是長命 feature branch（`feat/*`、release
  * branch、fork 的預設分支不叫 main）的常態，不是邊角。
  *
- * 實證（2026-08-22 <consumer-i>）：main checkout 在 `feat/self-host-evlog-admin`
+ * 實證（2026-08-22 fc-stepwall）：main checkout 在 `feat/self-host-evlog-admin`
  * （領先 `main` 16 個 commit），`wt-helper add` 從 stale `main` fork 出來的 worktree
  * 缺應有的規格、`app/`、`DESIGN.md` —— 而 merge-back 會 land 回 `feat/...`。
  * 症狀出現在 worktree 內（檔案不見了），根因在 fork 端，中間隔了整個 session。
@@ -1560,7 +1568,7 @@ export function seedWorktreeCladeSubstrate(
 ) {
   // TD-1037: `.clade/runtime/`、`.clade/projections/`、`.clade/rules/` 與 `.codex/` 全部在
   // consumer .gitignore 內，而 `git worktree` fork 只帶 tracked 檔案 —— 新 worktree 因此
-  // 結構上不可能有它們。三個獨立現場（<consumer-a> / <consumer-g> / <consumer-l>）證實後果
+  // 結構上不可能有它們。三個獨立現場（<consumer-a> / cnc-link-dashboard / yudefine-blog）證實後果
   // 相同：`sync-rules` 在 `.clade/runtime/hooks.json` 以 ENOENT 失敗（訊息 "canonical runtime
   // projection unavailable" 指不到根因），繞過它之後 `.clade/projections/*.json` 缺席又讓
   // ownership 判定把每個既有檔判成本地竄改。
@@ -1587,7 +1595,7 @@ export function seedWorktreeCladeSubstrate(
       copied.push('.agents')
       log('  agent-projection: copied .agents from main')
     } else if (existsSync(agentsSrc)) {
-      // `.agents` can be partially tracked — <consumer-e> keeps `.agents/constitution/`
+      // `.agents` can be partially tracked — CPMS keeps `.agents/constitution/`
       // in git via a `!.agents/constitution/` exception, so a linked worktree
       // already has the directory. Treating its existence as "done" skips
       // `.agents/skills/` forever; reconcile then strips every
@@ -2028,7 +2036,8 @@ export function bootstrapWorktreeRuntime(
   {
     strict = false,
     devPort = 'allocate',
-  }: { strict?: boolean; devPort?: 'allocate' | 'defer' } = {},
+    slugFromBasename = false,
+  }: { strict?: boolean; devPort?: 'allocate' | 'defer'; slugFromBasename?: boolean } = {},
 ) {
   const log = strict ? console.error : console.log
   setupBriefExclude(wtPath)
@@ -2144,7 +2153,10 @@ export function bootstrapWorktreeRuntime(
   // url 是 undefined，印出來的 `→ undefined` 看不出這棵樹沒有 REST）。
   // 樹自己的 shim 先跑；只在它認不得自己的分支名（E_BRANCH_SLUG，例如 base 早於
   // `f3d842e12` 的 `cloud/*` PR 分支）時，才改用主 checkout 的 shim 重跑一次。
-  const envBootstrap = runWtEnvBootstrap(wtPath, 'ensure', { slugFallbackRoot: consumerRoot })
+  const envBootstrap = runWtEnvBootstrap(wtPath, 'ensure', {
+    slugFallbackRoot: consumerRoot,
+    slugFromBasename,
+  })
   for (const line of describeEnsureResult(envBootstrap, wtPath)) log(`  ${line}`)
 }
 
@@ -4246,15 +4258,42 @@ async function cmdAdd(slug, opts: WtOptions = {}) {
     }
   }
 
-  bootstrapWorktreeRuntime(consumerRoot, wtPath)
+  // 樹已在磁碟上：bootstrap（env／dev DB／sidecar）失敗 NEVER 讓整個 add 在這裡 throw——那會讓
+  // 呼叫端看到 exit 1 而讀成「沒開成」，重跑又撞「Worktree path already exists」（CDB-301／302）。
+  // 失敗記下來，後面的 claim／work／inventory 照走，最後以專屬 exit code 與 `Bootstrap:` 行交代：
+  // 「建好了但 bootstrap 失敗」與「沒建成」是兩種狀態。
+  // `--checkout <既有 branch>` 的名稱是使用者指名的合法 branch，shim 認不得（非 `session/`）時
+  // 退回 basename slug，而不是拒絕（CDB-302）。
+  let runtimeBootstrapError: string | null = null
+  let runtimeBootstrapRepairCmd: string | null = null
+  try {
+    bootstrapWorktreeRuntime(consumerRoot, wtPath, { slugFromBasename: Boolean(checkoutBranch) })
+  } catch (e) {
+    runtimeBootstrapError = String(e?.message ?? e)
+    runtimeBootstrapRepairCmd = formatEnsureRepairCommand(wtPath, {
+      fallbackScriptRoot:
+        typeof e?.fallbackScriptRoot === 'string' ? e.fallbackScriptRoot : undefined,
+      slugFromBasename: e?.slugFromBasename === true,
+      requireShim: true,
+    })
+    console.error(`error: runtime bootstrap failed (樹已建好): ${runtimeBootstrapError}`)
+  }
 
   // announce only after env files + per-worktree resources are in place —
   // "ready" must not print while the worktree still lacks its database.
   console.log('')
-  console.log('Worktree ready.')
+  console.log(
+    runtimeBootstrapError === null
+      ? 'Worktree ready.'
+      : 'Worktree created, runtime bootstrap FAILED (not ready).',
+  )
   console.log(`  Path: ${wtPath}`)
   console.log(`  Branch: ${branch}`)
   console.log(`  Handoff: ${JSON.stringify({ cwd: wtPath, branch })}`)
+  if (runtimeBootstrapError !== null) {
+    console.log(formatBootstrapFailureLine(runtimeBootstrapError))
+    if (runtimeBootstrapRepairCmd) console.log(`  補建：${runtimeBootstrapRepairCmd}`)
+  }
   // TD-684 — /wt is one of the entry points where a piece of work is named, and `--task-summary`
   // is already required (TD-664 Phase 4), so the naming material is guaranteed to exist. Without
   // this the spine records the worktree's whole span series under an `orphan-` id and /flow shows
@@ -4266,9 +4305,18 @@ async function cmdAdd(slug, opts: WtOptions = {}) {
   // ambientWorkId 在 writeClaim 前已依明確來源決定（CDB-388）：PR Work: 勝出時它就是 PR 的 id，
   // origin 衝突時為 null（走下面的鑄卡分支）。
   let associatedWorkId = ambientWorkId ?? null
+  // bootstrap 失敗的樹多半會被 auto 呼叫端（prepareZeroDispatchRepair、repair-pane-prep、沒有 treeWorkId 的
+  // auto-dispatch）收掉：它們清掉 CLADE_WORK_ID 再呼叫，任何非 0 就收樹。這時鑄 work 卡、checkpoint、登記
+  // inventory 都沒有人收尾，admission 上限反覆重試會堆出孤兒卡。改前 bootstrap throw 在這三件之前，維持該行為；
+  // 有 ambient id 時照舊只 export（不鑄新卡）。補建後要沿用，自己 `flow work open`／帶 CLADE_WORK_ID 歸屬。
+  const skipWorkRecords = runtimeBootstrapError !== null
+  if (skipWorkRecords)
+    console.error(
+      'note: runtime bootstrap 失敗：不鑄 work 卡、不登記 inventory（補建後沿用這棵樹再以 flow work open／CLADE_WORK_ID 歸屬）',
+    )
   if (ambientWorkId) {
     console.error(`export CLADE_WORK_ID=${ambientWorkId}`)
-  } else {
+  } else if (!skipWorkRecords) {
     try {
       const { openWork } = await importVendorScript('flow/emit.ts', consumerRoot)
       const workSlug = String(opts.taskSummary ?? '')
@@ -4350,7 +4398,7 @@ async function cmdAdd(slug, opts: WtOptions = {}) {
   }
   // 新樹的位置進 spine（只寫位置，step 沿用前一筆）：別台用 `flow where` 才看得到這件工作在哪台、
   // 哪棵樹。走 clade home 的 flow CLI（它先確認該 spine 上有這件 work），detached、fail-open。
-  if (associatedWorkId && process.env.CLADE_AUTO_CHECKPOINT !== '0') {
+  if (!skipWorkRecords && associatedWorkId && process.env.CLADE_AUTO_CHECKPOINT !== '0') {
     const flowCli = join(
       process.env.CLADE_HOME || join(homedir(), 'offline', 'clade'),
       'vendor',
@@ -4383,53 +4431,54 @@ async function cmdAdd(slug, opts: WtOptions = {}) {
   // Register the carrier only after worktree creation and flow/claim receipts have
   // succeeded. This is an annotation, never a second lifecycle authority: inventory
   // uses it to explain why this path/branch existed after the session disappears.
-  try {
-    const { appendInventoryEvent, assetIdFor } = await importVendorScript(
-      'work-inventory-store.ts',
-      consumerRoot,
-    )
-    const head = git(['rev-parse', 'HEAD'], { cwd: wtPath })
-    const observationKey = `worktree:${resolve(wtPath)}:${branch}`
-    appendInventoryEvent(consumerRoot, {
-      operation_id: `worktree-register:${preGenSessionId}`,
-      asset_id: assetIdFor(observationKey, head),
-      observation_key: observationKey,
-      work_id: associatedWorkId,
-      session_id: preGenSessionId,
-      kind: 'resource.registered',
-      payload: {
-        kind: 'worktree',
-        path: resolve(wtPath),
-        branch,
-        head,
-        purpose: opts.taskSummary ?? null,
-        purpose_confidence: opts.taskSummary ? 'confirmed' : 'unknown',
-        // worktree 根治 C1：誰開（dispatch）與預期怎麼落地，事件驅動回收與 C6 的 owner 判定要用。
-        dispatch_id: process.env.CLADE_DISPATCH_ID?.trim() || null,
-        landing: normalizeLanding(opts.landing ?? process.env.CLADE_WT_LANDING),
-      },
-      sources: [
-        {
-          source: `${consumerRoot}/.clade/claims/${preGenSessionId}.json`,
-          kind: 'claim',
-          value: opts.taskSummary ?? null,
-          confidence: opts.taskSummary ? 'confirmed' : 'unknown',
+  if (!skipWorkRecords)
+    try {
+      const { appendInventoryEvent, assetIdFor } = await importVendorScript(
+        'work-inventory-store.ts',
+        consumerRoot,
+      )
+      const head = git(['rev-parse', 'HEAD'], { cwd: wtPath })
+      const observationKey = `worktree:${resolve(wtPath)}:${branch}`
+      appendInventoryEvent(consumerRoot, {
+        operation_id: `worktree-register:${preGenSessionId}`,
+        asset_id: assetIdFor(observationKey, head),
+        observation_key: observationKey,
+        work_id: associatedWorkId,
+        session_id: preGenSessionId,
+        kind: 'resource.registered',
+        payload: {
+          kind: 'worktree',
+          path: resolve(wtPath),
+          branch,
+          head,
+          purpose: opts.taskSummary ?? null,
+          purpose_confidence: opts.taskSummary ? 'confirmed' : 'unknown',
+          // worktree 根治 C1：誰開（dispatch）與預期怎麼落地，事件驅動回收與 C6 的 owner 判定要用。
+          dispatch_id: process.env.CLADE_DISPATCH_ID?.trim() || null,
+          landing: normalizeLanding(opts.landing ?? process.env.CLADE_WT_LANDING),
         },
-        ...(associatedWorkId
-          ? [
-              {
-                source: `${consumerRoot}/.clade/flow/events.jsonl`,
-                kind: 'flow' as const,
-                value: associatedWorkId,
-                confidence: 'confirmed' as const,
-              },
-            ]
-          : []),
-      ],
-    })
-  } catch (e) {
-    console.error(`note: work-asset registration skipped (fail-open): ${e?.message ?? e}`)
-  }
+        sources: [
+          {
+            source: `${consumerRoot}/.clade/claims/${preGenSessionId}.json`,
+            kind: 'claim',
+            value: opts.taskSummary ?? null,
+            confidence: opts.taskSummary ? 'confirmed' : 'unknown',
+          },
+          ...(associatedWorkId
+            ? [
+                {
+                  source: `${consumerRoot}/.clade/flow/events.jsonl`,
+                  kind: 'flow' as const,
+                  value: associatedWorkId,
+                  confidence: 'confirmed' as const,
+                },
+              ]
+            : []),
+        ],
+      })
+    } catch (e) {
+      console.error(`note: work-asset registration skipped (fail-open): ${e?.message ?? e}`)
+    }
   // Review Bridge 方案 A ①：只有標了 --bridge（或派工 env CLADE_WT_BRIDGE=1）的工作才 init，沒標完全不動。
   // init 失敗不拆樹（樹已在磁碟上），但 exit code 非 0，讓派工端知道這棵樹還不能跑 Bridge。
   if (bridgeRequested(opts.bridge)) {
@@ -4445,6 +4494,9 @@ async function cmdAdd(slug, opts: WtOptions = {}) {
       process.exitCode = 1
     }
   }
+  // `Bootstrap:` 行是「樹在、bootstrap 失敗」的證據；bridge init 的 exit 1 不能蓋掉它（細節在
+  // bridge-init.json），否則呼叫端讀到 exit 1 又有 Path，兩種狀態混在一起。
+  if (runtimeBootstrapError !== null) process.exitCode = WT_ADD_EXIT_TREE_BUILT_BOOTSTRAP_FAILED
   console.log('')
   console.log(
     'The orchestrator continues directly or dispatches this cwd through the session handoff transport.',
@@ -4465,39 +4517,47 @@ async function cmdAdd(slug, opts: WtOptions = {}) {
   //      postinstall on ctrl+c). Worktree accepts the occasional ~14s
   //      auto-install as better UX than persistent WARN on every command.
   if (existsSync(join(wtPath, 'package.json'))) {
-    try {
-      /**
-       * argv 先成形，log 由它產生——**NEVER 手寫這一行**。
-       *
-       * 它原本是手寫字串 `'  deps: pnpm install --prefer-offline …'`，漏了
-       * `--frozen-lockfile` 並以 `…` 結尾。2026-08-27 實測後果：五個 agent 讀過這一行、
-       * 五個都據此判定「開 worktree 會改寫全 repo lockfile」、零個去讀下一行的 argv，
-       * 其中一個把它一般化成判準寫進 ledger，另一個據此對四個 pane 發了錯誤的凍結範圍。
-       *
-       * 而那個 `…` 是誠實的省略號——它確實表示「還有更多」。**只是沒有人會去追一個 `…`**：
-       * 它讀起來像省略了不重要的細節，而被省略的正好是唯一改變語義的那個 flag。
-       * 誠實的省略與有害的省略在字面上同形，差別只在被省略的那一項重不重要，
-       * 而那件事只有已經知道答案的人判得出來。
-       *
-       * 通則：**一個描述自己在做什麼的 log，MUST 由它描述的那個東西產生。** 手寫的那一刻
-       * 兩者就開始漂，而漂了不會有任何訊號——它看起來仍然像那件事本身的權威描述。
-       */
-      const installArgs = ['install', '--prefer-offline', '--frozen-lockfile']
-      console.log(`  deps: pnpm ${installArgs.join(' ')}`)
-      const inst = spawnSync('pnpm', installArgs, {
-        cwd: wtPath,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 120_000,
-      })
-      if (inst.status === 0) {
-        console.log('  deps: done')
-      } else {
-        const stderr = inst.stderr?.toString().trim().split('\n')[0] ?? ''
-        console.error(`  deps: pnpm install exited ${inst.status} — ${stderr}`)
-        console.error('  deps: worktree may need manual `pnpm install` before dev server works')
+    /**
+     * argv 先成形，log 由它產生——**NEVER 手寫這一行**。
+     *
+     * 它原本是手寫字串 `'  deps: pnpm install --prefer-offline …'`，漏了
+     * `--frozen-lockfile` 並以 `…` 結尾。2026-08-27 實測後果：五個 agent 讀過這一行、
+     * 五個都據此判定「開 worktree 會改寫全 repo lockfile」、零個去讀下一行的 argv，
+     * 其中一個把它一般化成判準寫進 ledger，另一個據此對四個 pane 發了錯誤的凍結範圍。
+     *
+     * 而那個 `…` 是誠實的省略號——它確實表示「還有更多」。**只是沒有人會去追一個 `…`**：
+     * 它讀起來像省略了不重要的細節，而被省略的正好是唯一改變語義的那個 flag。
+     * 誠實的省略與有害的省略在字面上同形，差別只在被省略的那一項重不重要，
+     * 而那件事只有已經知道答案的人判得出來。
+     *
+     * 通則：**一個描述自己在做什麼的 log，MUST 由它描述的那個東西產生。** 手寫的那一刻
+     * 兩者就開始漂，而漂了不會有任何訊號——它看起來仍然像那件事本身的權威描述。
+     */
+    const installArgs = ['install', '--prefer-offline', '--frozen-lockfile']
+    if (runtimeBootstrapError !== null) {
+      // 只跳過最長 120s 的重型 pnpm install（bootstrap 失敗的樹多半被 auto-dispatch 收掉）；
+      // 下方的 ensureWorktreeGitHooks 與 verifyDepsBeforeRun 翻轉照跑，避免補建沿用時靜默漏 hook。
+      console.log(
+        `  deps: skipped (runtime bootstrap failed — 補建後要沿用前先跑 \`pnpm ${installArgs.join(' ')}\`)`,
+      )
+    } else {
+      try {
+        console.log(`  deps: pnpm ${installArgs.join(' ')}`)
+        const inst = spawnSync('pnpm', installArgs, {
+          cwd: wtPath,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 120_000,
+        })
+        if (inst.status === 0) {
+          console.log('  deps: done')
+        } else {
+          const stderr = inst.stderr?.toString().trim().split('\n')[0] ?? ''
+          console.error(`  deps: pnpm install exited ${inst.status} — ${stderr}`)
+          console.error('  deps: worktree may need manual `pnpm install` before dev server works')
+        }
+      } catch (e) {
+        console.error(`  deps: skipped (${e.message ?? e})`)
       }
-    } catch (e) {
-      console.error(`  deps: skipped (${e.message ?? e})`)
     }
 
     const hooks = ensureWorktreeGitHooks(wtPath)
@@ -4507,6 +4567,11 @@ async function cmdAdd(slug, opts: WtOptions = {}) {
         `  hooks: ⚠️ ${hooks.hooksPath} 不存在，這棵樹的 git commit 不會跑 pre-commit／commit-msg`,
       )
       console.error(`  hooks: ${hooks.detail}`)
+      if (runtimeBootstrapError !== null) {
+        console.error(
+          `  hooks: 補建並跑完 \`pnpm ${installArgs.join(' ')}\` 後確認 hooks 目錄已生成（或手動 \`pnpm run prepare\`）`,
+        )
+      }
     }
 
     // Flip verify-deps-before-run to install (worktree-only).

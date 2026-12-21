@@ -1,6 +1,13 @@
 ---
 name: cf-crawl
-description: "Use when 要爬整個網站、匯入文件站、批次擷取 web content；需 CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN。NOT for 單頁或需登入互動（agent-browser）、部署（void）、KV/R2/D1（cf-cli）。"
+description: >-
+  Use when 要爬整個網站、匯入文件站、批次擷取 web content；需 CLOUDFLARE_ACCOUNT_ID +
+  CLOUDFLARE_API_TOKEN。NOT for
+  單頁或需登入互動（agent-browser）、部署（void）、KV/R2/D1（cf-cli）。
+metadata:
+  clade:
+    invocation: explicit
+disable-model-invocation: true
 ---
 
 

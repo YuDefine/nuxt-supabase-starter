@@ -175,8 +175,9 @@
 #       豁免某一輪「GPT 席缺席」（codex 未登入／逾時／暫時節流等；額度用盡的 quota 缺席本來就不擋、不需豁免）：只解缺席，GPT 席已報的 Critical／Major 照 adjudicate 走。
 #       只豁免此刻缺席的批（快照批號＋批檔案清單）；之後才審的批要再豁免一次；此刻沒有缺席就拒收。
 #       --head 必帶，與該輪現在的 head 不同就拒收（沒收齊的輪換 head 會同輪號重開，舊 head 的豁免不能套到新 head）。
-#   .claude/scripts/claude-review-safe.sh rounds seat-absent --mode pr --branch <b> --pr-number <n> --round <n> --part <i/N> --head <sha> --reason <原因> [--opened-at <t>] [--part-files <hash>] [--quota yes --quota-status <runner 的 gpt-status.json>]
+#   .claude/scripts/claude-review-safe.sh rounds seat-absent --mode pr --branch <b> --pr-number <n> --round <n> --part <i/N> --head <sha> --reason <原因> [--opened-at <t>] [--part-files <hash>] [--quota yes --quota-status <runner 的 gpt-status.json>] [--provider api]
 #       記某批 GPT 席缺席（逾時／未登入等；手動補記，或由呼叫端帶 --ledger 記）：該批 seats_missing、整輪不算通過；之後 record --seat gpt --model gpt-6.2-sol --effort xhigh 補到 verdict 會換掉它（缺 model／effort 或組合不符的 verdict 不算 GPT 席到齊）。
+#       --provider api（record／seat-absent 皆收，只收 api）：標註這份 GPT 席結果是 prod 倉 codex 額度用盡後走 OpenAI API 產的，只記 ledger、不放寬任何判定。
 #   .claude/scripts/claude-review-safe.sh rounds grant|revoke-grant …（已退場）
 #       印「grant 已退場：輪數上限為硬擋（連續 5 輪擋下 exit 24），不靠簽核放寬」、exit 0、不寫 ledger；舊 ledger 的 grants 紀錄照讀不刪（稽核）。輪數上限（5）為硬擋（exit 24 cap-stop）；3 輪沒過且整張 PR > 1000 行才印 SPLIT-ADVICE（只建議拆小；≤ 1000 行不印）
 #   .claude/scripts/claude-review-safe.sh rounds reopen --mode pr --branch <b> --pr-number <n> --head <sha> --by supervisor|charles --evidence <出處>
@@ -925,7 +926,7 @@ herdr_call() {
 is_hc_address() {
   [[ "$1" =~ ^([A-Za-z0-9][A-Za-z0-9._-]{0,62}/)?t[0-9][0-9a-z]*$ ]]
 }
-# pane_close <pane>：hc 位址 kill 後 rm（rm 要等程式真的結束，重試幾次）；herdr pane 照舊 pane close。成功＝真的收掉。
+# pane_close <pane>：只收 hc 位址（kill 後 rm，rm 要等程式真的結束，重試幾次）；非 hc 位址（已退役）回 1。
 pane_close() {
   if is_hc_address "$1"; then
     local hc_bin="${CLADE_HC_BIN:-hc}" attempt
@@ -936,11 +937,11 @@ pane_close() {
     done
     return 1
   fi
-  "${HERDR_BIN:-herdr}" pane close "$1" >/dev/null 2>>"$WORK_DIR/herdr-stderr.log"
+  return 1
 }
-# 手動回收該印的指令（與 pane_close 同一分流）
+# 手動回收該印的指令
 pane_close_hint() {
-  if is_hc_address "$1"; then echo "hc kill $1 && hc rm $1"; else echo "herdr pane close $1"; fi
+  echo "hc kill $1 && hc rm $1"
 }
 
 herdr_field() {
@@ -1228,13 +1229,9 @@ CARRIER_SCREEN_NOTE=""
 carrier_pane_is_ours() {
   local pane="$1" json tok
   [ -n "${DISPATCH_ID:-}" ] || return 1
-  if is_hc_address "$pane"; then
-    json="$("${CLADE_HC_BIN:-hc}" get "$pane" --json 2>>"$WORK_DIR/herdr-stderr.log")" || return 1
-    tok="$(node -e 'try { process.stdout.write(JSON.parse(process.argv[1]).labels?.dispatch ?? "") } catch {}' "$json")"
-  else
-    json="$("${HERDR_BIN:-herdr}" pane get "$pane" 2>>"$WORK_DIR/herdr-stderr.log")" || return 1
-    tok="$(node -e 'try { process.stdout.write(JSON.parse(process.argv[1]).result?.pane?.tokens?.clade_dispatch_id ?? "") } catch {}' "$json")"
-  fi
+  is_hc_address "$pane" || return 1
+  json="$("${CLADE_HC_BIN:-hc}" get "$pane" --json 2>>"$WORK_DIR/herdr-stderr.log")" || return 1
+  tok="$(node -e 'try { process.stdout.write(JSON.parse(process.argv[1]).labels?.dispatch ?? "") } catch {}' "$json")"
   [ "$tok" = "$DISPATCH_ID" ]
 }
 carrier_fail_diagnose() {
@@ -1258,11 +1255,7 @@ carrier_fail_diagnose() {
     CARRIER_SCREEN_NOTE="存畫面目錄 $archive_dir 建不起來"
     return 0
   fi
-  if is_hc_address "$pane"; then
-    "${CLADE_HC_BIN:-hc}" read "$pane" --lines 200 >"$CARRIER_SCREEN_FILE" 2>>"$WORK_DIR/herdr-stderr.log" || rm -f "$CARRIER_SCREEN_FILE"
-  else
-    "${HERDR_BIN:-herdr}" pane read "$pane" --source recent --lines 200 >"$CARRIER_SCREEN_FILE" 2>>"$WORK_DIR/herdr-stderr.log" || rm -f "$CARRIER_SCREEN_FILE"
-  fi
+  "${CLADE_HC_BIN:-hc}" read "$pane" --lines 200 >"$CARRIER_SCREEN_FILE" 2>>"$WORK_DIR/herdr-stderr.log" || rm -f "$CARRIER_SCREEN_FILE"
   if [ ! -s "$CARRIER_SCREEN_FILE" ]; then
     rm -f "$CARRIER_SCREEN_FILE"
     CARRIER_SCREEN_FILE=""
@@ -1454,17 +1447,18 @@ fi
 if { [ "$STATUS" = "launch_timeout" ] || [ "$STATUS" = "launch_blocked_onboarding" ]; } \
   && [ "$(herdr_field "$RECEIPT" prompt_delivery)" = "launch_timeout" ] && [ -n "$ORPHAN_PANE" ] \
   && [ "$(herdr_field "$RECEIPT" pane_closed)" != "true" ] \
-  && ! is_hc_address "$ORPHAN_PANE"; then  # hc 路徑不會回 launch_timeout（launch 失敗＝launch_failed、terminal 已收），這段只處理 herdr pane
-  # 只關本 dispatch 開的、沒在工作的空殼：pane token 不是本 dispatch（pane id 被重用）或 agent 正在工作（晚起來的
+  && is_hc_address "$ORPHAN_PANE"; then
+  # 只關本 dispatch 開的、沒在工作的空殼：labels.dispatch 不是本 dispatch（位址被重用）或 agent 正在工作（晚起來的
   # session）就保留給 --reclaim。關之前把畫面存進 dispatch state 的 review/，WORK_DIR 清掉後仍有逾時現場可查。
-  LT_PANE_JSON="$("${HERDR_BIN:-herdr}" pane get "$ORPHAN_PANE" 2>>"$WORK_DIR/herdr-stderr.log" || true)"
+  LT_PANE_JSON="$("${CLADE_HC_BIN:-hc}" get "$ORPHAN_PANE" --json 2>>"$WORK_DIR/herdr-stderr.log" || true)"
   LT_KEEP="$(node -e '
-    let p = null
-    try { p = JSON.parse(process.argv[1]).result?.pane ?? null } catch {}
-    if (!p) process.stdout.write("reclaim:pane get 讀不到")
-    else if (!p.tokens?.clade_dispatch_id) process.stdout.write("reclaim:pane 沒有 dispatch token（stamp 失敗？）")
-    else if (p.tokens.clade_dispatch_id !== process.argv[2]) process.stdout.write("foreign:pane token 是 " + p.tokens.clade_dispatch_id + "，pane id 已被別的 dispatch 重用")
-    else if (p.agent_status === "working") process.stdout.write("reclaim:pane 的 agent 在工作")
+    let t = null
+    try { t = JSON.parse(process.argv[1]) } catch {}
+    const status = typeof t?.status === "string" ? t.status : t?.status?.state
+    if (!t || typeof t !== "object") process.stdout.write("reclaim:hc get 讀不到")
+    else if (!t.labels?.dispatch) process.stdout.write("reclaim:terminal 沒有 dispatch label（stamp 失敗？）")
+    else if (t.labels.dispatch !== process.argv[2]) process.stdout.write("foreign:pane token 是 " + t.labels.dispatch + "，pane id 已被別的 dispatch 重用")
+    else if (status === "working") process.stdout.write("reclaim:pane 的 agent 在工作")
   ' "$LT_PANE_JSON" "$DISPATCH_ID")"
   LT_ARCHIVE="$(node -e 'process.stdout.write(require("path").resolve(process.argv[1]))' "${CLADE_DISPATCH_STATE_DIR:-$HOME/.cache/clade/dispatch}")/review/launch-timeout-${DISPATCH_ID:-unknown}.txt"
   if [ "${LT_KEEP#foreign:}" != "$LT_KEEP" ]; then
@@ -1473,10 +1467,10 @@ if { [ "$STATUS" = "launch_timeout" ] || [ "$STATUS" = "launch_blocked_onboardin
   elif [ -n "$LT_KEEP" ]; then
     echo "[claude-review-safe] reviewer pane $ORPHAN_PANE 保留（${LT_KEEP#reclaim:}）；查看後 --reclaim $ORPHAN_PANE" >&2
   elif ! { mkdir -p "$(dirname "$LT_ARCHIVE")" \
-    && "${HERDR_BIN:-herdr}" pane read "$ORPHAN_PANE" --source recent --lines 200 >"$LT_ARCHIVE" 2>>"$WORK_DIR/herdr-stderr.log"; }; then
+    && "${CLADE_HC_BIN:-hc}" read "$ORPHAN_PANE" --lines 200 >"$LT_ARCHIVE" 2>>"$WORK_DIR/herdr-stderr.log"; }; then
     rm -f "$LT_ARCHIVE"
-    echo "[claude-review-safe] 警告：存畫面失敗，launch 逾時的 reviewer pane $ORPHAN_PANE 保留（沒試著關）；先存畫面再 herdr pane close $ORPHAN_PANE" >&2
-  elif "${HERDR_BIN:-herdr}" pane close "$ORPHAN_PANE" >/dev/null 2>>"$WORK_DIR/herdr-stderr.log"; then
+    echo "[claude-review-safe] 警告：存畫面失敗，launch 逾時的 reviewer pane $ORPHAN_PANE 保留（沒試著關）；先存畫面再 $(pane_close_hint "$ORPHAN_PANE")" >&2
+  elif pane_close "$ORPHAN_PANE"; then
     echo "[claude-review-safe] 已存畫面 $LT_ARCHIVE 後關閉 launch 逾時仍空的 reviewer pane $ORPHAN_PANE（brief 從未送達，不補送）" >&2
     if [ -z "$DISPATCH_ID" ]; then
       echo "[claude-review-safe] 警告：receipt 無 dispatch_id，無法裁定 dispatch record" >&2
@@ -1488,7 +1482,7 @@ if { [ "$STATUS" = "launch_timeout" ] || [ "$STATUS" = "launch_blocked_onboardin
       echo "[claude-review-safe] 警告：dispatch $DISPATCH_ID 裁定被拒——$(herdr_field "$WORK_DIR/adjudicate-receipt.json" status)：$(herdr_field "$WORK_DIR/adjudicate-receipt.json" error)" >&2
     fi
   else
-    echo "[claude-review-safe] 警告：launch 逾時的 reviewer pane $ORPHAN_PANE 關閉失敗，需手動回收（herdr pane close $ORPHAN_PANE）" >&2
+    echo "[claude-review-safe] 警告：launch 逾時的 reviewer pane $ORPHAN_PANE 關閉失敗，需手動回收（$(pane_close_hint "$ORPHAN_PANE")）" >&2
   fi
   echo "[claude-review-safe] RESULT: review failed（exit 3）— ${STATUS}：reviewer pane ${ORPHAN_PANE} 在 launch 時限內沒開工，brief 未送達，review 沒跑、不記輪，NEVER 當作通過" >&2
   if [ "$STATUS" = "launch_blocked_onboarding" ]; then

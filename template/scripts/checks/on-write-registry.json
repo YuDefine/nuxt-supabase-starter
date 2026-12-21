@@ -1,0 +1,257 @@
+{
+  "$comment": "寫檔即查標準的登記表（capabilities/core/hooks/post-edit-standards-on-write.sh 讀；vendor/scripts/standards-rework-rate.ts 量重工率與存量）。每列一條既有標準：kind=code 跑 detector（支援 --file <path>... --json --root <dir>），kind=pattern 用 vendor/scripts/checks/standards-pattern.mjs 比對 patterns；paved 是鋪路檢查（共用元件沒投影或沒接線時附補法）；spec 是規劃期：spec_match 的文件提到 triggers、卻沒提到 cite，就提示把 acceptance 寫進驗收條件；finding_pattern 給重工率量測認 0-A finding；stock_recent_days 讓存量只算近 N 天新增的檔（例：已套用的 migration 改不得）。全部只提醒不擋（exit 0）；要擋的規則走 vendor/review-rules/patterns.json。新標準加一列即可。",
+  "checks": [
+    {
+      "id": "destructive-confirm",
+      "rule": "rules/core/destructive-confirm.md",
+      "match": "\\.(vue|[cm]?[jt]s)$",
+      "detector": "vendor/scripts/checks/destructive-confirm-detect.ts",
+      "paved": {
+        "component": "vendor/snippets/destructive-confirm/ConfirmDestructive.vue",
+        "wiring_pattern": "snippets/destructive-confirm",
+        "wiring_doc": "vendor/snippets/destructive-confirm/README.md 〈接線〉段"
+      },
+      "kind": "code",
+      "requires_nuxt": true,
+      "finding_pattern": "ConfirmDestructive|確認框|確認對話框|原生 confirm|confirm\\(\\)|確定嗎|危險色",
+      "spec": {
+        "triggers": "刪除|移除|清空|作廢|封存|撤銷|註銷|解除綁定|\\bdelete\\b|\\bremove\\b|\\bpurge\\b",
+        "cite": "ConfirmDestructive|destructive-confirm",
+        "acceptance": "破壞性動作（刪除、移除、清空、作廢…）的確認框用共用 ConfirmDestructive：標題「動詞＋對象？」、內文點名對象與後果、主鈕同一個動詞且用危險色、開啟時焦點在「取消」；大範圍不可逆要輸入對象名稱才解鎖（clade rules/core/destructive-confirm.md）"
+      }
+    },
+    {
+      "id": "migration-zero-downtime",
+      "kind": "pattern",
+      "rule": "rules/modules/db-schema/supabase/migration.md § Zero-Downtime Migration Checklist",
+      "match": "(^|/)supabase/migrations/[^/]+\\.sql$",
+      "stock_recent_days": 28,
+      "patterns": [
+        {
+          "rule": "lock_timeout",
+          "scope": "stmt",
+          "once": true,
+          "skip_new_table": true,
+          "file_unless": "lock_timeout",
+          "test": "^\\s*(?:ALTER\\s+TABLE|LOCK\\s+TABLE|CREATE\\s+(?:UNIQUE\\s+)?INDEX[\\s\\S]*?\\bON)\\s+(?:ONLY\\s+)?(?:IF\\s+EXISTS\\s+)?(?<table>[\\w.\"]+)",
+          "fix": "動到既有表的 DDL 前先 `SET lock_timeout = '3s';`，等不到鎖就失敗重試，不要卡住線上讀寫"
+        },
+        {
+          "rule": "index-concurrently",
+          "scope": "stmt",
+          "skip_new_table": true,
+          "test": "^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?!CONCURRENTLY)[\\s\\S]*?\\bON\\s+(?:ONLY\\s+)?(?:IF\\s+EXISTS\\s+)?(?<table>[\\w.\"]+)",
+          "fix": "既有表建索引用 `CREATE INDEX CONCURRENTLY`，且不包在 BEGIN/COMMIT 裡（單獨一支 migration）"
+        },
+        {
+          "rule": "index-concurrently",
+          "scope": "stmt",
+          "test": "^\\s*DROP\\s+INDEX\\s+(?!CONCURRENTLY)",
+          "fix": "刪索引用 `DROP INDEX CONCURRENTLY`，不包在 BEGIN/COMMIT 裡"
+        },
+        {
+          "rule": "constraint-not-valid",
+          "scope": "stmt",
+          "skip_new_table": true,
+          "unless": "\\bNOT\\s+VALID\\b",
+          "test": "^\\s*ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(?:IF\\s+EXISTS\\s+)?(?<table>[\\w.\"]+)[\\s\\S]*?\\bADD\\s+(?:CONSTRAINT\\s+\\S+\\s+)?(?:FOREIGN\\s+KEY|CHECK)\\b",
+          "fix": "既有表加 FK／CHECK 分兩段：`ADD CONSTRAINT ... NOT VALID`，另一步 `VALIDATE CONSTRAINT`"
+        },
+        {
+          "rule": "not-null-three-step",
+          "scope": "stmt",
+          "skip_new_table": true,
+          "test": "^\\s*ALTER\\s+TABLE\\s+(?:ONLY\\s+)?(?:IF\\s+EXISTS\\s+)?(?<table>[\\w.\"]+)[\\s\\S]*?\\bADD\\s+COLUMN\\b[^,;]*\\bNOT\\s+NULL\\b",
+          "fix": "既有表加非空欄分三段：先 nullable `ADD COLUMN` → 分批回填 → `CHECK (欄 IS NOT NULL) NOT VALID` 再 `VALIDATE`"
+        }
+      ],
+      "spec": {
+        "triggers": "migration|新增欄位|加欄位|新增索引|外鍵|NOT NULL|改欄位|欄位改名|刪欄位|資料表結構|schema 變更",
+        "cite": "lock_timeout|Zero-Downtime|零停機",
+        "acceptance": "正式環境 DDL 照零停機清單：動既有表前 SET lock_timeout = '3s'；索引用 CONCURRENTLY；FK／CHECK 先 NOT VALID 再另步 VALIDATE；非空欄三段式（nullable → 分批回填 → CHECK NOT VALID＋VALIDATE）；改名、刪欄、改型別走 expand → migrate → contract 分次部署（clade rules/modules/db-schema/supabase/migration.md § Zero-Downtime Migration Checklist）"
+      },
+      "finding_pattern": "lock_timeout|ACCESS EXCLUSIVE|鎖表|CONCURRENTLY|NOT VALID|VALIDATE CONSTRAINT|三段式|statement_timeout|分批回填"
+    },
+    {
+      "id": "audit-pattern",
+      "kind": "pattern",
+      "rule": "rules/core/audit-pattern.md",
+      "match": "(^|/)server/(api|routes|utils)/.+\\.ts$",
+      "exclude": "\\.(test|spec)\\.ts$|(^|/)server/utils/audit[^/]*\\.ts$",
+      "applies_if": "(^|/)server/utils/audit\\.ts$",
+      "patterns": [
+        {
+          "rule": "deny-not-audited",
+          "scope": "line",
+          "test": "createError\\(\\s*\\{[^}]*\\bstatus(?:Code)?\\s*:\\s*403\\b",
+          "unless": "audit",
+          "unless_near": {
+            "test": "audit\\w*\\(",
+            "lines": 4
+          },
+          "fix": "拒絕（403）走 requireAuth()／requireRole()／policy helper，由它呼叫 auditDeny(event, { tenantId, actorId, action, targetType, targetId, reason })；不要只 throw createError({ status: 403 })"
+        },
+        {
+          "rule": "audit-fire-and-forget",
+          "scope": "line",
+          "test": "^\\s*void\\s+(?:\\w+\\.)?audit[A-Z]\\w*\\s*\\(|\\baudit[A-Z]\\w*\\([^)]*\\)\\s*\\.catch\\(|waitUntil\\([^)]*audit",
+          "fix": "稽核要緊接 business write、同一個交易（高風險 mutation 用 SQL RPC 包）；NEVER 丟 background promise 或 .catch 吞掉，再回 response"
+        }
+      ],
+      "spec": {
+        "triggers": "核准|退回|駁回|匯出|權限|角色|退款|作廢|刪除",
+        "cite": "稽核|audit",
+        "acceptance": "每個寫入動作與拒絕（權限不足、配額）都留稽核：稽核列與業務寫入同一個交易（高風險動作用 SQL RPC 包），拒絕由 requireRole／policy helper 自動 auditDeny；稽核內容只放業務鍵，不放個資與原始輸入（clade rules/core/audit-pattern.md）"
+      },
+      "finding_pattern": "audit|稽核|auditDeny|outbox"
+    },
+    {
+      "id": "api-handler-semantics",
+      "kind": "pattern",
+      "rule": "rules/modules/framework/nuxt/api-handler-semantics.md",
+      "match": "(^|/)server/(api|routes)/.+\\.ts$",
+      "exclude": "\\.(test|spec)\\.ts$",
+      "patterns": [
+        {
+          "rule": "bopla-spread-body",
+          "scope": "line",
+          "test": "\\.(?:insert|update|upsert)\\(\\s*(?:\\[\\s*)?(?:\\{\\s*\\.\\.\\.\\s*)?(?:await\\s+readBody\\(|(?:body|payload|input|raw)\\b)",
+          "fix": "寫入用明確欄位 allowlist（Zod schema `.pick()` 後的結果），NEVER 把 readBody() 或整包 body spread 進 insert／update",
+          "unless": "createH(?:ash|mac)|digest\\(",
+          "file_if": "\\breadBody\\s*\\("
+        },
+        {
+          "rule": "partial-update-truthy",
+          "scope": "line",
+          "path": "\\.patch\\.ts$",
+          "test": "\\bif\\s*\\(\\s*!?\\s*(?:body|payload|input)\\.\\w+\\s*\\)",
+          "fix": "部分更新用 key 存在性判斷（`'note' in body` 或 Zod `.partial()`），truthy 會吞掉 ''／0／false，使用者清不掉欄位"
+        },
+        {
+          "rule": "list-limit-no-max",
+          "scope": "line",
+          "test": "\\b(?:limit|pageSize|perPage|page_size)\\s*:\\s*z\\.",
+          "unless": "\\.max\\(",
+          "fix": "列表的 limit／pageSize 在 server 設預設與上限，例如 `.default(50).max(200)`",
+          "unless_near": {
+            "test": "\\.max\\(",
+            "lines": 0,
+            "after": 6
+          }
+        }
+      ],
+      "spec": {
+        "triggers": "金流|付款|扣款|庫存|通知|推播|批次匯入|匯入|外部整合|同步|重送|重試",
+        "cite": "冪等|idempot|重複送出|ON CONFLICT",
+        "acceptance": "不可重複的副作用（金流、庫存、通知、外部整合、批次匯入）要冪等：unique constraint＋ON CONFLICT 或 idempotency_key；冪等鍵每次新操作重新產生，同一次重送沿用同一把；POST／PATCH／DELETE NEVER blind retry；寫入只收 allowlist 欄位，部分更新以 key 存在判斷（clade rules/modules/framework/nuxt/api-handler-semantics.md § Idempotency 與 Retry）"
+      },
+      "finding_pattern": "冪等|idempot|allowlist|mass assignment|BOPLA|truthy|\\.strict\\(|pageSize|blind retry"
+    },
+    {
+      "id": "nuxt-data-perf",
+      "kind": "pattern",
+      "rule": "rules/modules/framework/nuxt/nuxt-data-perf.md",
+      "match": "(^|/)(app|composables|components|pages|layers/[^/]+/app)/.+\\.(vue|ts)$|\\.vue$",
+      "exclude": "\\.(test|spec)\\.ts$|(^|/)server/",
+      "patterns": [
+        {
+          "rule": "HR-1-setup-bare-fetch",
+          "scope": "line",
+          "path": "\\.vue$",
+          "test": "^(?:const|let)\\s+[\\w{}\\s,]+=\\s*await\\s+\\$fetch\\b",
+          "fix": "<script setup> 頂層取初始資料改用 useFetch 或 useQuery（裸 $fetch 會 double fetch＋hydration mismatch）；event handler 內的 $fetch 不受限"
+        },
+        {
+          "rule": "HR-2-stale-response",
+          "scope": "line",
+          "test": "\\.value\\s*=\\s*\\(?\\s*await\\s+\\$fetch\\b",
+          "unless": "signal",
+          "unless_near": {
+            "test": "signal|AbortController|onCleanup|onWatcherCleanup|requestId|reqSeq|\\bseq\\b|token\\s*!==|latest",
+            "lines": 8,
+            "after": 3
+          },
+          "fix": "搜尋／篩選／分頁／輪詢這類會連發的請求，直接 `x.value = await $fetch()` 會讓晚回來的舊回應蓋掉新結果：改用 useFetch／useQuery（預設 dedupe: 'cancel'），或把 signal 傳進 $fetch 並在換參數時取消上一個"
+        },
+        {
+          "rule": "HR-4-key-magic-string",
+          "scope": "line",
+          "test": "\\buse(?:Query|Mutation)\\s*\\(\\s*\\{\\s*key\\s*:\\s*\\[\\s*['\"`]",
+          "fix": "useQuery／useMutation 的 key 從集中 key factory（queries/<domain>.ts，範本 query-keys.ts）取，NEVER magic string"
+        },
+        {
+          "rule": "HR-5-mutation-no-invalidate",
+          "scope": "line",
+          "once": true,
+          "test": "\\buseMutation\\s*\\(",
+          "file_unless": "invalidateQueries",
+          "fix": "useMutation 的 onSettled（或 onSuccess）呼叫 queryCache.invalidateQueries，不要在元件裡手動 refetch()"
+        }
+      ],
+      "spec": {
+        "triggers": "搜尋|篩選|分頁|輪詢|自動更新|即時|切換分頁|下拉選項",
+        "cite": "useQuery|useFetch|dedupe|取消|signal|過期回應",
+        "acceptance": "會連發的讀取（搜尋、篩選、分頁、輪詢、切換分頁）只顯示最後一次請求的結果：用 useFetch／useQuery（dedupe: 'cancel'）並把 signal 傳進 $fetch，晚回來的舊回應不得覆蓋新結果；寫入後以 invalidateQueries 回讀，不在前端推算（clade rules/modules/framework/nuxt/nuxt-data-perf.md HR-2／HR-5／HR-6）"
+      },
+      "finding_pattern": "stale|舊回應|過期回應|覆蓋.{0,6}(新|結果)|dedupe|invalidateQueries|\\bsignal\\b|double fetch|hydration"
+    },
+    {
+      "id": "rls-policy",
+      "kind": "pattern",
+      "rule": "rules/modules/db-schema/supabase/rls-policy.md",
+      "match": "(^|/)supabase/migrations/[^/]+\\.sql$",
+      "stock_recent_days": 28,
+      "patterns": [
+        {
+          "rule": "service-role-in-policy",
+          "scope": "stmt",
+          "test": "^\\s*(?:CREATE|ALTER)\\s+POLICY[\\s\\S]*auth\\.role\\(\\)\\s*\\)?\\s*=\\s*'service_role'",
+          "fix": "policy 裡 NEVER 判 auth.role() = 'service_role'（service_role 有 BYPASSRLS，這句只會變成旁路）；client 讀用 TO public、server-only 用 TO authenticated"
+        },
+        {
+          "rule": "user-metadata-in-policy",
+          "scope": "stmt",
+          "test": "^\\s*(?:CREATE|ALTER)\\s+POLICY[\\s\\S]*user_metadata",
+          "fix": "RLS NEVER 用 user_metadata（使用者自己改得到），改用 app_metadata 或查 DB 即時狀態"
+        },
+        {
+          "rule": "policy-without-grant",
+          "scope": "stmt",
+          "once": true,
+          "raw": true,
+          "test": "^\\s*CREATE\\s+POLICY\\b",
+          "file_unless": "\\bGRANT\\b",
+          "fix": "新增 policy 的同一檔要顯式 `GRANT <priv> ON <table> TO <role>`，或用註解寫明既有 GRANT 在哪支 migration（PostgreSQL 先驗 GRANT 再評 RLS，缺了直接 42501）"
+        },
+        {
+          "rule": "write-policy-without-select",
+          "scope": "stmt",
+          "once": true,
+          "test": "^\\s*CREATE\\s+POLICY[\\s\\S]*\\bFOR\\s+(?:UPDATE|DELETE)\\b",
+          "file_unless": "\\bFOR\\s+(?:SELECT|ALL)\\b",
+          "fix": "UPDATE／DELETE policy 要配 SELECT policy，否則更新、刪除會靜默回 0 筆；若 SELECT policy 在別支 migration，加 `rls-policy-ignore: 見 <migration>`"
+        }
+      ],
+      "spec": {
+        "triggers": "RLS|權限|公開|匿名|個資|只能看到自己|租戶|多租戶",
+        "cite": "RLS|policy|GRANT",
+        "acceptance": "資料存取權限寫成 RLS：新增 policy 的同一支 migration 顯式 GRANT；UPDATE／DELETE 配 SELECT policy；不可跨租戶這類硬約束用 AS RESTRICTIVE；policy 不判 service_role、不用 user_metadata；新增欄位前確認既有公開 SELECT policy 不會把個資帶出去（clade rules/modules/db-schema/supabase/rls-policy.md）"
+      },
+      "finding_pattern": "RLS|policy|POLICY|GRANT|REVOKE|42501|RESTRICTIVE|user_metadata"
+    },
+    {
+      "id": "workflow-toolchain",
+      "kind": "code",
+      "rule": "scripts/audit-runner-toolchain-drift.ts",
+      "match": "^\\.github/workflows/[^/]+\\.ya?ml$",
+      "detector": "vendor/scripts/checks/workflow-toolchain-detect.ts",
+      "finding_pattern": "GITHUB_PATH|GITHUB_ENV.*PATH|PATH.*(?:runner|setup)|(?:runner|setup).*PATH",
+      "spec": {
+        "triggers": "GitHub Actions|self-hosted|GITHUB_PATH|\\.github/workflows|runner 工具",
+        "cite": "workflow-toolchain|GITHUB_PATH|GITHUB_ENV|setup-vp|mise-action",
+        "acceptance": "自架 runner 的每個 job 先設定工具版本，再執行依賴它的指令。若重寫 GITHUB_PATH 或 GITHUB_ENV 中的 PATH，要驗證實際執行檔與版本。測試涵蓋跳過 setup 和之後改寫 PATH 的情況。"
+      }
+    }
+  ],
+  "spec_match": "(^|/)specs/plans/[^/]+/(spec|plan|tasks|work)\\.md$|(^|/)specs/plans/[^/]+/checklists/[^/]+\\.md$|(^|/)presale\\.json$"
+}

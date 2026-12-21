@@ -121,7 +121,7 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       // Improvement-loop infra (.clade/)
       // `scripts` / `registry` 於 2026-08-24 補上（TD-639）：兩者都是 improvement-loop
       // 投影的整目錄（`.clade/scripts/` 五支 + `.clade/registry/consumers.json`），
-      // 抽查 <consumer-a> / <consumer-b> / ai-quota / <consumer-j> 四台，目錄內**沒有**任何 consumer
+      // 抽查 <consumer-a> / <consumer-b> / ai-quota / rental-scout 四台，目錄內**沒有**任何 consumer
       // 自家檔——與 `scripts/lib/` 那種混住的目錄不同，可以整目錄匹配。
       String.raw`\.clade/(bin|signals|vendor|scripts|registry)/`,
       // Vendored script entry points (scripts/)
@@ -146,7 +146,7 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       String.raw`scripts/flow/(plan-gates|plan-delta|acceptance-verdicts|plan-paths|close-commit)\.ts$`,
       // Vendored helpers under scripts/lib/ — MUST stay an explicit filename list.
       // NEVER widen to `scripts/lib/`: consumers author their own files there
-      // (<consumer-a> `common.sh` / `read-infra-manifest.mjs`, <consumer-d> `vue-component-resolution.ts`),
+      // (<consumer-a> `common.sh` / `read-infra-manifest.mjs`, yuntech `vue-component-resolution.ts`),
       // and matching the whole dir would mark those clade-managed → auto-reset clobbers them.
       String.raw`scripts/lib/(argv-unsplit|dev-runtime|dev-preview-core|dev-preview-ports|evidence-store|detect-runtime|wt-env-bootstrap-runner|dev-workspace|workspace-choice|workspace-repo-profile|json-unknown|safety-observation|claim-transfer|worktree-dev-port|worktree-backlog|wt-patch-landing|review-bridge-worktree|publish-in-flight|projection-ledger-reconcile|herdr-machine|machine-cpu|herdr-retired|host-config-refs|pane-cache-ttl|disk-low-water|claude-account-registry|register-paths|git-status-z|dev-slots|atomic-file|test-trust-baseline|proc-tree|herdr-socket|hc-herdr-shim|hc-backend|claude-session-liveness|send-guard)\.(mjs|mts|ts)$`,
       // 新投影只認 .ts：從未有 .mjs／.mts 版，同名 .mjs／.mts 是 consumer 自寫檔，NEVER 標成受管（#6841 F-82e7488374）。
@@ -190,6 +190,8 @@ export const LOCKED_PROJECTION_RE = new RegExp(
       String.raw`specs/errors/`,
       // Snippets / shared presets
       String.raw`vendor/(snippets|oxc-shared|doctor-shared|review-rules|husky)/`,
+      // Nuxt local auto-registration module for clade shared components (root or monorepo subdir e.g. web/modules/)
+      String.raw`(?:[^/]+/)?modules/clade-destructive-confirm\.ts$`,
       // vendor hook 掛載點 —— 逐檔列出，**NEVER** 放寬成 `\.husky/`／`\.vite-hooks/`：
       // consumer 的 commit-msg / pre-commit / pre-push 是 init-consumer 寫的自家檔，
       // 整個目錄標成 clade-managed 會讓 auto-reset 把它們清掉。
@@ -222,6 +224,7 @@ export const TS_ONLY_PROJECTION_STEMS = [
   'runtime-gitignore-drift',
   'peer-away',
   'seat-session',
+  'clade-destructive-confirm',
 ]
 
 const TS_ONLY_LEGACY_ALIAS_RE = new RegExp(

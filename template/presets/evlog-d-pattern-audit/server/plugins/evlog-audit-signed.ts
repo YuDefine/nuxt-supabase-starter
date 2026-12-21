@@ -37,9 +37,7 @@ const logger = consola.withTag('evlog-audit-signed')
 
 export default defineNitroPlugin((nitroApp) => {
   const config = useRuntimeConfig()
-  const evlogConfig = config.evlog as
-    | { auditSecret?: string; auditSecretVersion?: number }
-    | undefined
+  const evlogConfig = config.evlog as { auditSecret?: string; auditSecretVersion?: number } | undefined
   const secret = evlogConfig?.auditSecret ?? process.env.EVLOG_AUDIT_SECRET
   const secretVersion = evlogConfig?.auditSecretVersion ?? 1
 
@@ -75,14 +73,15 @@ export default defineNitroPlugin((nitroApp) => {
     // serverSupabaseServiceRole 預設要 H3 event 拿 cookie / runtime config；drain 階段沒 H3 event。
     // 這裡傳 empty object hack — 對 service-role client 而言只要 SUPABASE_URL / service-role key
     // 從 env 拿即可。Consumer 若有自家 singleton（如 perno 的 useServiceClient()）建議改用，更乾淨。
-    const client = serverSupabaseServiceRole({} as Parameters<typeof serverSupabaseServiceRole>[0])
+    const client = serverSupabaseServiceRole(
+      {} as Parameters<typeof serverSupabaseServiceRole>[0],
+    )
 
     // 依 tenant 分組（不同 tenant chain 互不影響）
     const byTenant = new Map<string | null, DrainContext[]>()
     for (const ctx of batch) {
-      const tenantId =
-        (ctx.event as { audit?: { context?: { tenantId?: string } } }).audit?.context?.tenantId ??
-        null
+      const tenantId = (ctx.event as { audit?: { context?: { tenantId?: string } } }).audit?.context
+        ?.tenantId ?? null
       const list = byTenant.get(tenantId) ?? []
       list.push(ctx)
       byTenant.set(tenantId, list)
@@ -91,9 +90,10 @@ export default defineNitroPlugin((nitroApp) => {
     // 每 tenant 串成一條 chain（按 event 順序）
     for (const [tenantId, tenantBatch] of byTenant) {
       // 取此 tenant 上一筆 chain head
-      const { data: headResult, error: headError } = await client.rpc('audit_signed_chain_head', {
-        p_tenant_id: tenantId,
-      })
+      const { data: headResult, error: headError } = await client.rpc(
+        'audit_signed_chain_head',
+        { p_tenant_id: tenantId },
+      )
       if (headError) {
         throw new Error(`fetch chain head failed: ${headError.message}`)
       }
