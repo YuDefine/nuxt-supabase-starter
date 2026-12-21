@@ -27,10 +27,12 @@ it('先傳入的 overlay A 宣告與後傳入的 B 衝突時，應在寫檔前�
     preset: 'minimal',
   })
 
-  expect.soft(() =>
-    assembleProject(targetDir, features, projectName, agentTargets, evlogPreset, dbStack, {
-      overlaySources,
-    }),
-  ).toThrow(/overlay-a conflicts with overlay-b/)
+  expect
+    .soft(() =>
+      assembleProject(targetDir, features, projectName, agentTargets, evlogPreset, dbStack, {
+        overlaySources,
+      }),
+    )
+    .toThrow(/overlay-a conflicts with overlay-b/)
   expect(existsSync(targetDir)).toBe(false)
 })

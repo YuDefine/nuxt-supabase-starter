@@ -12,7 +12,7 @@ import {
   statSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, normalize, relative, resolve } from 'pathe'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'pathe'
 import { z } from 'zod'
 import { copyOverlayDirectory } from './copy-tree'
 
@@ -588,6 +588,21 @@ function scanArrayLiteral(
 }
 
 const GIT_SOURCE_PATTERN = /^(?:git\+|git@|ssh:\/\/|https?:\/\/|file:\/\/)|\.git(?:#.*)?$/
+const URL_CREDENTIALS_PATTERN =
+  /(?<![A-Za-z0-9+.-])((?:git\+[a-z][a-z0-9+.-]*|https?|ssh):\/\/)([^\s'"<>/?#]+)@/gi
+
+/**
+ * 遮蔽文字中 `http(s)://`、`ssh://`、`git+...://` URL 的 `userinfo@` 為 `***@`，
+ * 避免 git stderr 或錯誤訊息外洩私有來源憑證。
+ */
+export function redactUrlCredentials(text: string): string {
+  return text.replace(URL_CREDENTIALS_PATTERN, '$1***@')
+}
+
+/** 遮蔽 `--overlay-source` 來源字串中的 URL 憑證；本機路徑與無憑證來源原樣回傳。 */
+export function redactOverlaySource(spec: string): string {
+  return redactUrlCredentials(spec)
+}
 
 export function isGitOverlaySource(source: string): boolean {
   return GIT_SOURCE_PATTERN.test(source)
@@ -602,7 +617,8 @@ export interface ResolvedOverlaySource {
 
 /**
  * `--overlay-source <dir|git>`：本機目錄直接用；git 來源（`git+`／`git@`／`ssh://`／
- * `https://`／`file://`／結尾 `.git`，可帶 `#<ref>`）以 `git clone --depth 1` 抓進暫存目錄。
+ * `https://`／`file://`／結尾 `.git`，可帶 `#<ref>`）抓進暫存目錄（支援 branch、tag、
+ * 完整 ref 如 `refs/heads/main` 與 commit SHA）。
  * 兩種都必須在根層有合法的 manifest.json，否則在寫任何專案檔之前就丟錯。
  */
 export function resolveOverlaySource(
@@ -618,18 +634,61 @@ export function resolveOverlaySource(
   const hashAt = source.lastIndexOf('#')
   const url = (hashAt === -1 ? source : source.slice(0, hashAt)).replace(/^git\+/, '')
   const ref = hashAt === -1 ? undefined : source.slice(hashAt + 1)
+  const redacted = redactOverlaySource(`${url}${ref ? `#${ref}` : ''}`)
   const workDir = mkdtempSync(join(tmpdir(), 'overlay-source-'))
   const dir = join(workDir, 'overlay')
   const cleanup = () => rmSync(workDir, { recursive: true, force: true })
-  const args = ['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', url, dir]
-  // 相對的本機 .git 路徑以呼叫端目錄解析（不是 CLI 套件自己的 process.cwd()）。
-  const result = spawnSync('git', args, { encoding: 'utf-8', cwd })
-  if (result.status !== 0) {
+  const runGit = (args: string[], gitCwd: string) =>
+    spawnSync('git', args, { encoding: 'utf-8', cwd: gitCwd })
+  const gitErrorDetail = (result: ReturnType<typeof runGit>): string =>
+    (result.stderr || result.error?.message || '').trim()
+  const failGit = (detail: string): never => {
     cleanup()
     throw new Error(
-      `git clone overlay source failed (${url}${ref ? `#${ref}` : ''}): ${(result.stderr || result.error?.message || '').trim()}`,
+      `git clone overlay source failed (${redacted}): ${redactUrlCredentials(detail)}`,
     )
   }
+
+  if (!ref) {
+    // 相對的本機 .git 路徑以呼叫端目錄解析（不是 CLI 套件自己的 process.cwd()）。
+    const result = runGit(['clone', '--depth', '1', '--', url, dir], cwd)
+    if (result.status !== 0) {
+      failGit(gitErrorDetail(result))
+    }
+  } else {
+    if (ref.startsWith('-')) {
+      failGit(`invalid ref: ${ref}`)
+    }
+    const hasSchemeOrScp =
+      /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url) || /^[^/\\]+@[^/\\:]+:/.test(url)
+    const resolvedUrl = hasSchemeOrScp || isAbsolute(url) ? url : resolve(cwd, url)
+    mkdirSync(dir, { recursive: true })
+
+    const init = runGit(['init', '-q'], dir)
+    if (init.status !== 0) failGit(gitErrorDetail(init))
+
+    const remoteAdd = runGit(['remote', 'add', 'origin', '--', resolvedUrl], dir)
+    if (remoteAdd.status !== 0) failGit(gitErrorDetail(remoteAdd))
+
+    const shallowFetch = runGit(['fetch', '--depth', '1', 'origin', '--', ref], dir)
+    if (shallowFetch.status === 0) {
+      let checkout = runGit(['checkout', '--detach', 'FETCH_HEAD'], dir)
+      if (checkout.status !== 0) {
+        checkout = runGit(['checkout', '--detach', ref], dir)
+      }
+      if (checkout.status !== 0) failGit(gitErrorDetail(checkout))
+    } else {
+      const fullFetch = runGit(['fetch', 'origin'], dir)
+      if (fullFetch.status !== 0) failGit(gitErrorDetail(fullFetch))
+      let checkout = runGit(['checkout', '--detach', ref], dir)
+      if (checkout.status !== 0) {
+        const remoteBranch = `origin/${ref.replace(/^refs\/heads\//, '')}`
+        checkout = runGit(['checkout', '--detach', remoteBranch], dir)
+      }
+      if (checkout.status !== 0) failGit(gitErrorDetail(checkout))
+    }
+  }
+
   try {
     loadUntrustedOverlayManifest(dir)
   } catch (error) {

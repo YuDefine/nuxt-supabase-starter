@@ -5,7 +5,13 @@ import { basename, resolve } from 'pathe'
 import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { assembleProject } from './assemble'
-import { isGitOverlaySource, type ResolvedOverlaySource, resolveOverlaySource } from './overlays'
+import {
+  isGitOverlaySource,
+  redactOverlaySource,
+  redactUrlCredentials,
+  type ResolvedOverlaySource,
+  resolveOverlaySource,
+} from './overlays'
 import {
   type TargetDirState,
   classifyTargetDir,
@@ -987,7 +993,7 @@ const main = defineCommand({
       if (remote !== undefined) {
         failRun(
           'INTAKE_INVALID',
-          `--offline 禁止外部下載：--overlay-source ${remote} 是 git 來源（需要 git clone）。請改用本機目錄，或拿掉 --offline。`,
+          `--offline 禁止外部下載：--overlay-source ${redactOverlaySource(remote)} 是 git 來源（需要 git clone）。請改用本機目錄，或拿掉 --offline。`,
         )
       }
     }
@@ -1197,7 +1203,10 @@ const main = defineCommand({
           overlaySources.push(resolveOverlaySource(spec, invocationCwd))
         } catch (error) {
           for (const resolved of overlaySources) resolved.cleanup()
-          return failRun('INTAKE_INVALID', `--overlay-source ${spec}：${(error as Error).message}`)
+          return failRun(
+            'INTAKE_INVALID',
+            `--overlay-source ${redactOverlaySource(spec)}：${redactUrlCredentials((error as Error).message)}`,
+          )
         }
       }
     }

@@ -86,37 +86,46 @@ export function assembleProject(
   const dbOverlayDir = join(TEMPLATES_DIR, 'overlays', 'db-nuxthub-d1')
 
   // 0. 寫任何檔之前先驗完所有 overlay（相容性、symlink、路徑邊界、保留檔）——
-  // 半成品會讓補旗標重跑時撞上 TARGET_OCCUPIED。overlays 名單與步驟 2／9／9b 的累積一致。
+  // 半成品會讓補旗標重跑時撞上 TARGET_OCCUPIED。先把所有外部 overlay manifest 載入，
+  // 組成完整將套用名單，讓 [overlay-a, overlay-b] 任一方宣告 conflicts_with 另一方都在寫檔前被擋。
+  const externalOverlays = (options.overlaySources ?? []).map((dir) => ({
+    dir,
+    manifest: loadUntrustedOverlayManifest(dir),
+  }))
+  const dbManifest = dbStack === 'nuxthub-d1' ? loadOverlayManifest(dbOverlayDir) : undefined
+  const allOverlayNames: string[] = [
+    ...selectedFeatureIds,
+    ...(dbManifest ? [dbManifest.name] : []),
+    ...externalOverlays.map((entry) => entry.manifest.name),
+  ]
+  const dbSlotIndex = dbManifest ? selectedFeatureIds.length : -1
+  const externalSlotOffset = selectedFeatureIds.length + (dbManifest ? 1 : 0)
+  const otherOverlays = (selfSlotIndex: number): string[] =>
+    allOverlayNames.filter((_, index) => index !== selfSlotIndex)
+
   {
     for (const featureId of orderedFeatures) {
       const mod = getModuleById(featureId)
       if (!mod) continue
       const overlayDir = join(TEMPLATES_DIR, mod.templateDir)
-      preflightOverlay(
-        featureOverlayManifest(mod, existsSync(overlayDir)),
-        overlayDir,
-        overlaySelections,
-      )
+      preflightOverlay(featureOverlayManifest(mod, existsSync(overlayDir)), overlayDir, {
+        ...overlaySelections,
+        overlays: otherOverlays(selectedFeatureIds.indexOf(featureId)),
+      })
     }
-    const preflightApplied: string[] = [...selectedFeatureIds]
-    if (dbStack === 'nuxthub-d1') {
-      const dbManifest = loadOverlayManifest(dbOverlayDir)
+    if (dbManifest) {
       preflightOverlay(dbManifest, dbOverlayDir, {
         ...overlaySelections,
-        overlays: preflightApplied,
+        overlays: otherOverlays(dbSlotIndex),
       })
-      preflightApplied.push(dbManifest.name)
     }
-    for (const sourceDir of options.overlaySources ?? []) {
-      // 先驗 symlink／檔名邊界，才讀 manifest（與 resolveOverlaySource、applyOverlayFromDir 同一入口）。
-      const manifest = loadUntrustedOverlayManifest(sourceDir)
+    for (const [index, { dir: sourceDir, manifest }] of externalOverlays.entries()) {
       preflightOverlay(
         manifest,
         sourceDir,
-        { ...overlaySelections, overlays: [...preflightApplied] },
+        { ...overlaySelections, overlays: otherOverlays(externalSlotOffset + index) },
         { untrusted: true, protectedEntries, keepGitignore: existingGitignoreRules },
       )
-      preflightApplied.push(manifest.name)
     }
   }
 
@@ -182,22 +191,22 @@ export function assembleProject(
   copyGatePlaybookPack(targetDir)
 
   // 9. Apply database stack overlay before evlog preset files are layered on top.
-  // appliedOverlays 含已選 feature 與 dbStack overlay 的名稱，外部 overlay 的 conflicts_with 才看得到。
-  const appliedOverlays: string[] = [...selectedFeatureIds]
-  if (dbStack === 'nuxthub-d1') {
-    applyOverlay(targetDir, 'db-nuxthub-d1', { ...overlaySelections, overlays: appliedOverlays })
-    appliedOverlays.push('db-nuxthub-d1')
+  // overlays 含所有將套用對象（排除自身），確保雙向 conflicts_with 一致。
+  if (dbManifest) {
+    applyOverlay(targetDir, 'db-nuxthub-d1', {
+      ...overlaySelections,
+      overlays: otherOverlays(dbSlotIndex),
+    })
   }
 
-  // 9b. 外部 overlay（--overlay-source）：同一套 manifest，conflicts_with 看得到前面已套的 overlay。
-  for (const sourceDir of options.overlaySources ?? []) {
-    const result = applyOverlayFromDir(
+  // 9b. 外部 overlay（--overlay-source）：同一套 manifest，conflicts_with 看得到所有其他將套用 overlay。
+  for (const [index, { dir: sourceDir }] of externalOverlays.entries()) {
+    applyOverlayFromDir(
       targetDir,
       sourceDir,
-      { ...overlaySelections, overlays: [...appliedOverlays] },
+      { ...overlaySelections, overlays: otherOverlays(externalSlotOffset + index) },
       { untrusted: true, protectedEntries, keepGitignore: existingGitignoreRules },
     )
-    appliedOverlays.push(result.name)
     // 外部 overlay 的 add／copy_dir 可能整檔覆蓋 .gitignore：再併一次，使用者既有的規則永遠在最前面。
     if (existingGitignore !== undefined) {
       mergeGitignore(join(targetDir, '.gitignore'), existingGitignore)
