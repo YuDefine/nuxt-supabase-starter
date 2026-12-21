@@ -76,14 +76,22 @@ export default defineNuxtConfig({
 
   css: ['~/assets/css/main.css'],
 
-  // 元件目錄配置：移除路徑前綴，讓元件名稱更簡潔
+  // 元件目錄配置：移除路徑前綴，讓元件名稱更簡潔；預設自動掛載共用破壞性確認框元件與 composable
   // 例如 components/machines/MachineTable.vue 可直接使用 <MachineTable />
   components: [
+    {
+      path: '~~/vendor/snippets/destructive-confirm',
+      pathPrefix: false,
+    },
     {
       path: '~/components',
       pathPrefix: false,
     },
   ],
+
+  imports: {
+    dirs: ['~~/vendor/snippets/destructive-confirm'],
+  },
 
   icon: {
     // ssr: false 時 @nuxt/icon 預設使用 "iconify" CDN provider，
