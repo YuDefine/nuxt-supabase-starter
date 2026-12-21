@@ -15,7 +15,12 @@
 export function toError(value: unknown): Error {
   if (value instanceof Error) return value
   if (typeof value === 'string') return new Error(value)
-  if (typeof value === 'object' && value !== null && 'message' in value && typeof value.message === 'string') {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'message' in value &&
+    typeof value.message === 'string'
+  ) {
     return Object.assign(new Error(value.message, { cause: value }), value)
   }
   // 沒有字串 message 的物件序列化進訊息、原值留在 cause；NEVER 直接 String(value)

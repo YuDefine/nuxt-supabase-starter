@@ -135,7 +135,10 @@ export async function audit(event: H3Event, input: AuditInput): Promise<AuditRes
  * - auth / role / policy deny 路徑必須呼叫此函式。
  * - `reason` 應描述拒絕原因，例如 `missing_required_role` 或 `policy_denied`。
  */
-export function auditDeny(event: H3Event, input: Omit<AuditInput, 'outcome'>): Promise<AuditResult> {
+export function auditDeny(
+  event: H3Event,
+  input: Omit<AuditInput, 'outcome'>,
+): Promise<AuditResult> {
   return audit(event, { ...input, outcome: 'denied' })
 }
 

@@ -71,7 +71,8 @@ export default defineEventHandler(async (event) => {
   const log = useLogger(event)
   const client = serverSupabaseServiceRole(event)
   const config = useRuntimeConfig()
-  const secret = (config.evlog as { auditSecret?: string } | undefined)?.auditSecret ??
+  const secret =
+    (config.evlog as { auditSecret?: string } | undefined)?.auditSecret ??
     process.env.EVLOG_AUDIT_SECRET
   if (!secret) {
     throw createError({
@@ -96,7 +97,9 @@ export default defineEventHandler(async (event) => {
 
   const { data: auditLogs } = await client
     .from('audit_logs')
-    .select('event_id, tenant_id, action, actor_id, target_type, target_id, outcome, business_keys, prev_hash, hash, created_at')
+    .select(
+      'event_id, tenant_id, action, actor_id, target_type, target_id, outcome, business_keys, prev_hash, hash, created_at',
+    )
     .gte('created_at', since)
     .order('created_at', { ascending: true })
 
@@ -194,11 +197,7 @@ export default defineEventHandler(async (event) => {
   }
 })
 
-function computeEvlogHash(
-  secret: string,
-  audit: AuditLogsRow,
-  prevHash: string | null,
-): string {
+function computeEvlogHash(secret: string, audit: AuditLogsRow, prevHash: string | null): string {
   const payload = canonicalJSON({
     event_id: audit.event_id,
     action: audit.action,

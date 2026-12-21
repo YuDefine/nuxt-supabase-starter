@@ -23,10 +23,7 @@
  */
 
 import type { DrainContext } from 'evlog'
-import {
-  auditEnricher,
-  auditOnly,
-} from 'evlog'
+import { auditEnricher, auditOnly } from 'evlog'
 import { createFsDrain } from 'evlog/fs'
 import { createDrainPipeline } from 'evlog/pipeline'
 
