@@ -17,6 +17,7 @@ import {
   applyOverlayFromDir,
   applyOverlayManifest,
   loadOverlayManifest,
+  loadUntrustedOverlayManifest,
   preflightOverlay,
   type OverlaySelections,
 } from './overlays'
@@ -79,6 +80,8 @@ export function assembleProject(
       ? readdirSync(targetDir).filter((entry) => entry !== '.gitignore')
       : [],
   )
+  const existingGitignoreRules =
+    options.mergeExistingGitignore === true && existsSync(join(targetDir, '.gitignore'))
   const orderedFeatures = orderByDependency(selectedFeatureIds)
   const dbOverlayDir = join(TEMPLATES_DIR, 'overlays', 'db-nuxthub-d1')
 
@@ -105,12 +108,13 @@ export function assembleProject(
       preflightApplied.push(dbManifest.name)
     }
     for (const sourceDir of options.overlaySources ?? []) {
-      const manifest = loadOverlayManifest(sourceDir)
+      // 先驗 symlink／檔名邊界，才讀 manifest（與 resolveOverlaySource、applyOverlayFromDir 同一入口）。
+      const manifest = loadUntrustedOverlayManifest(sourceDir)
       preflightOverlay(
         manifest,
         sourceDir,
         { ...overlaySelections, overlays: [...preflightApplied] },
-        { untrusted: true, protectedEntries },
+        { untrusted: true, protectedEntries, keepGitignore: existingGitignoreRules },
       )
       preflightApplied.push(manifest.name)
     }
@@ -191,9 +195,13 @@ export function assembleProject(
       targetDir,
       sourceDir,
       { ...overlaySelections, overlays: [...appliedOverlays] },
-      { untrusted: true, protectedEntries },
+      { untrusted: true, protectedEntries, keepGitignore: existingGitignoreRules },
     )
     appliedOverlays.push(result.name)
+    // 外部 overlay 的 add／copy_dir 可能整檔覆蓋 .gitignore：再併一次，使用者既有的規則永遠在最前面。
+    if (existingGitignore !== undefined) {
+      mergeGitignore(join(targetDir, '.gitignore'), existingGitignore)
+    }
   }
 
   // 10. Replace template placeholders

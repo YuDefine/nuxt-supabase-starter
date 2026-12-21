@@ -195,6 +195,8 @@ export interface ApplyManifestOptions {
   untrusted?: boolean
   /** 就地展開時使用者既有的根層項目；不受信任的 overlay 不得覆寫、刪除。 */
   protectedEntries?: ReadonlySet<string>
+  /** 就地展開且已有 .gitignore：不受信任的 overlay 不得 remove 它（add／copy_dir 覆蓋由呼叫端重新合併）。 */
+  keepGitignore?: boolean
 }
 
 export function applyOverlayFromDir(
@@ -203,13 +205,20 @@ export function applyOverlayFromDir(
   selections: OverlaySelections,
   options: ApplyManifestOptions = {},
 ): ApplyOverlayResult {
-  return applyOverlayManifest(
-    targetDir,
-    loadOverlayManifest(overlayDir),
-    overlayDir,
-    selections,
-    options,
-  )
+  const manifest = options.untrusted
+    ? loadUntrustedOverlayManifest(overlayDir)
+    : loadOverlayManifest(overlayDir)
+  return applyOverlayManifest(targetDir, manifest, overlayDir, selections, options)
+}
+
+/**
+ * 不受信任（外部）overlay 的唯一載入入口：先整棵驗 symlink／檔名邊界，才讀 manifest.json——
+ * manifest.json 本身是指到目錄外的 symlink 時，內容與 schema 錯誤都不得外洩。
+ * resolveOverlaySource、assembleProject 預檢、applyOverlayFromDir 全走這裡，不各自拼順序。
+ */
+export function loadUntrustedOverlayManifest(overlayDir: string): OverlayManifest {
+  assertSymlinksConfined(overlayDir)
+  return loadOverlayManifest(overlayDir)
 }
 
 /**
@@ -229,6 +238,11 @@ export function assertSymlinksConfined(overlayDir: string): void {
   }
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      // pathe 的 join／normalize 會把反斜線當路徑分隔符：POSIX 上檔名 `a\\..\\x` 會被重解讀成
+      // 別的路徑而越界。外部 overlay 一律不准檔名含反斜線。
+      if (entry.name.includes('\\')) {
+        throw new Error(`Overlay 檔名不得含反斜線：${relative(root, join(dir, entry.name))}`)
+      }
       const full = join(dir, entry.name)
       if (entry.isSymbolicLink()) {
         let target: string
@@ -267,11 +281,16 @@ export function preflightOverlay(
   // 會在複製時被解參照寫進新專案，所以在動任何檔之前整棵掃一遍、越界就拒絕。
   if (options.untrusted) assertSymlinksConfined(overlayDir)
 
-  const guard = (relativePath: string, action: string) => {
+  const guardGit = (relativePath: string, action: string) => {
     if (!options.untrusted) return
-    if (relativePath.split('/').includes('.git')) {
+    // 大小寫不敏感檔案系統上 .GIT 與 .git 是同一個目錄。
+    if (relativePath.split('/').some((segment) => segment.toLowerCase() === '.git')) {
       throw new Error(`Overlay ${manifest.name} ${action} 不得碰 .git：${relativePath}`)
     }
+  }
+  const guard = (relativePath: string, action: string) => {
+    if (!options.untrusted) return
+    guardGit(relativePath, action)
     const top = relativePath.split('/')[0]
     if (options.protectedEntries?.has(top)) {
       throw new Error(
@@ -281,7 +300,15 @@ export function preflightOverlay(
   }
 
   for (const removeSpec of manifest.remove || []) {
-    guard(resolveOverlayFilePath(removeSpec), 'remove')
+    const relativePath = resolveOverlayFilePath(removeSpec)
+    // 條件不成立的項目不會被套用，不該因保留檔檢查而整個被拒。
+    if (!matchesWhen(removeSpec, selections)) continue
+    guard(relativePath, 'remove')
+    if (options.untrusted && options.keepGitignore && relativePath === '.gitignore') {
+      throw new Error(
+        `Overlay ${manifest.name} remove 會刪掉使用者既有的 .gitignore（就地展開時原封不動）：${relativePath}`,
+      )
+    }
   }
 
   if (manifest.copy_dir) {
@@ -290,10 +317,15 @@ export function preflightOverlay(
     if (!existsSync(srcDir)) {
       throw new Error(`Overlay ${manifest.name} copy_dir is missing: ${manifest.copy_dir}`)
     }
+    // 來源類型錯誤（一般檔案）要在寫第一個檔之前就暴露，不是複製到一半才 ENOTDIR。
+    if (!statSync(srcDir).isDirectory()) {
+      throw new Error(`Overlay ${manifest.name} copy_dir 不是目錄：${manifest.copy_dir}`)
+    }
+    guardGit(relativeDir, 'copy_dir')
     if (options.untrusted && options.protectedEntries && options.protectedEntries.size > 0) {
       const skipManifest = normalize(srcDir) === normalize(overlayDir)
       for (const entry of readdirSync(srcDir)) {
-        if (entry === '.gitkeep' || entry === '.git') continue
+        if (entry === '.gitkeep' || entry.toLowerCase() === '.git') continue
         if (skipManifest && entry === 'manifest.json') continue
         guard(entry, 'copy_dir')
       }
@@ -357,7 +389,7 @@ export function applyOverlayManifest(
       cpSync(srcPath, destPath, {
         recursive: true,
         dereference: true,
-        filter: (source) => basename(source) !== '.git',
+        filter: (source) => basename(source).toLowerCase() !== '.git',
       })
     } else {
       cpSync(srcPath, destPath, { recursive: true })
@@ -389,9 +421,11 @@ function copyOverlayTree(
 }
 
 /**
- * 把 layer 追加進 nuxt.config.ts 的 `extends`：已有陣列就保留原項目（含非字串的識別字、函式呼叫）
- * 並追加去重後的新 layer；沒有就插在 defineNuxtConfig 開頭。`extends` 存在但不是可安全改寫的
- * 陣列字面值時直接報錯，不插入第二個 `extends`（後者會讓物件字面值靜默吃掉原本那個）。
+ * 把 layer 追加進 nuxt.config.ts 的頂層 `extends`。不用 regex 猜：以小掃描器（略過字串與註解、
+ * 追蹤括號深度）只在 `defineNuxtConfig({` 的第一層找 `extends`／`'extends'` 鍵——巢狀的
+ * `typescript.tsConfig.extends` 不算。已有陣列就在最後一個項目之後插入去重後的新 layer，
+ * 原文（含行註解、識別字、函式呼叫）一字不動；沒有就插在 defineNuxtConfig 開頭。
+ * `extends` 存在但不是陣列字面值時直接報錯，不插入第二個 `extends`。
  */
 export function applyNuxtExtends(targetDir: string, layers: string[]): void {
   const configPath = join(targetDir, 'nuxt.config.ts')
@@ -400,65 +434,157 @@ export function applyNuxtExtends(targetDir: string, layers: string[]): void {
   }
   const config = readFileSync(configPath, 'utf-8')
   const quote = (value: string) => `'${value}'`
-  const existing = /^(\s*)extends:\s*\[([^\]]*)\],?[ \t]*$/m.exec(config)
-  if (existing) {
-    const items = splitTopLevel(existing[2])
-    if (items === undefined) {
-      throw new Error(
-        `Cannot apply nuxt_extends: ${configPath} 的 extends 內含巢狀括號，無法安全合併`,
-      )
-    }
-    const literalValue = (item: string) => /^(['"])(.*)\1$/s.exec(item)?.[2]
-    const present = new Set(items.map(literalValue).filter((v) => v !== undefined))
-    const merged = [...items, ...layers.filter((layer) => !present.has(layer)).map(quote)]
-    const replacement = `${existing[1]}extends: [${merged.join(', ')}],`
-    writeFileSync(
-      configPath,
-      config.replace(existing[0], () => replacement),
-    )
-    return
-  }
-  if (/(^|[\s,{])extends\s*:/m.test(config)) {
-    throw new Error(
-      `Cannot apply nuxt_extends: ${configPath} 已有 extends 但不是單一的 \`extends: [...]\` 陣列字面值，無法安全合併`,
-    )
-  }
-  const anchor = /defineNuxtConfig\(\{\n/.exec(config)
+  const cannotMerge = (reason: string) =>
+    new Error(`Cannot apply nuxt_extends: ${configPath} ${reason}，無法安全合併`)
+
+  const anchor = /defineNuxtConfig\(\s*\{/.exec(config)
   if (!anchor) {
     throw new Error(`Cannot apply nuxt_extends: ${configPath} has no defineNuxtConfig({ block`)
   }
-  const insertAt = anchor.index + anchor[0].length
+  let found: ReturnType<typeof findTopLevelExtends>
+  try {
+    found = findTopLevelExtends(config, anchor.index + anchor[0].length)
+  } catch {
+    throw cannotMerge('無法解析（字串或註解未結束）')
+  }
+
+  if (found) {
+    if (config[found.valueStart] !== '[') {
+      throw cannotMerge('已有 extends 但不是 `extends: [...]` 陣列字面值')
+    }
+    let array: ReturnType<typeof scanArrayLiteral>
+    try {
+      array = scanArrayLiteral(config, found.valueStart)
+    } catch {
+      throw cannotMerge('的 extends 陣列無法解析')
+    }
+    const additions = layers.filter((layer) => !array.literals.has(layer)).map(quote)
+    if (additions.length === 0) return
+    const insertion = `${array.hasItems ? ', ' : ''}${additions.join(', ')}`
+    writeFileSync(
+      configPath,
+      `${config.slice(0, array.lastItemEnd)}${insertion}${config.slice(array.lastItemEnd)}`,
+    )
+    return
+  }
+
+  const lineEnd = config.indexOf('\n', anchor.index + anchor[0].length)
+  const insertAt = lineEnd === -1 ? anchor.index + anchor[0].length : lineEnd + 1
+  const prefix = lineEnd === -1 ? '\n' : ''
   writeFileSync(
     configPath,
-    `${config.slice(0, insertAt)}  extends: [${layers.map(quote).join(', ')}],\n\n${config.slice(insertAt)}`,
+    `${config.slice(0, insertAt)}${prefix}  extends: [${layers.map(quote).join(', ')}],\n\n${config.slice(insertAt)}`,
   )
 }
 
-/** 以頂層逗號切陣列內文；遇到巢狀 ( [ { 回傳 undefined（不猜）。字串字面值內的逗號不切。 */
-function splitTopLevel(inner: string): string[] | undefined {
-  const items: string[] = []
-  let current = ''
-  let quoteChar: string | undefined
-  for (const char of inner) {
-    if (quoteChar) {
-      current += char
-      if (char === quoteChar) quoteChar = undefined
-      continue
-    }
-    if (char === "'" || char === '"' || char === '`') {
-      quoteChar = char
-      current += char
-    } else if ('([{'.includes(char)) {
-      return undefined
-    } else if (char === ',') {
-      items.push(current.trim())
-      current = ''
+/** 略過空白與 // 、/* *\/ 註解，回傳下一個有意義字元的位置。 */
+function skipTrivia(text: string, from: number): number {
+  let i = from
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i++
+    if (text.startsWith('//', i)) {
+      const newline = text.indexOf('\n', i)
+      i = newline === -1 ? text.length : newline + 1
+    } else if (text.startsWith('/*', i)) {
+      const close = text.indexOf('*/', i + 2)
+      if (close === -1) throw new Error('unterminated comment')
+      i = close + 2
     } else {
-      current += char
+      return i
     }
   }
-  items.push(current.trim())
-  return items.filter((item) => item.length > 0)
+}
+
+/** 回傳字串字面值結束後的位置（i 指向開頭引號）。 */
+function skipStringLiteral(text: string, i: number): number {
+  const quoteChar = text[i]
+  let j = i + 1
+  while (j < text.length) {
+    if (text[j] === '\\') j += 2
+    else if (text[j] === quoteChar) return j + 1
+    else j++
+  }
+  throw new Error('unterminated string')
+}
+
+/** 在 defineNuxtConfig 物件的第一層找 `extends` 鍵；回傳其值的起點。 */
+function findTopLevelExtends(
+  config: string,
+  objectBodyStart: number,
+): { valueStart: number } | undefined {
+  let depth = 1
+  let previous = '{'
+  let i = objectBodyStart
+  while (i < config.length) {
+    i = skipTrivia(config, i)
+    if (i >= config.length) break
+    const char = config[i]
+    const atKeyPosition = depth === 1 && (previous === '{' || previous === ',')
+    let key: string | undefined
+    let end = i + 1
+    if (char === "'" || char === '"' || char === '`') {
+      end = skipStringLiteral(config, i)
+      if (char !== '`') key = config.slice(i + 1, end - 1)
+      previous = 's'
+    } else if (/[A-Za-z_$]/.test(char)) {
+      while (end < config.length && /[\w$]/.test(config[end])) end++
+      key = config.slice(i, end)
+      previous = 'i'
+    } else {
+      if ('{[('.includes(char)) depth++
+      else if ('}])'.includes(char)) {
+        depth--
+        if (depth === 0) return undefined
+      }
+      previous = char
+    }
+    if (atKeyPosition && key === 'extends') {
+      const colon = skipTrivia(config, end)
+      if (config[colon] === ':') return { valueStart: skipTrivia(config, colon + 1) }
+    }
+    i = end
+  }
+  return undefined
+}
+
+/** 掃描 `[ ... ]`：收集第一層的字串字面值項目，並回傳最後一個項目的結尾位置（註解、尾逗號之前）。 */
+function scanArrayLiteral(
+  text: string,
+  openIndex: number,
+): { literals: Set<string>; hasItems: boolean; lastItemEnd: number } {
+  const literals = new Set<string>()
+  let hasItems = false
+  let lastItemEnd = openIndex + 1
+  let depth = 0
+  let previous = '['
+  let i = openIndex + 1
+  while (i < text.length) {
+    i = skipTrivia(text, i)
+    const char = text[i]
+    if (char === undefined) break
+    if (char === ']' && depth === 0) return { literals, hasItems, lastItemEnd }
+    let end = i + 1
+    if (char === "'" || char === '"' || char === '`') {
+      end = skipStringLiteral(text, i)
+      if (depth === 0 && char !== '`' && (previous === '[' || previous === ',')) {
+        literals.add(text.slice(i + 1, end - 1))
+      }
+      previous = 's'
+    } else if (/[\w$]/.test(char)) {
+      while (end < text.length && /[\w$]/.test(text[end])) end++
+      previous = 'i'
+    } else {
+      if ('{[('.includes(char)) depth++
+      else if ('}])'.includes(char)) depth--
+      previous = char
+    }
+    if (char !== ',') {
+      hasItems = true
+      lastItemEnd = end
+    }
+    i = end
+  }
+  throw new Error('unterminated array')
 }
 
 const GIT_SOURCE_PATTERN = /^(?:git\+|git@|ssh:\/\/|https?:\/\/|file:\/\/)|\.git(?:#.*)?$/
@@ -485,9 +611,7 @@ export function resolveOverlaySource(
 ): ResolvedOverlaySource {
   if (!isGitOverlaySource(source)) {
     const dir = resolve(cwd, source)
-    // 先驗 symlink 再讀 manifest：manifest.json 本身若是指到目錄外的 symlink，不得被讀進來。
-    assertSymlinksConfined(dir)
-    loadOverlayManifest(dir)
+    loadUntrustedOverlayManifest(dir)
     return { source, dir, cleanup: () => {} }
   }
 
@@ -507,8 +631,7 @@ export function resolveOverlaySource(
     )
   }
   try {
-    assertSymlinksConfined(dir)
-    loadOverlayManifest(dir)
+    loadUntrustedOverlayManifest(dir)
   } catch (error) {
     cleanup()
     throw error
@@ -573,6 +696,9 @@ function resolveOverlayFilePath(
   const relativePath = typeof spec === 'string' ? spec : spec.path
   const normalized = normalize(relativePath)
 
+  if (relativePath.includes('\\')) {
+    throw new Error(`Unsafe overlay path（不得含反斜線）: ${relativePath}`)
+  }
   if (normalized.startsWith('../') || normalized === '..' || normalized.startsWith('/')) {
     throw new Error(`Unsafe overlay path: ${relativePath}`)
   }

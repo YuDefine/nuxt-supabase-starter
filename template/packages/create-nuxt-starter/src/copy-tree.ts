@@ -37,7 +37,7 @@ export function copyOverlayDirectory(
   if (!existsSync(src)) return
   for (const entry of readdirSync(src, { withFileTypes: true })) {
     if (entry.name === '.gitkeep') continue
-    if (options.skipAny?.has(entry.name)) continue
+    if (options.skipAny?.has(entry.name.toLowerCase())) continue
     if (isRoot && options.skipRoot?.has(entry.name)) continue
     copyEntry(entry, join(src, entry.name), join(dest, entry.name), (from, to) =>
       copyOverlayDirectory(from, to, options, false),

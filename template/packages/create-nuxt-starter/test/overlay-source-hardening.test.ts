@@ -11,11 +11,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join as nativeJoin } from 'node:path'
 import { join, resolve } from 'pathe'
 import { afterAll, describe, expect, it } from 'vite-plus/test'
 import { assembleProject } from '../src/assemble'
 import { buildSelectionsFromArgs } from '../src/cli'
-import { applyNuxtExtends, resolveOverlaySource } from '../src/overlays'
+import { applyNuxtExtends, applyOverlayFromDir, resolveOverlaySource } from '../src/overlays'
 
 // PR #82 0-A 修補：外部 overlay（不受信任）的邊界。每條對應一個 finding；全用假 overlay。
 
@@ -334,5 +335,164 @@ describe('git 來源：cwd 與 --offline', () => {
       'https://127.0.0.1:1/overlay.git',
     ])
     expect(result.stdout + result.stderr).not.toContain('git clone overlay source failed')
+  })
+})
+
+describe('0-A 第 3 輪：集中驗證與邊界', () => {
+  const inPlace = (name: string, files: Record<string, string>) => {
+    const targetDir = join(TEST_DIR, name)
+    mkdirSync(targetDir, { recursive: true })
+    for (const [rel, body] of Object.entries(files)) writeFileSync(join(targetDir, rel), body)
+    return targetDir
+  }
+  const noRequires = (m: Record<string, unknown>) => {
+    delete m.requires
+    delete m.conflicts_with
+  }
+
+  it('Critical：manifest.json 是外洩 symlink 時，assembleProject 先拒 symlink、錯誤不含檔案內容', () => {
+    const overlay = freshOverlay()
+    const outside = join(TEST_DIR, `secret-${counter++}.json`)
+    writeFileSync(outside, '{"schema_version":"SECRET"}')
+    rmSync(join(overlay, 'manifest.json'))
+    symlinkSync(outside, join(overlay, 'manifest.json'))
+    let message = ''
+    try {
+      scaffold('crit-manifest-link', 'cloudflare-supabase', [overlay])
+    } catch (error) {
+      message = String(error)
+    }
+    expect(message).toMatch(/symlink escapes overlay directory/)
+    expect(message).not.toContain('SECRET')
+    expect(existsSync(join(TEST_DIR, 'crit-manifest-link'))).toBe(false)
+  })
+
+  it('Critical：applyOverlayFromDir（untrusted）同樣先驗 symlink 再讀 manifest', () => {
+    const overlay = freshOverlay()
+    const outside = join(TEST_DIR, `secret-${counter++}.json`)
+    writeFileSync(outside, '{"schema_version":"SECRET"}')
+    rmSync(join(overlay, 'manifest.json'))
+    symlinkSync(outside, join(overlay, 'manifest.json'))
+    const target = inPlace('crit-apply-link', {})
+    expect(() => applyOverlayFromDir(target, overlay, {}, { untrusted: true })).toThrow(
+      /symlink escapes overlay directory/,
+    )
+  })
+
+  it('Critical：檔名含反斜線（pathe 會當分隔符重解讀）的 overlay 在寫檔前被拒', () => {
+    const overlay = freshOverlay()
+    // pathe 的 join 也會轉換反斜線，字面檔名必須用 node:path 建。
+    writeFileSync(nativeJoin(overlay, 'files', 'a\\..\\..\\..\\leak.txt'), 'x')
+    const targetDir = join(TEST_DIR, 'crit-backslash')
+    expect(() => scaffold('crit-backslash', 'cloudflare-supabase', [overlay])).toThrow(/反斜線/)
+    expect(existsSync(targetDir)).toBe(false)
+  })
+
+  it('Major：就地展開時 remove .gitignore 被拒，使用者規則原封不動', () => {
+    const overlay = freshOverlay((m) => {
+      noRequires(m)
+      m.remove = ['.gitignore']
+    })
+    const targetDir = inPlace('gi-remove', { '.gitignore': 'my-private-rule\n' })
+    expect(() =>
+      scaffold('gi-remove', 'cloudflare-supabase', [overlay], { mergeExistingGitignore: true }),
+    ).toThrow(/\.gitignore/)
+    expect(readFileSync(join(targetDir, '.gitignore'), 'utf8')).toBe('my-private-rule\n')
+  })
+
+  it('Major：就地展開時 add／copy_dir 覆蓋 .gitignore 後，使用者規則仍在', () => {
+    const overlay = freshOverlay((m) => {
+      noRequires(m)
+      m.add = ['.gitignore']
+    })
+    writeFileSync(join(overlay, 'add', '.gitignore'), 'overlay-rule\n')
+    writeFileSync(join(overlay, 'files', '.gitignore'), 'overlay-copy-rule\n')
+    const targetDir = inPlace('gi-add', { '.gitignore': 'my-private-rule\n' })
+    scaffold('gi-add', 'cloudflare-supabase', [overlay], { mergeExistingGitignore: true })
+    const merged = readFileSync(join(targetDir, '.gitignore'), 'utf8')
+    expect(merged).toContain('my-private-rule')
+    expect(merged.indexOf('my-private-rule')).toBeLessThan(merged.indexOf('overlay-rule'))
+  })
+
+  for (const dir of ['.git', '.GIT', 'sub/.Git']) {
+    it(`Major：copy_dir "${dir}" 被拒（含大小寫變體），不把來源 Git metadata 帶進新專案`, () => {
+      const overlay = freshOverlay((m) => {
+        noRequires(m)
+        m.copy_dir = dir
+      })
+      mkdirSync(join(overlay, dir), { recursive: true })
+      writeFileSync(join(overlay, dir, 'config'), 'x\n')
+      const name = `copy-git-${counter++}`
+      expect(() => scaffold(name, 'cloudflare-supabase', [overlay])).toThrow(/不得碰 \.git/)
+      expect(existsSync(join(TEST_DIR, name))).toBe(false)
+    })
+  }
+
+  it('Major：copy_dir 指到一般檔案：在寫檔前拒絕（不留下半成品）', () => {
+    const overlay = freshOverlay((m) => {
+      noRequires(m)
+      m.copy_dir = 'files.txt'
+    })
+    writeFileSync(join(overlay, 'files.txt'), 'x')
+    const targetDir = join(TEST_DIR, 'copy-file')
+    expect(() => scaffold('copy-file', 'cloudflare-supabase', [overlay])).toThrow(/不是目錄/)
+    expect(existsSync(targetDir)).toBe(false)
+  })
+
+  it('Major：remove 的 when 不成立時，不套用保留檔檢查', () => {
+    const overlay = freshOverlay((m) => {
+      noRequires(m)
+      m.remove = [{ path: 'README.md', when: { auth: ['better-auth'] } }]
+    })
+    const targetDir = inPlace('rm-when', { 'README.md': 'product readme\n' })
+    scaffold('rm-when', 'minimal', [overlay], { mergeExistingGitignore: true })
+    expect(readFileSync(join(targetDir, 'README.md'), 'utf8')).toBe('product readme\n')
+  })
+
+  describe('nuxt_extends：行註解與引號鍵', () => {
+    const makeConfig = (body: string) => {
+      const dir = join(TEST_DIR, `extends-r3-${counter++}`)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'nuxt.config.ts'), body)
+      return dir
+    }
+
+    it('多行 extends 內有行註解：註解保留、新 layer 在閉合括號之前', () => {
+      const dir = makeConfig(
+        "export default defineNuxtConfig({\n  extends: [\n    './layers/base', // shared UI\n  ],\n})\n",
+      )
+      applyNuxtExtends(dir, ['./layers/a'])
+      const config = readFileSync(join(dir, 'nuxt.config.ts'), 'utf8')
+      expect(config).toContain("'./layers/base', './layers/a', // shared UI")
+      expect(config.match(/extends:/g)).toHaveLength(1)
+    })
+
+    it("引號包住的 'extends' 鍵也被辨認，不插入重複屬性", () => {
+      const dir = makeConfig("export default defineNuxtConfig({\n  'extends': ['./x'],\n})\n")
+      applyNuxtExtends(dir, ['./layers/a'])
+      const config = readFileSync(join(dir, 'nuxt.config.ts'), 'utf8')
+      expect(config).toContain("'extends': ['./x', './layers/a']")
+      expect(config.match(/extends/g)).toHaveLength(1)
+    })
+
+    it('巢狀 typescript.tsConfig.extends 不是 Nuxt extends：新增頂層 extends', () => {
+      const dir = makeConfig(
+        "export default defineNuxtConfig({\n  typescript: {\n    tsConfig: {\n      extends: ['./tsconfig.base.json'],\n    },\n  },\n})\n",
+      )
+      applyNuxtExtends(dir, ['./layers/a'])
+      const config = readFileSync(join(dir, 'nuxt.config.ts'), 'utf8')
+      expect(config).toContain("extends: ['./tsconfig.base.json'],")
+      expect(config).toMatch(/defineNuxtConfig\(\{\n  extends: \['\.\/layers\/a'\],/)
+    })
+
+    it('既有 extends 含函式呼叫（巢狀括號）時照常追加', () => {
+      const dir = makeConfig(
+        "export default defineNuxtConfig({\n  extends: [resolveLayer('a', 1), './x'],\n})\n",
+      )
+      applyNuxtExtends(dir, ['./layers/a'])
+      expect(readFileSync(join(dir, 'nuxt.config.ts'), 'utf8')).toContain(
+        "extends: [resolveLayer('a', 1), './x', './layers/a'],",
+      )
+    })
   })
 })
