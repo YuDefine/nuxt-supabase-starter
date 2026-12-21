@@ -26,6 +26,12 @@ data-table.md — Nuxt 專案寫伺服器端分頁的資料表格（列表頁的
 42-46 CSV 匯入
 48-52 批次刪除
 
+destructive-confirm.md — 破壞性確認框全 fleet 標準——標題動詞＋對象問句、內文點名對象、主鈕同動詞危險色、取消在左、預設焦點取消、alertdialog、大範圍不可逆輸入名稱解鎖；一律用共用 ConfirmDestructive，新增入口由 pre-push lint 擋
+5-10 前導 — Destructive Confirm
+12-20 MUST
+22-26 機械擋點
+28-30 例外
+
 development.md — 開發規範（測試落點, coding style, UI reuse, server 模組不靠頂層副作用）
 5-6 前導
 8-10 UI Reuse

@@ -186,6 +186,8 @@ review_two_seat_verify_seat() {
 # 驗證失敗即終局（見 review_two_seat_verify_seat），之後不再記。已記旗標擋重記。
 review_two_seat_early_record() {
   [ -n "${REVIEW_ROUND_LEDGER:-}" ] || return 0
+  # proven-gate 開著時不早記：repro 要在完整性驗證之後、且不能卡在等待迴圈裡（會拖過另一席的截止時刻）；阻擋證據改由收尾的記帳路徑（過閘後）寫。
+  [ "${CLADE_REVIEW_PROVEN_GATE:-1}" = 0 ] || return 0
   [ -z "${REVIEW_TWO_SEAT_INTEGRITY_FAILED:-}" ] || return 0
   if [ -z "${REVIEW_TWO_SEAT_EARLY_GEM:-}" ] && [ -z "${REVIEW_TWO_SEAT_GEMINI_RECORDED:-}" ] && review_two_seat_seat_done gemini && review_two_seat_blocking "$WORK_DIR/gemini-verdict.md"; then
     REVIEW_TWO_SEAT_EARLY_GEM=1
@@ -334,16 +336,19 @@ review_two_seat_record_gpt() {
   [ -z "${REVIEW_TWO_SEAT_GPT_RECORDED:-}" ] || return 0
   [ -n "${REVIEW_ROUND_LEDGER:-}" ] || return 0
   local status_file="$WORK_DIR/gpt-status.json" verdict_file="$WORK_DIR/gpt-verdict.md"
-  local gstatus model effort reason writer gout
+  local gstatus model effort reason provider writer gout
   gstatus="$(review_gpt_seat_field "$status_file" status)"
   model="$(review_gpt_seat_field "$status_file" model)"
   effort="$(review_gpt_seat_field "$status_file" effort)"
   reason="$(review_gpt_seat_field "$status_file" reason)"
+  # provider=api：prod 倉 codex 額度用盡後 runner 改走 OpenAI API（oa-gpt-seat.ts runGptSeatWithApiFallback）；ledger 另記 provider（只標註，兩席判定不變）。
+  provider="$(review_gpt_seat_field "$status_file" provider)"
+  [ "$provider" = api ] || provider=""
   local -a ident=(--head "${REVIEW_ROUND_HEAD:-}" ${REVIEW_ROUND_FILTER:+--filter "$REVIEW_ROUND_FILTER"} ${REVIEW_ROUND_OPENED_AT:+--opened-at "$REVIEW_ROUND_OPENED_AT"} ${REVIEW_ROUND_PART_FILES:+--part-files "$REVIEW_ROUND_PART_FILES"})
   if review_two_seat_seat_done gpt; then
     writer="gpt-$$-${RANDOM}${RANDOM}-$(date +%s%N 2>/dev/null || date +%s)"
     if ! gout="$(review_rounds record --seat gpt --ambiguous carry --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" \
-      --verdict "$verdict_file" "${ident[@]}" --writer "$writer" ${model:+--model "$model"} ${effort:+--effort "$effort"})"; then
+      --verdict "$verdict_file" "${ident[@]}" --writer "$writer" ${model:+--model "$model"} ${effort:+--effort "$effort"} ${provider:+--provider "$provider"})"; then
       echo "[$REVIEW_SAFE_TAG] RESULT: GPT 席 verdict 記不進 ledger（$REVIEW_ROUND_LEDGER；原因見上方 review_rounds 輸出）— 本批不放行" >&2
       REVIEW_GPT_RECORD_FAILED="GPT 席 verdict 記不進 ledger（$REVIEW_ROUND_LEDGER）"
       return 1
@@ -364,7 +369,7 @@ review_two_seat_record_gpt() {
   else REVIEW_GPT_SEAT_ABSENT="${reason:-GPT 席沒有可用的結果（status=${gstatus:-無}）}"
   fi
   echo "[$REVIEW_SAFE_TAG] GPT 席缺席：${REVIEW_GPT_SEAT_ABSENT}（本輪不算通過；由主管／Charles 跑 rounds waive-seat 只解缺席，或 push 新 head 重審）" >&2
-  if gout="$(review_rounds seat-absent --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" "${ident[@]}" --reason "$REVIEW_GPT_SEAT_ABSENT" ${model:+--model "$model"} ${effort:+--effort "$effort"})"; then
+  if gout="$(review_rounds seat-absent --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" "${ident[@]}" --reason "$REVIEW_GPT_SEAT_ABSENT" ${model:+--model "$model"} ${effort:+--effort "$effort"} ${provider:+--provider "$provider"})"; then
     REVIEW_TWO_SEAT_GPT_RECORDED=1
     REVIEW_TWO_SEAT_FINAL_JSON="$gout"
   else
@@ -521,10 +526,10 @@ review_two_seat_receipt() {
 # 已記旗標擋重記；訊號中斷時還沒驗證的 verdict 不寫；放行件（沒有 C／M）NEVER 在這裡寫。
 review_two_seat_record_blocking() {
   [ -n "${REVIEW_ROUND_LEDGER:-}" ] || return 0
-  if [ "${REVIEW_TWO_SEAT_VERIFIED_GEM:-}" = 1 ] && review_two_seat_seat_done gemini && review_two_seat_blocking "$WORK_DIR/gemini-verdict.md"; then
+  if [ "${REVIEW_TWO_SEAT_VERIFIED_GEM:-}" = 1 ] && review_two_seat_seat_done gemini && { review_apply_proven_gate "$WORK_DIR/gemini-verdict.md"; review_two_seat_blocking "$WORK_DIR/gemini-verdict.md"; }; then
     review_two_seat_record_gemini "$WORK_DIR/gemini-verdict.md" || true
   fi
-  if [ "${REVIEW_TWO_SEAT_VERIFIED_GPT:-}" = 1 ] && review_two_seat_seat_done gpt && review_two_seat_blocking "$WORK_DIR/gpt-verdict.md"; then
+  if [ "${REVIEW_TWO_SEAT_VERIFIED_GPT:-}" = 1 ] && review_two_seat_seat_done gpt && { review_apply_proven_gate "$WORK_DIR/gpt-verdict.md"; review_two_seat_blocking "$WORK_DIR/gpt-verdict.md"; }; then
     review_two_seat_record_gpt || true
   fi
   return 0
@@ -603,6 +608,8 @@ review_two_seat_run() {
   REVIEW_TWO_SEAT_VERIFIED_GPT=1
   review_two_seat_seat_done gemini && gem_ok=1
   review_two_seat_seat_done gpt && gpt_ok=1
+  [ "$gem_ok" = 1 ] && review_apply_proven_gate "$verdict"
+  [ "$gpt_ok" = 1 ] && review_apply_proven_gate "$WORK_DIR/gpt-verdict.md"
   if [ "$gem_ok" = 1 ] && review_two_seat_blocking "$verdict"; then gem_blk=1; fi
   if [ "$gpt_ok" = 1 ] && review_two_seat_blocking "$WORK_DIR/gpt-verdict.md"; then gpt_blk=1; fi
   # 缺席出口只記阻擋證據：不留可沿用的乾淨 entry；兩席都交卷時於下面依阻擋／放行路徑先記補審清單。

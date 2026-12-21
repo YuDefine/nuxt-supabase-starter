@@ -11,7 +11,8 @@
 #   - baseline 檔新增列或 count 變大 → 擋（baseline 只能縮小）
 #   - 無 baseline（HEAD 也沒有）→ 尚未採用，印 info 後放行；baseline 被刪、或 CI 的 --against 無 baseline → exit 3（印 --init-baseline 建立指令）
 #   - revive=auto 的 skip 只印「CI 會驗」；復活驗證（成本高）只在 CI 跑
-# 辨認 skip 需要 consumer 自己的 node_modules（typescript）；找不到 → gate 自行 soft-skip exit 0。
+# 辨認 skip 需要 typescript（解析順序見 lib/mutation-probe/mutation.ts resolveTypescriptDetailed）；沒裝 → gate 自行 soft-skip exit 0；
+# 裝了但沒有 JS API（TS 7）且無備援 → 已採用且 diff 有測試檔才 exit 2（不放行），未採用或沒測試檔不擋。
 #
 # propagate 的 delivery commit 由 CLADE_PROPAGATE=1 放行（同 consumer-carriers.sh）。
 # 缺 node / gate 未散播 → soft-skip exit 0。

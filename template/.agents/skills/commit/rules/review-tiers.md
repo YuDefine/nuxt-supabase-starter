@@ -59,6 +59,7 @@
 - **proven**：reviewer 附了實跑的指令與輸出（或可重跑的測試），證明問題存在。視為成立，依下表按範圍落桶（在本次改動範圍內 → Act on；超出或牽涉取捨 → Consider）。
 - **unproven**：只有推論、沒有實跑證據。主線自己試**一次**便宜的 repro（一條指令或一個測試）：重現了就視為成立、同樣按範圍落桶；重現不了就降到 Consider，並記「試過 X」（X＝跑了什麼、看到什麼）。
 - **NEVER** 因為 unproven 就直接 Dismissed，也不憑 reviewer 的語氣或嚴重度標籤省掉這一步；repro 超出一條指令的成本，就落 Consider 並寫明「未試：原因」。
+- **commit 0-A 的合入閘也照第 0 步，但由程式代跑（`capabilities/core/scripts/lib/proven-gate.ts`，`rounds record` 三席共用）**：Critical／Major 同列附 `Repro: \`<指令>\``（可附 `Expect: \`<失敗輸出片段>\``），主線在受審樹跑一次，跑得出失敗＝proven 才擋；沒 repro、跑出 exit 0、跑不了的列被改寫成 `[Minor] … [follow-up: unproven <原嚴重度>, <原因>]`，進後續待辦、不計入 Critical／Major（passed、SPLIT-ADVICE、cap-stop 都只讀計數，所以只算 proven）。例外：安全（auth／secret／credential／injection）與刪資料 migration 的 finding 維持舊擋法。CI 與測試、兩席照審都不動。
 
 
 | 桶 | 放什麼 | 主線接著做 |

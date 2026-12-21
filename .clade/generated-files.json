@@ -26,7 +26,7 @@
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
         "clade_version": "1.13.123",
-        "sha256": "037dac7195f4ee12a11f2923bde69bf41b760dfbc3f6c02823cfe88df539d481"
+        "sha256": "50b4f8b3519a3b295492411468a860cd3687c15d773358b1826d12b7f40186f6"
       }
     },
     {
@@ -38,7 +38,7 @@
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/lib/review-common.sh",
         "clade_version": "1.13.123",
-        "sha256": "ff3548d43ab6de1080333263516671a3fd631f145e597d476eb7631767dc05b3"
+        "sha256": "8680ca1a1ec9497fab00e4aa75c040de91aff5bd5eaf7499638fc264c8ec633b"
       }
     },
     {
@@ -50,7 +50,7 @@
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/claude-review-safe.sh",
         "clade_version": "1.13.123",
-        "sha256": "037dac7195f4ee12a11f2923bde69bf41b760dfbc3f6c02823cfe88df539d481"
+        "sha256": "50b4f8b3519a3b295492411468a860cd3687c15d773358b1826d12b7f40186f6"
       }
     },
     {
@@ -62,7 +62,7 @@
         "kind": "projection",
         "source": ".agents/skills/commit/scripts/lib/review-common.sh",
         "clade_version": "1.13.123",
-        "sha256": "ff3548d43ab6de1080333263516671a3fd631f145e597d476eb7631767dc05b3"
+        "sha256": "8680ca1a1ec9497fab00e4aa75c040de91aff5bd5eaf7499638fc264c8ec633b"
       }
     }
   ]

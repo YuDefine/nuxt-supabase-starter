@@ -18,7 +18,35 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
+
+/**
+ * `wt-helper add` 的 exit code：樹已建好（Path／Handoff 行有印）但 runtime bootstrap（env／dev DB／
+ * sidecar）失敗。與「沒建成」（1／2）分開。producer（wt-helper）與 consumer（open-tree）共用這一份，
+ * NEVER 各寫一個字面值。
+ */
+export const WT_ADD_EXIT_TREE_BUILT_BOOTSTRAP_FAILED = 4
+
+/** `wt-helper add` 在 bootstrap 失敗時印的那一行（producer）；`parseBootstrapFailureLine` 是它的 consumer。 */
+export function formatBootstrapFailureLine(error: string): string {
+  return `  Bootstrap: ${JSON.stringify({ status: 'failed', error: error.slice(0, 500) })}`
+}
+
+/** `Bootstrap: {"status":"failed","error":"…"}` 行 → error 字串；沒有這行（或不是 failed）回 null。 */
+export function parseBootstrapFailureLine(stdout: string): string | null {
+  const line = /^\s*Bootstrap:\s*(\{.*\})\s*$/mu.exec(stdout)?.[1]
+  if (!line) return null
+  try {
+    const j: unknown = JSON.parse(line)
+    if (j && typeof j === 'object' && (j as { status?: unknown }).status === 'failed') {
+      const error = (j as { error?: unknown }).error
+      return typeof error === 'string' ? error : 'unknown'
+    }
+  } catch {
+    // 壞掉的行當作沒有
+  }
+  return null
+}
 
 export interface WtEnvBootstrapRunResult {
   status?: number | null
@@ -63,6 +91,19 @@ export interface WtEnvBootstrapOptions {
    * actually worked. Ignored when it equals the effective `scriptRoot`.
    */
   slugFallbackRoot?: string
+  /**
+   * 明確指定的 slug，原樣以 `--slug` 交給 shim（shim 的 resolveTarget 要求它等於
+   * `worktreeSlugFromBranch(branch) ?? basename(worktreePath)`）。
+   */
+  slug?: string
+  /**
+   * 合法既有 branch（`wt-helper add --checkout clade-sync` 這類非 `session/` 名稱）的退路：
+   * 樹自己的 shim 與 `slugFallbackRoot` 的 shim 都丟 `E_BRANCH_SLUG`（認不得分支名）時，改帶
+   * `--slug <basename(worktreePath)>` 再跑一次——非標準 branch 下 shim 唯一接受的 slug 就是
+   * basename。`ensure` 在 resolveTarget 丟這個錯，尚未寫任何資源，重跑不會重複佈建。
+   * 只有呼叫端確知 branch 是使用者指名的既有 branch 才開；畸形 branch 仍維持 fail-closed。
+   */
+  slugFromBasename?: boolean
 }
 
 /**
@@ -99,6 +140,8 @@ export interface BackingServiceProbe {
    * 這一格是唯一分辨得了兩者的訊號 —— 兩者的 `applicable` 都是 false，外觀完全相同。
    */
   staleBranch?: boolean
+  /** 本次探測是透過 `--slug <basename>` 退路才識別出來的（非標準 branch，例 `--checkout clade-sync`）。 */
+  slugFromBasename?: boolean
 }
 
 /**
@@ -170,19 +213,54 @@ export function runWtEnvBootstrap(
   opts: WtEnvBootstrapOptions = {},
 ) {
   const fallback = opts.slugFallbackRoot
-  if (!fallback || fallback === (opts.scriptRoot ?? worktreePath)) {
-    return runWtEnvBootstrapOnce(worktreePath, command, opts)
+  const isSlugError = (err: unknown) =>
+    (err as { errorCode?: string })?.errorCode === 'E_BRANCH_SLUG'
+  const byBasename = (original: unknown) => {
+    // 退路也沒有 shim（回 null）→ 丟原本的 E_BRANCH_SLUG，NEVER 吞掉。
+    let retried: unknown
+    try {
+      retried = runWtEnvBootstrapOnce(worktreePath, command, {
+        ...opts,
+        slug: basename(worktreePath),
+      })
+    } catch (e) {
+      if (e && typeof e === 'object') Object.assign(e, { slugFromBasename: true })
+      throw e
+    }
+    if (retried === null) throw original
+    return retried && typeof retried === 'object' && !Array.isArray(retried)
+      ? { ...retried, slugFromBasename: true }
+      : retried
   }
-  try {
-    return runWtEnvBootstrapOnce(worktreePath, command, opts)
-  } catch (err) {
-    if ((err as { errorCode?: string })?.errorCode !== 'E_BRANCH_SLUG') throw err
+  const viaFallbackRoot = (original: unknown) => {
     // fallback checkout 沒有 shim → 回 null；NEVER 讓它吞掉原本的 E_BRANCH_SLUG（fail-closed）。
-    const retried = runWtEnvBootstrapOnce(worktreePath, command, { ...opts, scriptRoot: fallback })
-    if (retried === null) throw err
+    let retried: unknown
+    try {
+      retried = runWtEnvBootstrapOnce(worktreePath, command, { ...opts, scriptRoot: fallback })
+    } catch (e) {
+      if (e && typeof e === 'object') Object.assign(e, { fallbackScriptRoot: fallback })
+      throw e
+    }
+    if (retried === null) throw original
     return retried && typeof retried === 'object' && !Array.isArray(retried)
       ? { ...retried, fallbackScriptRoot: fallback }
       : retried
+  }
+  const hasFallbackRoot = Boolean(fallback) && fallback !== (opts.scriptRoot ?? worktreePath)
+  try {
+    return runWtEnvBootstrapOnce(worktreePath, command, opts)
+  } catch (err) {
+    if (!isSlugError(err)) throw err
+    if (hasFallbackRoot) {
+      try {
+        return viaFallbackRoot(err)
+      } catch (err2) {
+        if (!isSlugError(err2) || !opts.slugFromBasename || opts.slug) throw err2
+        return byBasename(err2)
+      }
+    }
+    if (!opts.slugFromBasename || opts.slug) throw err
+    return byBasename(err)
   }
 }
 
@@ -207,6 +285,7 @@ function runWtEnvBootstrapOnce(worktreePath: string, command: string, opts: WtEn
   if (!script) return null
 
   const args = [script, command, '--worktree', worktreePath, '--json']
+  if (opts.slug) args.push('--slug', opts.slug)
   if (opts.allowOrphanRecord) args.push('--allow-orphan-record')
 
   const run = (opts.spawnSyncImpl ?? spawnSync) as WtEnvBootstrapRunner
@@ -281,41 +360,63 @@ export function describeEnsureResult(raw: unknown, worktreePath: string): string
     o.admission && typeof o.admission === 'object' && Object.keys(o.admission).length > 0
       ? `；admission ${JSON.stringify(o.admission)}`
       : ''
+  const repair = formatEnsureRepairCommand(worktreePath, {
+    fallbackScriptRoot: typeof o.fallbackScriptRoot === 'string' ? o.fallbackScriptRoot : undefined,
+    slugFromBasename: o.slugFromBasename === true,
+  })
   return [
     head.join(' '),
     state === 'created'
       ? `  DB clone 在、REST／Storage sidecar 未起：這棵樹目前打不到 REST${admission}`
       : `  DB clone 不存在：這棵樹目前沒有可用的 dev DB${admission}`,
-    `  補建：node ${ensureScriptCommandPath(o, worktreePath)} ensure --worktree ${JSON.stringify(worktreePath)} --json`,
+    `  補建：${repair}`,
   ]
+}
+
+/**
+ * 產出單一來源的 `ensure` 補建指令（`describeEnsureResult` 與 `wt-helper add` 失敗路徑共用）。
+ * `requireShim: true` 時若找不到合法 `.ts`/`.mjs` shim（例：stray 副檔名或無 shim）回 null，
+ * 避免對根本跑不起來的 shim 印出假的補建指令。
+ */
+export function formatEnsureRepairCommand(
+  worktreePath: string,
+  opts: { fallbackScriptRoot?: string; slugFromBasename?: boolean; requireShim?: boolean } = {},
+): string | null {
+  const scriptPath = resolveEnsureRepairScript(
+    worktreePath,
+    opts.fallbackScriptRoot,
+    opts.requireShim === true,
+  )
+  if (!scriptPath) return null
+  const slugFlag =
+    opts.slugFromBasename === true ? ` --slug ${JSON.stringify(basename(worktreePath))}` : ''
+  return `node ${scriptPath} ensure --worktree ${JSON.stringify(worktreePath)}${slugFlag} --json`
 }
 
 /**
  * 補建指令的 shim 路徑。`ensure` 是靠 `slugFallbackRoot` 才成功的，樹自己的 shim 認不得
  * 自己的分支，照它補建必再撞 `E_BRANCH_SLUG`——此時指向實際跑成功的那支（絕對路徑）。
  */
-function ensureScriptCommandPath(o: Record<string, unknown>, worktreePath: string): string {
-  const root = o.fallbackScriptRoot
-  if (typeof root === 'string' && root) {
+function resolveEnsureRepairScript(
+  worktreePath: string,
+  fallbackScriptRoot: string | undefined,
+  requireShim: boolean,
+): string | null {
+  if (typeof fallbackScriptRoot === 'string' && fallbackScriptRoot) {
     try {
-      const script = resolveWtEnvBootstrapScript(root)
+      const script = resolveWtEnvBootstrapScript(fallbackScriptRoot)
       if (script) return script
     } catch {
       // 契約錯誤由 `ensure` 自己報；退回樹內路徑。
     }
   }
-  return ensureScriptRel(worktreePath)
-}
-
-/** 補建指令要印的 shim 路徑（相對 worktree）：以實際解析到的那一支為準，解析不到退回 `.ts`。 */
-function ensureScriptRel(worktreePath: string): string {
   try {
     const script = resolveWtEnvBootstrapScript(worktreePath)
     if (script) return relative(worktreePath, script)
   } catch {
-    // 兩支並存等契約錯誤由 `ensure` 自己報；這裡只是提示行。
+    // stray 副檔名等契約錯誤：requireShim 時不印假指令，否則保留既有預設提示。
   }
-  return 'scripts/wt-env-bootstrap.ts'
+  return requireShim ? null : 'scripts/wt-env-bootstrap.ts'
 }
 
 const PARK_TIMEOUT_MS = 60_000
@@ -468,15 +569,19 @@ export function probeBackingService(
   }
 
   const run = (opts.spawnSyncImpl ?? spawnSync) as WtEnvBootstrapRunner
-  const runStatus = (scriptPath: string, cwd: string) =>
-    run(process.execPath, [scriptPath, 'status', '--worktree', worktreePath, '--json'], {
+  const runStatus = (scriptPath: string, cwd: string, slug?: string) => {
+    const args = [scriptPath, 'status', '--worktree', worktreePath, '--json']
+    if (slug) args.push('--slug', slug)
+    return run(process.execPath, args, {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+  }
   let result: WtEnvBootstrapRunResult
+  let usedSlugFromBasename = false
   try {
-    result = runStatus(script, worktreePath)
+    result = runStatus(script, worktreePath, opts.slug)
     // 與 `runWtEnvBootstrap` 的 slugFallbackRoot 同契約：`status` 也走 resolveTarget，樹自己的
     // shim 認不得自己的分支（E_BRANCH_SLUG）時 status 先於 ensure 就失敗，preflight 會在補建前
     // 以 applicable:false 退出。只認 JSON errorCode，只重跑一次，fallback 沒有 shim 就維持原結果。
@@ -493,7 +598,18 @@ export function probeBackingService(
       } catch {
         // fail-open：fallback 的 shim 檔名有問題等同沒有 fallback。
       }
-      if (fallbackScript) result = runStatus(fallbackScript, fallback)
+      if (fallbackScript) result = runStatus(fallbackScript, fallback, opts.slug)
+    }
+    // 與 `runWtEnvBootstrap` 的 slugFromBasename 同契約：兩份 shim 都因非標準 branch
+    // （例 `--checkout clade-sync`）回 E_BRANCH_SLUG 時，改帶 `--slug <basename>` 重跑一次。
+    if (
+      result.status !== 0 &&
+      opts.slugFromBasename &&
+      !opts.slug &&
+      shimErrorCode(result.stderr ?? '') === 'E_BRANCH_SLUG'
+    ) {
+      result = runStatus(script, worktreePath, basename(worktreePath))
+      usedSlugFromBasename = true
     }
   } catch (e) {
     return { applicable: false, skipReason: `spawn failed: ${(e as Error)?.message ?? e}` }
@@ -505,7 +621,8 @@ export function probeBackingService(
     }
   }
   try {
-    return toProbe(JSON.parse(result.stdout?.trim() ?? ''))
+    const probe = toProbe(JSON.parse(result.stdout?.trim() ?? ''))
+    return probe.applicable && usedSlugFromBasename ? { ...probe, slugFromBasename: true } : probe
   } catch {
     return { applicable: false, skipReason: 'status returned invalid JSON' }
   }
@@ -515,17 +632,25 @@ export function probeBackingService(
  * 缺席時的使用者面訊息。**MUST 點名 backing service 本身與修復指令** —— 這是
  * `db-preview-env.md` § 缺席側的硬要求：NEVER 只說「後端連線失敗」，那正是要消滅的那層代言。
  */
-export function describeBackingServiceGap(probe: BackingServiceProbe, detail?: string): string {
+export function describeBackingServiceGap(
+  probe: BackingServiceProbe,
+  detail?: string,
+  worktreePath?: string,
+): string {
   const svc =
     probe.state === 'created'
       ? `PostgREST sidecar${probe.port ? ` (port ${probe.port})` : ''}${
           probe.containerName ? ` / ${probe.containerName}` : ''
         }`
       : `DB clone${probe.dbName ? ` ${probe.dbName}` : ''}`
+  const slugFlag =
+    probe.slugFromBasename === true
+      ? ` --slug ${worktreePath ? JSON.stringify(basename(worktreePath)) : '"$(basename "$PWD")"'}`
+      : ''
   const lines = [
     `per-worktree backing service 不存在：${svc}`,
     `  自動補建失敗${detail ? `：${detail}` : ''}`,
-    `  修復：pnpm db:worktree:bootstrap（或 node scripts/wt-env-bootstrap.ts ensure --worktree "$PWD" --json）`,
+    `  修復：pnpm db:worktree:bootstrap（或 node scripts/wt-env-bootstrap.ts ensure --worktree "$PWD"${slugFlag} --json）`,
     `  診斷：pnpm db:worktree:status`,
   ]
   return lines.join('\n')

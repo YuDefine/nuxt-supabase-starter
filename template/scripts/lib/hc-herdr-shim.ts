@@ -399,11 +399,9 @@ function bounded(client: HcClient, timeoutMs: number): HcClient {
   return { call: (argv, ms) => client.call(argv, ms ?? timeoutMs) }
 }
 
-let sharedClient: HcClient | undefined
+/** client 綁定呼叫當下的 env（HC_SOCKET、PATH、HOME）：NEVER 跨呼叫共用，否則第二次傳入別的 env 會打到第一次的 core。 */
 function defaultClient(env: NodeJS.ProcessEnv): HcClient {
-  if (env.CLADE_HC_BIN?.trim()) return hcClient(spawnHc(hcBin(env), env))
-  sharedClient ??= hcClient(spawnHc(hcBin(env), env))
-  return sharedClient
+  return hcClient(spawnHc(hcBin(env), env))
 }
 
 const POSITIONAL_AFTER_VERB = new Set([

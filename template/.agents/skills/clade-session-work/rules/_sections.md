@@ -26,16 +26,16 @@ agent-routing.keepalive-wake.md — keepalive wakeup **醒來那個 turn** 的 a
 32-72 派出當下的模板與 deadline（MUST）
 
 agent-routing.md — 選 executor／model／effort、派工，或跑 commit 0-A 之前
-4-14 前導 — Agent Routing
-16-18 commit 0-A reviewer（常設）
-20-44 派不派（先於派給誰）
-46-48 Runtime residency and native transport
-50-54 停下來要人做之前
-56-71 Dispatch data and transport boundary
-73-82 External web retrieval
-84-86 主線靜默上限（所有 dispatch 通用）
-88-94 agy 長 session 不停著等（W1／W4／W5）
-96-98 必禁事項
+4-16 前導 — Agent Routing
+18-20 commit 0-A reviewer（常設）
+22-46 派不派（先於派給誰）
+48-50 Runtime residency and native transport
+52-56 停下來要人做之前
+58-73 Dispatch data and transport boundary
+75-84 External web retrieval
+86-88 主線靜默上限（所有 dispatch 通用）
+90-96 agy 長 session 不停著等（W1／W4／W5）
+98-100 必禁事項
 
 agent-routing.pi-input-intercept.md — Pi 模型經 Pi machine dispatch 提出問題時的攔截、評估、代答或升級 protocol；觸及工作計畫 / screenshot 情境時 path-scoped 載入
 5-11 前導 — Agent Routing — Pi Input Intercept Protocol
@@ -151,7 +151,7 @@ proactive-skills.design-checkpoint.md — UI 工作的 impeccable 修改閉環�
 
 proactive-skills.dev-server-spawn.md — Dev Server Auto-Spawn 規約——agent 自起 dev server 的持久層、lease、port 分流、tunnel 規範
 5-9 前導 — Dev Server Auto-Spawn（agent 自起，不要叫 user cd）
-11-55 多工器唯一標準：herdr
+11-55 多工器唯一標準：hc（herdr 已退役）
 57-66 In-process tunnel consumer：review 未 merge 的 worktree change（hard rule）
 70-74 Dev-port 池滿與 backing service 缺席
 

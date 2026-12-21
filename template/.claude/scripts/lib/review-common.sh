@@ -1018,7 +1018,7 @@ PROMPT_RECONSIDER_INCREMENT
 Output your findings under a single `## Review Verdict` heading, one line
 per finding:
 - [Critical|Major|Minor|Info|Pre-existing] <file>:<line> — <one-sentence finding and why it matters>
-(A Major line must include either `Fails when: <concrete input or state> → <wrong result>` or a runnable `Repro: \`<command>\``; a Major without concrete reproduction evidence (or with placeholder text like TBD/N/A) counts as Minor and does not block. Write `Fails when:` or `Repro:` on Critical lines too; Critical always blocks, and an evidence-free Critical is flagged `[unproven: no Fails when/repro]`. Pre-existing never blocks — but old code that this PR newly calls, enables or exposes is NOT pre-existing: report it as Major with `Fails when:` or `Repro:`.)
+(Only a Critical/Major with a PROVEN failure blocks. Every Critical/Major line must carry a runnable `Repro: \`<command>\`` that exits non-zero on THIS head, optionally with `Expect: \`<fragment of the failing output>\``; the main line runs each Repro once on the reviewed tree. A Critical/Major with no Repro, whose Repro exits 0, or that cannot run (missing file/command, timeout, network, secrets, destructive commands are refused) is rewritten to `[Minor] … [follow-up: unproven <severity>, <reason>]` and does NOT block. `Fails when:` alone is not proof. Exception — security (auth/secret/credential/injection/data exposure) and data-deleting migration findings keep the old rule (tag them `[security]` or `[data-delete]` right after the severity label): Major needs `Fails when:` or `Repro:`, Critical always blocks. Pre-existing never blocks — but old code that this PR newly calls, enables or exposes is NOT pre-existing: report it as Major with `Repro:`.)
 (Info and Pre-existing never block; see the Non-blocking labels rule for Pre-existing's two required proofs.)
 
 Severity floor: a defect that causes any of these is at least Major, never Minor:
@@ -1444,6 +1444,15 @@ review_rounds_guarded() {
 }
 
 # review_rounds <plan|open|cover|record|confirm|primary-abandon|passed|carry-over|file-carry|show|count|recount|grant|revoke-grant|reopen|findings|adjudicate|design-ruling|needs-ruling-replay|coverage|final|unrecord|abandon|repair-missing> [--flag value ...] → stdout JSON（exit 0），用法錯誤 exit 2
+# review_apply_proven_gate <verdict 檔> — 在依 Critical／Major 分流（兩席 blocking 判斷、早記）之前先過 proven-gate（rounds record 內也會過，帶有效標記即冪等）。
+# 只改該席自己的 WORK_DIR verdict 檔；失敗或沒開不影響後續（record 內仍會再過一次）。
+review_apply_proven_gate() {
+  [ "${CLADE_REVIEW_PROVEN_GATE:-1}" = 0 ] && return 0
+  [ -s "${1:-}" ] || return 0
+  review_rounds gate --verdict "$1" --head "${REVIEW_ROUND_HEAD:-}" --repo-root "${REPO_ROOT:-$PWD}" >&2 || true
+  return 0
+}
+
 review_rounds() {
   # grant 簽核已退場（輪數上限為硬擋）：不寫 ledger、exit 0；既有 ledger 的 grants 紀錄照讀不刪（稽核）。
   case "${1:-}" in
@@ -1544,7 +1553,7 @@ import { pathToFileURL } from 'node:url'
 
 const [dir, maxArg, verdictModule, cmd, ...rest] = process.argv.slice(2)
 // fid 的產生與 `(F-…)` 標記解析只在 review-verdict.ts（唯一產生處；TS 鏡像與 oa-batches 分流同一份）。
-const { trailingResolvedStatus, FID_TAG, stripFid, fidsIn, leadFid, findingBody, originKey, assignFids, findingFingerprint, heldIsCleared, heldTombstone } = await import(pathToFileURL(verdictModule).href)
+const { trailingResolvedStatus, FID_TAG, stripFid, fidsIn, leadFid, findingBody, originKey, assignFids, findingFingerprint, heldIsCleared, heldTombstone, compactPlaceholderHeld, capPlaceholderEntries, placeholderAddsInfo, placeholderFid, placeholderSeqs, isPlaceholderCite } = await import(pathToFileURL(verdictModule).href)
 const MAX_ROUNDS = Number(maxArg)
 // gates.md 大改動回扣：「累計修正超過 50 行或跨 5 檔以上」要重驗；未到門檻即 covered。
 const COVER_MAX_LINES = 50
@@ -1773,7 +1782,7 @@ function blockedStreak(rounds) {
 }
 // 空開的兩席佔位（對端只開了 prepared、沒有 verdict 且 blocking=0）：沿用／覆寫該輪號 n，不另開 n+1 白燒輪數。
 function isEmptyHomeStub(round) {
-  return Boolean(round) && round.home_only === true && round.has_verdict === false && roundState(round).blocking === 0
+  return Boolean(round) && round.home_only === true && round.has_verdict === false && roundState(round).blocking === 0 && fixedOfRound(round) === 0
 }
 // 硬擋只管 PR 模式：出路（rounds adjudicate、拆小 PR）都是 PR 才有；工作樹模式沒有 PR 可裁決或拆，不設硬擋。
 function capStopOf(d, ledger) {
@@ -1817,6 +1826,7 @@ const DESIGN_CHOICES = ['keep-approach', 'change-approach', 'descope']
 function designRulingsOf(ledger) {
   return (ledger.design_rulings ?? []).filter((x) => !PR_NO || String(x.pr ?? '') === String(PR_NO))
 }
+// 停輪重算起點＝最高 at_round；reviewer 邊界取同一輪（latestDesignRuling 先比 at_round），兩者天生同一輪、與陣列順序和主機時區無關。
 function lastDesignRulingRound(ledger) {
   return designRulingsOf(ledger).reduce((m, x) => Math.max(m, Number(x.at_round) || 0), 0)
 }
@@ -1889,9 +1899,53 @@ function needsRulingOf(d, ledger) {
   if (!conditions.length) return null
   return { conditions, note: `NEEDS-RULING：${conditions.map((c) => `(${c.id}) ${c.why}`).join('；')}。不開新輪。${NEEDS_RULING_HOWTO}` }
 }
+// 無時區的時間戳記一律當 UTC（Date.parse 預設依主機時區，同一份 ledger 在不同機器會選到不同筆）。
+function parseRulingMs(raw) {
+  const naive = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(raw)
+  return Date.parse(naive ? `${raw.replace(' ', 'T')}Z` : raw)
+}
+function designRulingTime(r) {
+  for (const v of [r?.ruled_at, r?.at]) {
+    if (typeof v !== 'string' || !v.trim()) continue
+    const raw = v.trim()
+    const ms = parseRulingMs(raw)
+    if (Number.isFinite(ms)) return { ms, raw }
+  }
+  return { ms: -Infinity, raw: '' }
+}
+function designRulingRound(r) {
+  const n = Number(r?.at_round)
+  return Number.isFinite(n) ? n : 0
+}
+function designRulingStableKey(r) {
+  return JSON.stringify([
+    String(r?.pr ?? ''),
+    designRulingRound(r),
+    String(r?.choice ?? ''),
+    String(r?.boundary ?? ''),
+    String(r?.by ?? ''),
+    String(r?.head ?? ''),
+    String(r?.evidence ?? ''),
+    String(r?.ruled_at ?? r?.at ?? ''),
+  ])
+}
+function compareDesignRulings(a, b) {
+  const ra = designRulingRound(a)
+  const rb = designRulingRound(b)
+  if (ra !== rb) return ra < rb ? -1 : 1
+  const ta = designRulingTime(a).ms
+  const tb = designRulingTime(b).ms
+  if (ta !== tb) return ta < tb ? -1 : 1
+  const ka = designRulingStableKey(a)
+  const kb = designRulingStableKey(b)
+  return ka < kb ? -1 : ka > kb ? 1 : 0
+}
+// sync-peers 會把別台較舊的同輪裁決附在陣列後面，陣列末筆不代表最新。
+function latestDesignRuling(rs) {
+  return rs.length ? rs.reduce((a, b) => (compareDesignRulings(a, b) < 0 ? b : a)) : null
+}
 function designBoundaryOf(ledger) {
-  const rs = designRulingsOf(ledger)
-  const last = rs.length ? rs.reduce((a, b) => ((Number(b.at_round) || 0) >= (Number(a.at_round) || 0) ? b : a)) : null
+  const last = latestDesignRuling(designRulingsOf(ledger))
   return last ? `${last.boundary}（裁決：${last.choice}，第 ${last.at_round} 輪後，by ${last.by}）` : null
 }
 function decide(ledger) {
@@ -1977,6 +2031,7 @@ function deriveHeldAdjudications(ledger) {
       const peers = allPeerBlocking(ledger, pr || null).filter((b) => String(b.pr ?? '') === pr)
       for (const r of pool) {
         if (isInvalidatedRound(r)) continue
+        derivePlaceholderRulings(r)
         normalizeDowngradedHeld(pool, r, r.findings_held ?? [], peers)
         markHeldAdjudicated(pool, r, r.findings_held ?? [], { derived: true }, peers)
         clearPlaceholders(r.findings_held ?? [], peers, pool)
@@ -2375,7 +2430,11 @@ function settleSlot(ledger, round, part) {
   // 兩筆 gpt entry 撤掉較嚴的那筆後，seats.gpt 要用剩下那筆重算（否則 seats.gpt 仍記被撤那筆的計數與 verdict 檔）；model／effort 沿用。
   if (seats?.gpt?.status === 'verdict') {
     const gv = slotView({ entries: entries.filter((e) => seatOf(e) === 'gpt' && currentEntry(e)) })
-    if (gv) seats = { ...seats, gpt: { ...seats.gpt, critical: gv.critical, major: gv.major, minor: gv.minor, verdict_file: gv.verdict_file, at: gv.at } }
+    if (gv) {
+      // provider 只看勝出的那筆 entry 本身（gv 就是 entries 裡的 entry；NEVER 用 verdict 檔名比對：兩個 writer 可交出逐字相同的 verdict＝同檔名，也 NEVER 沿用 seats.gpt 舊標註）。
+      const { provider: _oldProvider, ...restGpt } = seats.gpt
+      seats = { ...seats, gpt: { ...restGpt, critical: gv.critical, major: gv.major, minor: gv.minor, verdict_file: gv.verdict_file, at: gv.at, ...(gv.provider === 'api' ? { provider: 'api' } : {}) } }
+    }
   }
   const win = slotView({ entries })
   const legacySuperseded = slot.superseded_base ?? (Array.isArray(slot.entries) ? [] : slot.superseded ?? [])
@@ -2487,12 +2546,88 @@ function deferForbiddenReason(text) {
   const s = String(text ?? '')
   return DEFER_FORBIDDEN_PATTERNS.find(([, re]) => re.test(s))?.[0] ?? null
 }
+// 佔位 held（unverifiable，verdict 只留在別台、本機沒有原 finding 可對指紋）的處置：沒有 verdict 槽可記，人工處置只 append 到持有它的輪的 round.held_adjudications
+// （以佔位 fid 為鍵、append-only，與批槽的 adjudications 同一套有效檢視 effectiveAdjudications＋跨機聯集 unionAdjudications）。
+// findings_held[].adjudicated 只在讀取時由這份清單推導（derivePlaceholderRulings，隨 loadLedger／save 重算；oa-batches.ts syncHeldRulingCache 同一推導，跨機聯集後落帳前也重算）：處置只存在清單，各讀者一律由清單算，沒有逐讀者補條件的問題。
+// 推導規則：dismiss／defer 解除（h.adjudicated，held_list:true、derived:true）；fixed 不解除——列照開、照擋持有 head、照既有路徑續帶，處置證據附在下一輪 Held 行，reviewer 寫 resolved 才清。
+function placeholderHeldHit(round, key) {
+  if (!key) return null
+  const hits = (round?.findings_held ?? []).filter((h) => h.unverifiable === true && h.removed !== true && (h.fid === key || heldFid(h) === key))
+  return hits.length === 1 ? hits[0] : null
+}
+// 只帶阻擋總數的佔位（home 兩席輪 stub、peer 的 home_only 佔位）列不出嚴重度：生成時一律標 Major，實際可能是 Critical——當 Critical 對待，只收 fixed。
+function placeholderSeverityUnknown(h) {
+  return h.origin?.home_only === true || h.origin?.part === 'home_only' || /^(home-two-seat-stub\/|peer-verdict-missing\/[^/]+\/r\d+\/phome_only\/)/u.test(h.cite ?? '')
+}
+function heldRulingsOf(round) {
+  return Array.isArray(round?.held_adjudications) ? round.held_adjudications : []
+}
+// 佔位 fid 在清單上的有效處置（最後一筆；更正走 supersedes 鏈，跨機以 orderSupersedeChains 排序後同口徑）。
+function heldRulingOf(round, h) {
+  const key = heldFid(h)
+  // 升級前壓縮的彙總沿用了被折明細的 fid：處置的目標是那條明細，同 fid 的明細還在時彙總列不吃它的處置（彙總涵蓋的其餘列仍開著）。
+  if (Array.isArray(h.folded_seqs) && (round?.findings_held ?? []).some((x) => x !== h && x.unverifiable === true && x.removed !== true && !Array.isArray(x.folded_seqs) && heldFid(x) === key)) return null
+  return effectiveAdjudications(heldRulingsOf(round)).find((a) => a.fid === key) ?? null
+}
+// 讀取時推導：清單上有效處置為 dismiss／defer 的佔位標 adjudicated；其餘（沒有、或最新是 fixed）撤掉自己推導過的標記。
+function derivePlaceholderRulings(round) {
+  for (const h of round?.findings_held ?? []) {
+    if (h.unverifiable !== true || h.removed === true) {
+      if (h.adjudicated?.held_list === true) delete h.adjudicated
+      continue
+    }
+    const rec = heldRulingOf(round, h)
+    if (rec && rec.verdict !== FIXED_VERDICT) {
+      const { fingerprint: _fp, finding: _f, supersedes: _s, ...slim } = rec
+      h.adjudicated = { ...slim, from_round: round.n, from_part: h.origin?.part ?? 'home_only', from_head: round.head, derived: true, held_list: true }
+    } else if (h.adjudicated?.held_list === true) delete h.adjudicated
+  }
+}
+function recordPlaceholderRuling(round, held, rec, { supersede }) {
+  const key = heldFid(held)
+  const prev = heldRulingOf(round, held)
+  if (prev && !supersede) fail(`佔位 ${key} 已有處置紀錄（${prev.verdict}，by ${prev.by}）：append-only；主管席更正請帶 --supersede --by manager --reason <理由>`)
+  if (supersede && !prev) fail(`佔位 ${key} 尚無人給的處置紀錄：首次處置請勿帶 --supersede`)
+  if (supersede && prev.verdict === rec.verdict) fail(`佔位 ${key} 最新有效處置已是 ${rec.verdict}：無須重複更正`)
+  const { fingerprint: _fp, finding: _f, supersedes: sup, ...slim } = rec
+  // 更正保留被取代的整筆原裁決（證據、issue、它自己的 supersedes 鏈）：稽核讀得到當時的放行依據；supersedes.at／verdict 讓 orderSupersedeChains 把後繼排在前身之後（時鐘落後也更正得動）。
+  round.held_adjudications = [...heldRulingsOf(round), { ...slim, from_round: round.n, from_part: held.origin?.part ?? 'home_only', from_head: round.head,
+    ...(supersede && prev ? { supersedes: { ...prev, reason: sup?.reason } } : {}) }]
+  derivePlaceholderRulings(round)
+}
+// 開下一輪時，仍開著（含 fixed）的佔位在 Held 行後附上清單上的處置證據：reviewer 看得到主管記了什麼、驗過寫 resolved 才清。
+// 主管填的字串（evidence、by）進 brief 前壓成單行並拆掉結構標記：換行會讓引用的 `## Review Verdict`／`- [Major] …` 變成 brief 上獨立的列，
+// `rounds carry` 與 carry 過濾把它當 reviewer 的 verdict 記成新的阻擋 held。嚴重度標籤改全形、fid 標記去掉（stripFid），讀得懂但不再是列首結構。
+function inlineQuote(s, max) {
+  return stripFid(String(s ?? ''))
+    .replace(/\bF-(?=[0-9a-f]{10}\b)/giu, 'F－')
+    .replace(/\s+/gu, ' ')
+    .replace(/\[(Critical|Major|Minor)\]/giu, '［$1］')
+    .replace(/#{1,6}\s/gu, (m) => m.replace(/#/gu, '＃'))
+    .trim()
+    .slice(0, max)
+}
+function placeholderRulingNotes(rounds) {
+  const notes = new Map()
+  for (const r of rounds)
+    for (const h of r?.findings_held ?? []) {
+      if (h.unverifiable !== true || h.removed === true) continue
+      const rec = heldRulingOf(r, h)
+      if (rec && rec.verdict === FIXED_VERDICT) notes.set(heldFid(h), ` ［主管已記 fixed（${inlineQuote(rec.by, 40)}，${inlineQuote(rec.at, 40)}，在 ${String(rec.from_head ?? r.head).slice(0, 8)}）：${inlineQuote(rec.evidence, 200)}——待驗，修好請寫 resolved］`)
+    }
+  return notes
+}
 const ADJUDICATE_USAGE = [
   'rounds adjudicate --mode pr --branch <b> --pr-number <n> --round <n> [--part <i/N>] --finding <fid（F-…）或指紋> --verdict act|fixed|已修|dismiss|false-positive|out-of-diff|defer --by <裁決者> --evidence <證據> [--supersede --reason <更正理由>] [--base <merge-base> --head <PR head>] [--issue <追蹤 issue 連結>] [--category correctness-edge|refactor|test-gap|performance|maintainability|docs|other（defer 必帶；data-loss|security|payment|external 一律拒收）] [--all-undisposed yes（只配 act）]',
   '  act          成立（要修或已修），只留紀錄、不改 gate 計數',
   '  dismiss      不成立（Major 扣 gate 計數；Critical 只留紀錄）；false-positive 同義',
   '  out-of-diff  Major：finding 指向這張 PR 沒動過的檔，必帶 --base／--head 並過事實檢查',
   '  defer        Major：成立、不擋本 PR；必附 --issue 追蹤連結與 --category（明標不屬禁用類）；Critical 與資料遺失／安全／金流／對外可見不得 defer；severity 紀錄不改',
+  '',
+  '佔位 held（unverifiable：home-two-seat-stub／peer-verdict-missing，verdict 只留在別台、本機沒有原文可對）：--round 帶「持有它的輪」，--finding 帶佔位 fid，',
+  '  可記 fixed｜dismiss｜defer（Major）；Critical 與只帶總數的佔位（home_only：嚴重度不明）只收 fixed；不收 act／out-of-diff。處置（by／evidence 必附）記在持有輪的處置清單，',
+  '  處置只 append 到 --round 指的那一輪的 held_adjudications（以佔位 fid 為鍵、append-only；不傳到別輪複本，後續輪另有複本就各帶 --round 處置），findings_held[].adjudicated 由清單讀取時推導。',
+  '  dismiss／defer 解除該佔位；fixed 不解除（列照開、照擋持有 head、照帶進下一輪，處置證據附在 Held 行，待 reviewer 寫 resolved 才清）。--supersede 保留原裁決全文。',
   '',
 ].join('\n')
 const FIXED_VERDICT = 'fixed'
@@ -2543,14 +2678,23 @@ function adjudicatedFixed(round, slot) {
 }
 function roundState(round) {
   // home 的兩席輪佔位記錄（oa-batches.ts twoSeatStub，home_only）：本機看不到它的 verdict——沒有 verdict、不算收齊、NEVER 通過；
-  // blocking 照它帶的計數（讀不懂就當 1，fail-closed），headBlocking 據此擋同 head。
+  // blocking 扣掉 home 已標 fixed 的條數（讀不懂就當 1，fail-closed），讓 homeStubGone 清掉已 fixed 的佔位；
+  // fixed 另以 fixed_adjudicated／pending_verification 保留，headBlocking 照舊否決同 head、--no-reviewable 照舊擋。
   // 失效輪先判：失效的佔位（home_only）也不再回報佔位自帶的阻擋數。
   if (isInvalidatedRound(round)) {
     return { hasVerdict: false, complete: false, blocking: 0, raw_blocking: 0, adjudicated: 0, held_blocking: 0, held_adjudicated: 0, partial: false, invalidated: true, passed: false }
   }
   if (round.home_only === true) {
-    const b = Number.isInteger(round.blocking) && round.blocking >= 0 ? round.blocking : 1
-    return { hasVerdict: false, complete: false, blocking: b, raw_blocking: b, adjudicated: 0, held_blocking: 0, held_adjudicated: 0, partial: false, home_only: true, passed: false }
+    // blocking 讀不懂＝保守補 1 條未驗證阻擋：此時 fixed 無從對帳，NEVER 扣掉這條補的（否則 homeStubGone 把讀不懂的佔位清掉）。
+    const validTotal = Number.isInteger(round.blocking) && round.blocking >= 0
+    const total = validTotal ? round.blocking : 1
+    const fx = validTotal && Number.isInteger(round.fixed) && round.fixed > 0 ? Math.min(round.fixed, total) : 0
+    const b = total - fx
+    return {
+      hasVerdict: false, complete: false, blocking: b, raw_blocking: total, adjudicated: 0,
+      ...(fx ? { fixed_adjudicated: fx, pending_verification: fx } : {}),
+      held_blocking: 0, held_adjudicated: 0, partial: false, home_only: true, passed: false,
+    }
   }
   const parts = Object.values(round.parts ?? {})
   const verdicts = parts.filter((p) => p.status === 'verdict')
@@ -2564,8 +2708,11 @@ function roundState(round) {
   // 續帶 held（上輪未解、檔未改）的 Critical／Major 照計：沒有 reviewer 清掉就不能靠「沒再審那檔」放行。
   const held = verdicts.length ? heldOpen(round).filter((h) => h.severity !== 'minor').length : 0
   // 從更早輪的裁決傳遞來解除的 held（h.adjudicated 記來源）：不計入 blocking，但「這輪是靠裁決才過」要看得見（carry-over 拒絕沿用）。
-  const heldAdjudicated = verdicts.length ? (round.findings_held ?? []).filter((h) => h.adjudicated && h.adjudicated.verdict !== FIXED_VERDICT && h.severity !== 'minor').length : 0
-  const heldFixed = verdicts.length ? (round.findings_held ?? []).filter((h) => h.adjudicated && h.adjudicated.verdict === FIXED_VERDICT && h.severity !== 'minor').length : 0
+  // reviewer 已清掉（held_cleared／墓碑）的 held 不算「靠裁決通過」：對它補做駁回也不墊高計數（否則乾淨通過輪失去 carry-over 資格）。
+  const clearedKeys = new Set(verdicts.flatMap((p) => p.held_cleared ?? []))
+  const heldLive = (round.findings_held ?? []).filter((h) => !heldIsCleared(h, clearedKeys))
+  const heldAdjudicated = verdicts.length ? heldLive.filter((h) => h.adjudicated && h.adjudicated.verdict !== FIXED_VERDICT && h.severity !== 'minor').length : 0
+  const heldFixed = verdicts.length ? heldLive.filter((h) => h.adjudicated && h.adjudicated.verdict === FIXED_VERDICT && h.severity !== 'minor').length : 0
   const blocking = Math.max(0, rawBlocking - adjudicated - fixedAdj + held)
   // 收齊＝每批的 Claude 席有 entry（無 seat 欄的舊 entry＝claude）。只有他席（GPT）verdict 的批算有 verdict（blocking 照計），但不算收齊。
   const claudeVerdicts = verdicts.filter((p) => partReviewed(round, p))
@@ -2932,9 +3079,11 @@ function isStaleHomeStubEcho(ledger, b) {
   const bTotal = Number(b.critical ?? 0) + Number(b.major ?? 0)
   let vBlocking
   let vAdj
+  let vFixed
   let vRev = ''
   if (r.home_only === true) {
-    vBlocking = roundState(r).blocking
+    vBlocking = roundState(r).blocking + fixedOfRound(r)
+    vFixed = fixedOfRound(r)
     vAdj = Number.isInteger(r.adjudicated) && r.adjudicated >= 0 ? r.adjudicated : 0
     vRev = typeof r.rev === 'string' ? r.rev : ''
   } else {
@@ -2942,6 +3091,7 @@ function isStaleHomeStubEcho(ledger, b) {
     const here = localMachine()
     let ownBlocking = 0
     let ownAdj = 0
+    let ownFixed = 0
     for (const p of Object.values(r.parts ?? {})) {
       if (p.status !== 'verdict') continue
       if (typeof p.at === 'string' && p.at > vRev) vRev = p.at
@@ -2950,8 +3100,10 @@ function isStaleHomeStubEcho(ledger, b) {
     for (const h of r.findings_held ?? []) {
       const ruling = h.adjudicated
       if (ruling && typeof ruling === 'object') {
-        for (const at of [ruling.at, ruling.propagated_at]) if (typeof at === 'string' && at > vRev) vRev = at
+        for (const at of [ruling.at, ruling.propagated_at, ruling.stub_rev]) if (typeof at === 'string' && at > vRev) vRev = at
       }
+      // stub_rev＝oa-batches.ts settleStubHeld 記的來源佔位版本（撤銷解除後只剩這個欄位）：與 stubRev 同口徑。
+      if (typeof h.stub_rev === 'string' && h.stub_rev > vRev) vRev = h.stub_rev
       if (typeof h.adjudication_revoked_at === 'string' && h.adjudication_revoked_at > vRev) vRev = h.adjudication_revoked_at
     }
     for (const ob of ledger.peer_blocking ?? []) {
@@ -2959,14 +3111,17 @@ function isStaleHomeStubEcho(ledger, b) {
       const eff = effectiveAdjudications(ob.adjudications).filter((a) => a.severity === 'major' && RULING_VERDICTS.includes(a.verdict))
       ownBlocking += Number(ob.critical ?? 0) + Math.max(0, Number(ob.major ?? 0) - eff.length)
       ownAdj += eff.length
+      ownFixed += peerFixedCount(ob)
       for (const a of ob.adjudications ?? []) if (typeof a.at === 'string' && a.at > vRev) vRev = a.at
     }
-    vBlocking = Math.max(st.blocking, ownBlocking)
+    vBlocking = Math.max(st.blocking + fixedOfRound(r), ownBlocking)
     vAdj = st.adjudicated + st.held_adjudicated + ownAdj
+    vFixed = fixedOfRound(r) + ownFixed
   }
-  if (vAdj === 0) return false
+  // 已修（fixed）與 Dismiss 同為 home 在這個槽位落帳的處置：真兩席輪（含落選席的 fixed）與佔位一樣計入，NEVER 只認佔位輪的 fixed。
+  if (vAdj + vFixed === 0) return false
   if (typeof b.rev === 'string' && b.rev > vRev) return false
-  if (typeof b.rev === 'string' && b.rev === vRev && (b.rev_unknown === true || Number(b.stub_adjudicated ?? 0) >= vAdj)) return false
+  if (typeof b.rev === 'string' && b.rev === vRev && (b.rev_unknown === true || Number(b.stub_adjudicated ?? 0) + Number(b.stub_fixed ?? 0) >= vAdj + vFixed)) return false
   return vBlocking < bTotal
 }
 // fixed（已修）的 Critical／Major 只清「該 act 輪」的 blocking，讓 reopen／prepare 能在「不同的新 head」開補輪；
@@ -2994,7 +3149,7 @@ function headBlocking(ledger, head, ref, { fixedVeto = true } = {}) {
   const blocking = blockedRounds.reduce((n, r) => n + roundState(r).blocking, 0) + fixedRounds.reduce((n, r) => n + fixedOfRound(r), 0)
     + peers.reduce((n, b) => n + peerBlockingCount(b) + (fixedVeto ? peerFixedCount(b) : 0), 0)
   // home_only：其中哪些是 home 兩席輪的佔位（沒有 findings 可帶，blockedHeadBasis NEVER 拿它當 findings_from）。
-  const homeOnly = blockedRounds.filter((r) => r.home_only === true).map((r) => r.n)
+  const homeOnly = roundSet.filter((r) => r.home_only === true).map((r) => r.n)
   return { rounds, peers, blocking, any: rounds.length > 0 || peers.length > 0, ...(homeOnly.length ? { home_only: homeOnly } : {}) }
 }
 // peer_blocking 一筆的穩定身分 vid（建立當下 verdict 檔 basename；舊紀錄退回 verdict_file basename）：同機同輪同批可有多筆，查找加 vid。
@@ -3968,7 +4123,11 @@ function cap3ReceiptsForPr(ledger) {
 function pendingCap3Receipt(ledger, head) {
   if (!PR_NO) return null
   const rounds = scoped(ledger)
+  // 裁決後補收據（ruled）的請求在消費當下重驗：裁決仍在（at_round ≥ 3）且裁決之後沒有擋關輪；登記後才冒出的新擋關輪不得借舊請求開免 cap-stop 的輪
+  const rulingRound = lastDesignRulingRound(ledger)
+  const ruledOk = () => rulingRound >= 3 && blockedStreak(rounds.filter((r) => r.n > rulingRound)) === 0
   return cap3ReceiptsForPr(ledger).find((q) =>
+    (q.ruled !== true || ruledOk()) &&
     q.head === head && !rounds.some((r) => !isInvalidatedRound(r) && r.cap3_receipt && (r.head === head || r.cap3_receipt.requested_at === q.requested_at)),
   ) ?? null
 }
@@ -4570,6 +4729,36 @@ function heldOpen(round) {
 function heldFingerprint(h) {
   return fingerprintOf({ severity: h.severity, text: String(h.text ?? '').split('\n')[0].trim() })
 }
+// held 清單顯示用的指紋：來源批 items 裡同 fid 那條帶 #k 序號的指紋（同指紋多條時，不帶序號的 heldFingerprint 會讓人裁到第一條）。
+// 指定來源（round／part）各批上這條 held 的序號指紋，一批一筆 {round, part, fingerprint}：該批存了 items 卻沒有這個 fid（不在該批）不列；
+// 沒存 items 的批判不出序號，列 fingerprint: null（NEVER 略過、NEVER 拿基底指紋頂替）。part 為 null（舊條目不限批）時逐批列，NEVER 只取第一批。
+function heldFingerprintsAt(rounds, h, o) {
+  if (!h.fid || !o || (o.machine && !(o.machine === localMachine() && o.vid === undefined))) return []
+  const src = rounds.findLast((r) => r.n === o.round)
+  const out = []
+  for (const [part, slot] of Object.entries(src?.parts ?? {})) {
+    if ((o.part != null && o.part !== part) || slot?.status !== 'verdict') continue
+    if (!Array.isArray(slot.items)) {
+      out.push({ round: o.round, part, fingerprint: null })
+      continue
+    }
+    const origin = slotOrigin(src, slot, part)
+    const hit = slot.items.find((i) => !i.placeholder && i.fingerprint && (i.fid ?? fidOf(i.severity, i.text, origin)) === h.fid)
+    if (hit) out.push({ round: o.round, part, fingerprint: hit.fingerprint })
+  }
+  return out
+}
+// 各來源批的序號指紋全部查得到且一致才顯示該指紋；不一致或有判不出的批回 null——要用 fid 裁決（findings_held.fingerprints 列各批的）。
+// 全部來源批都沒有這個 fid（舊條目、未記 fid、peer 來源）才顯示基底指紋，與 rounds adjudicate 的 heldTarget 同一判準。
+function heldListFingerprint(rounds, h) {
+  const fps = heldOriginFingerprints(rounds, h)
+  if (!fps.length) return heldFingerprint(h)
+  const uniq = new Set(fps.map((x) => x.fingerprint))
+  return uniq.size === 1 && !uniq.has(null) ? [...uniq][0] : null
+}
+function heldOriginFingerprints(rounds, h) {
+  return (Array.isArray(h.origins) && h.origins.length ? h.origins : [h.origin]).flatMap((o) => heldFingerprintsAt(rounds, h, o))
+}
 function baseFingerprint(fp) {
   return String(fp).replace(/#\d+$/, '')
 }
@@ -4665,14 +4854,22 @@ function migratePlaceholderCite(h) {
 // 佔位的第二條出路（第一條是 reviewer 明寫 resolved）：peer 那一筆的 verdict 檔補回本機、且它的 Major 已全數裁決為假（無 Critical）
 // ＝證據已讀得到而且沒有剩下要擋的 → 佔位標 adjudicated（derived）。檔補回但還有未裁決的 finding：佔位照計，開下一輪時由真 finding 取代（findingsFor）。
 // home 兩席輪佔位（origin.home_only、cite `home-two-seat-stub/r<n>:<i>`）的出路：它代表的 stub 已經不在了——
-// 該輪號現在是真輪或仍是 stub，兩種都只在那一輪自己的 blocking 已不含第 i 條時才算「不再阻擋」
-// （真輪的 Critical／Major 沒有別的路徑續帶進已開的輪，輪號換成真輪不代表它們不擋）。沒有 pool、找不到該輪號時照舊 fail-closed。
+// 該輪號現在是真輪或仍是 stub，兩種都只在那一輪自己的未裁決 blocking（已扣 dismiss 與 fixed）已不含第 i 條時才算「不再阻擋」
+// （真輪的 Critical／Major 沒有別的路徑續帶進已開的輪，輪號換成真輪不代表它們不擋；帶 origin.head 時亦須對上同 head）。沒有 pool、找不到該輪號時照舊 fail-closed。
 function homeStubGone(h, pool) {
   const n = h.origin?.round
-  const r = (pool ?? []).find((x) => x.n === n)
-  if (!r) return false
+  const head = h.origin?.head
+  // 帶 origin.head：只認同 head 的最後一份佔位輪，以扣掉 fixed 的未裁決數判。
+  // 升級前落盤的佔位沒有 head（來源 head 不明）：同輪號有多份輪時，其中的 fixed 可能是別的 head 的，每一份佔位都以含 fixed 的總數（raw_blocking，升級前的口徑）判，佔位輪只有 Dismiss 能清（fail-closed）；
+  // 同輪號只有一份輪（無從混入別的 head）且是佔位：fixed 只可能來自這份佔位自己的來源，以未裁決數（blocking 扣 fixed）判，讓 home 標 fixed 後升級前落盤的列解除。
+  const same = (pool ?? []).filter((x) => x.n === n)
+  // 帶 origin.opened_at（來源開輪實例，含 null）時一併對上：同輪號同 head 換了 opened_at 的是另一個開輪實例，NEVER 拿它的 fixed 清掉這個實例帶進來的 held。
+  const openedAt = h.origin?.opened_at
+  const cand = head == null ? same : same.filter((x) => x.head === head && (openedAt === undefined || (x.opened_at || null) === (openedAt || null))).slice(-1)
+  if (!cand.length) return false
   const i = Number(/:(\d+)$/.exec(h.cite ?? '')?.[1] ?? 0)
-  return i > 0 && i > roundState(r).blocking
+  const left = (r) => (head == null && same.length > 1 && r.home_only === true ? roundState(r).raw_blocking : roundState(r).blocking)
+  return i > 0 && cand.every((r) => i > left(r))
 }
 function clearPlaceholders(held, peers, pool = null) {
   for (const h of held) {
@@ -4785,6 +4982,7 @@ function ruledAs(a, f) {
 function markHeldAdjudicated(pool, round, held, extra = { propagated_at: now }, peers = null) {
   const marked = []
   for (const h of held) {
+    // 墓碑（removed）照樣記裁決標記（owedFromRound 靠它排除已駁回的欠交代 owed_carry）；roundState 的 held_adjudicated／held_fixed 另外排除已清掉的 held，不墊高計數。
     if (h.adjudicated?.verdict === FIXED_VERDICT && h.adjudicated.from_head !== round?.head)
       delete h.adjudicated
     if (h.adjudicated) {
@@ -4899,7 +5097,8 @@ function heldCleared(round, found, resolved) {
   const keyOf = (h) =>
     h.fid ?? (h.cite && activeHeld.filter((x) => x.cite === h.cite).length === 1 ? h.cite : leadFid(h.text))
   return activeHeld
-    .filter((h) => !h.downgraded_from_origin && (hit(h.cite) || hit(h.fid) || hit(leadFid(h.text))))
+    // 彙總佔位（overflow_count > 1）代表一段序號：只認它自己的 fid，逐筆列的位置被交代不連帶清它。
+    .filter((h) => !h.downgraded_from_origin && ((!(Number(h.overflow_count) > 1) && hit(h.cite)) || hit(h.fid) || hit(leadFid(h.text))))
     .map(keyOf)
     .filter(Boolean)
 }
@@ -4944,6 +5143,8 @@ function mergeOwed(owed, it, origin) {
   for (const a of it.aliases ?? []) if (a !== hit.fid && !hit.aliases?.includes(a)) (hit.aliases ??= []).push(a)
   // 佔位（slotItems 補的、peer verdict 檔不在本機的 held）：單家資格要認得出來（primaryPlan）。
   if (it.placeholder || it.unverifiable) hit.placeholder = true
+  // 彙總佔位代表的序號數跟著走（取大），重建 held 時才不會把已知的 overflow 數量丟掉。
+  if (Number(it.overflow_count) > 1) hit.overflow_count = Math.max(Number(hit.overflow_count) || 0, Math.floor(Number(it.overflow_count)))
   // 去重鍵含 vid：同機同輪同批的兩筆 peer verdict（不同 vid）各是一個裁決身分，NEVER 併成一個（heldRuling 要逐筆對裁決）。
   for (const o of origins) if (!hit.origins.some((x) => originKey(x) === originKey(o) && x.source === o.source && x.vid === o.vid)) hit.origins.push(o)
 }
@@ -4956,7 +5157,8 @@ function owedFromRound(owed, r) {
   const local = localMachine()
   const fin = finalRecord(r)
   // 標 fixed 的條目照帶：「已修」要新 head 的 reviewer 驗過才算數，NEVER 因換輪從欠交代消失
-  for (const it of [...fin.items, ...(fin.fixedItems ?? [])])
+  // 舊輪最終阻擋裡的佔位（含逐筆展開過頭的舊帳）先過同一份封頂：欠交代不把已併成彙總列的佔位逐筆帶回來。
+  for (const it of capPlaceholderEntries([...fin.items, ...(fin.fixedItems ?? [])], migratePlaceholderCite))
     mergeOwed(owed, it, it.source === 'held' ? { ...(it.origin ?? { round: r.n, part: null }), source: 'held' } : { round: r.n, part: it.part, machine: local, source: 'verdict' })
   // 沒收齊的輪還沒把未交代的欠交代寫進 held（syncOwedCarry 只在收齊後寫）：一樣帶進下一輪，NEVER 因換輪消失。
   // 已續帶成 owed_carry 且已裁決（adjudicated）的不再帶：finalRecord 已不計它，再列進 Owed 段只會叫 reviewer 重報已放行的 finding。
@@ -5111,7 +5313,7 @@ function touchedLines(from, to) {
 // 被降級的 Major 不能只在列上留標記就消失：逐條追加到 ledger 旁的 <key>.followups.md（同文字去重），
 // 並在 stderr 印出，要求作者把這段原樣貼進 PR body「## 後續待辦」（合入前程式會檢查，見 qingliu-cap3-merge）。
 function recordFollowups(path, round, items) {
-  const down = items.filter((it) => /\[downgraded:/.test(it.text))
+  const down = items.filter((it) => /\[(?:downgraded:|follow-up: unproven)/.test(it.text))
   if (!down.length) return
   const file = path.replace(/\.json$/, '.followups.md')
   const have = existsSync(file) ? readFileSync(file, 'utf8') : ''
@@ -5150,7 +5352,8 @@ function owedOpen(round) {
   const verdictParts = Object.values(round.parts ?? {}).filter((p) => p.status === 'verdict')
   const done = new Set(verdictParts.flatMap((p) => slotEntries(p).filter(currentEntry).flatMap((e) => e.discharged ?? [])))
   const heldFids = new Set((round.findings_held ?? []).filter((h) => !h.owed_carry).map(heldFid))
-  return round.owed.filter((o) => !done.has(o.fid) && !heldFids.has(o.fid))
+  // 欠交代裡的佔位（含舊帳逐筆展開過頭、跨輪各存一份的）在讀的邊界過同一份封頂與合併（capPlaceholderEntries）：下游（owedFromRound、syncOwedCarry）拿到的已是收斂後的列。
+  return capPlaceholderEntries(round.owed.filter((o) => !done.has(o.fid) && !heldFids.has(o.fid)), migratePlaceholderCite)
 }
 // 收齊（每批都有 Claude 席，同 roundState 的 complete）才寫：沒收齊時別批的 reviewer 還可能交代，寫了會讓「沒收齊、無 Critical／Major
 // 沿用輪號」的判定看到假阻擋；沒收齊就換輪的由 owedFromRound 帶 owedOpen 進下一輪。
@@ -5161,8 +5364,11 @@ function syncOwedCarry(ledger, round) {
   const prev = round.findings_held ?? []
   const base = prev.filter((h) => !h.owed_carry)
   const was = new Map(prev.filter((h) => h.owed_carry && !h.removed).map((h) => [h.fid, h]))
-  const carry = complete ? owedOpen(round).map((o) => ({
+  const baseOpenPh = base.filter((h) => h.unverifiable === true && h.removed !== true && !h.adjudicated)
+  const carry = complete ? owedOpen(round).filter((o) => !((o.placeholder || isPlaceholderCite(o.cite)) && baseOpenPh.length && !placeholderAddsInfo(baseOpenPh, { ...o, unverifiable: true, origin: o.origins?.[0] }))).map((o) => ({
     severity: o.severity, cite: o.cite ?? null, text: o.text, fid: o.fid, ...(o.aliases?.length ? { aliases: o.aliases } : {}), origin: o.origins[0], ...(o.origins.length > 1 ? { origins: o.origins } : {}),
+    // 佔位（含彙總列）重建回 held 時維持佔位身分與 overflow_count：變成沒有 unverifiable 的普通 held 會讓封頂與佔位解除路徑都認不得它。
+    ...(o.placeholder || isPlaceholderCite(o.cite) ? { unverifiable: true } : {}), ...(Number(o.overflow_count) > 1 ? { overflow_count: o.overflow_count } : {}),
     owed_carry: true, ...(was.get(o.fid)?.adjudicated ? { adjudicated: was.get(o.fid).adjudicated } : {}) })) : []
   // peer／無主輪的裁決只認本輪所屬 PR 的那一筆（每張 PR 對同一個無主槽各有自己的 persisted 複本與裁決），NEVER 拿別張 PR 的裁決放行本輪的欠交代續帶。
   const owedPr = String(round.pr ?? PR_NO ?? '')
@@ -5273,14 +5479,16 @@ function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
   for (const sr of stubRounds) {
     // home 兩席輪佔位沒有 verdict 檔，但阻擋數仍未經 reviewer 驗過：比照無檔 peer_blocking 逐條記 unverifiable held 佔位（fail-closed）。
     const count = roundState(sr).blocking
-    const origin = { round: sr.n, part: 'home_only', home_only: true }
+    // head 與 opened_at 跟著佔位走（空值保留 null 不省略，避免 homeStubGone 當成未記而跨實例誤清）：homeStubGone 只認同槽位的佔位輪。
+    const origin = { round: sr.n, part: 'home_only', home_only: true, ...(sr.head ? { head: sr.head } : {}), opened_at: sr.opened_at || null }
     const ph = []
-    for (let i = 1; i <= count; i++) {
+    // 佔位數取自 blocking（含前一輪併進來的佔位，跨機每合併一次翻倍）：序號超過上限的併成一筆彙總列（placeholderSeqs），NEVER 先展開 count 筆。
+    for (const { seq: i, span } of placeholderSeqs(1, count)) {
       const severity = 'major'
       const cite = `home-two-seat-stub/r${sr.n}:${i}`
-      const fid = fidOf(severity, cite, origin)
+      const fid = span > 1 ? placeholderFid({ severity, cite, origin }, span) : fidOf(severity, cite, origin)
       const text = `- [Major] ${cite} — home 兩席輪 round ${sr.n} 記了 ${count} 條阻擋（verdict 只留在 home、本機列不出原 finding，第 ${i} 條）；回 home 處理，或開檔確認已解決後寫 resolved。`
-      ph.push({ severity, cite, origin, unverifiable: true, fid, text: annotateFids(text, () => fid) })
+      ph.push({ severity, cite, origin, unverifiable: true, fid, text: annotateFids(text, () => fid), ...(span > 1 ? { overflow_count: span } : {}) })
     }
     held.push(...ph)
     sections.push(`<!-- home round ${sr.n}（兩席輪佔位）：verdict 只留在 home，列不出 finding；blocking＝${count}，已記成 ${ph.length} 筆 held 佔位（照計 blocking） -->\n`)
@@ -5294,15 +5502,15 @@ function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
       // 或 verdict 檔補回後 `rounds adjudicate --machine` 把它的 Major 全裁決為假（clearPlaceholders，load 時推導）；檔補回但仍有未裁決的 finding，
       // 下一輪開輪時由真 finding 取代佔位。
       const part = b.part ?? '1/1'
-      const origin = { round: b.n, part, machine: b.machine, vid: pbVid(b) }
+      const origin = { round: b.n, part, machine: b.machine, vid: pbVid(b), ...(b.head ? { head: b.head } : {}) }
       const ph = []
-      for (let i = 1; i <= (b.critical ?? 0) + (b.major ?? 0); i++) {
+      for (const { seq: i, span } of placeholderSeqs(1, (b.critical ?? 0) + (b.major ?? 0))) {
         const severity = i <= (b.critical ?? 0) ? 'critical' : 'major'
         const cite = placeholderCite(b, part, i)
-        const fid = fidOf(severity, cite, origin)
+        const fid = span > 1 ? placeholderFid({ severity, cite, origin }, span) : fidOf(severity, cite, origin)
         // brief 上第一次出現就帶 `(F-…)` 前綴（與其他續帶條目同一套）：reviewer 只寫 fid 也交代得到。
         const text = `- [${severity === 'critical' ? 'Critical' : 'Major'}] ${cite} — ${b.machine} round ${b.n} part ${part} 記了 ${b.critical}C/${b.major}M，verdict 檔不在本機、列不出原 finding（第 ${i} 條）；補回 verdict 檔後裁決，或開檔確認後寫 resolved。`
-        ph.push({ severity, cite, origin, unverifiable: true, fid, text: annotateFids(text, () => fid) })
+        ph.push({ severity, cite, origin, unverifiable: true, fid, text: annotateFids(text, () => fid), ...(span > 1 ? { overflow_count: span } : {}) })
       }
       held.push(...ph)
       sections.push(`<!-- ${b.machine} round ${b.n} part ${part}（同 head 的 peer 阻擋紀錄）：verdict 檔不在本機，列不出 finding；Critical＝${b.critical}／Major＝${b.major}，已記成 ${ph.length} 筆 held 佔位（照計 blocking） -->\n`)
@@ -5331,16 +5539,20 @@ function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
   // 同 head 的另一個阻擋輪（extraRounds）的 held 一樣要處理：roundState(er).blocking 把它們算進去（headBlocking 才判 er 為阻擋輪），
   // 不帶就等於新 head 通過時這些 Major 無人驗、也不再被計數。origin 以持有它的輪為準。
   const seen = new Set()
-  const heldCites = new Set(held.map((h) => h.cite))
   for (const src of srcRounds)
     for (const h0 of heldOpen(src)) {
-      // 佔位：舊形狀的位置改寫成可解析的形狀；peer 證據已補回的由真 finding 取代；同一輪另由 extraPeers 重新產生的同位置佔位不重複續帶。
+      // 佔位：舊形狀的位置改寫成可解析的形狀；peer 證據已補回的由真 finding 取代；同一輪另由 extraPeers／stubRounds 重新產生的同槽位佔位不重複續帶。
       const h = h0.unverifiable ? migratePlaceholderCite(h0) : h0
-      if (h.unverifiable && (readablePeerOf(h) || heldCites.has(h.cite))) continue
-      const key = `${h.cite}\0${h.severity}\0${h.text}`
-      if (seen.has(key)) continue
-      seen.add(key)
+      if (h.unverifiable && readablePeerOf(h)) continue
+      // 佔位不在這裡去重：同槽位（含來源開輪實例 opened_at）的複本（同一輪重新產生的、別的來源輪續帶的，含計數或嚴重度較高的）一律交給下面的 compactPlaceholderHeld 合併，提前略過會丟掉已知的 overflow 數量與 Critical。
+      if (!h.unverifiable) {
+        const openedTag = h.origin?.opened_at === undefined ? '' : `\0opened:${h.origin.opened_at || 'null'}`
+        const key = `${h.cite}\0${h.severity}\0${h.text}${openedTag}`
+        if (seen.has(key)) continue
+        seen.add(key)
+      }
       const where = h.unverifiable ? 'out' : diff ? diffMatch(diff, h.cite) : 'unknown'
+      // 佔位保留自己的 origin（含來源 head）：與本輪重新產生的同位置佔位是不是同一筆，由 compactPlaceholderHeld 依 cite＋機器＋head 判，不借別的來源的 origin。
       const origin = heldOrigin(pool, src, h)
       const fid = heldFid({ ...h, ...(origin ? { origin } : {}) })
       const h1 = { ...h, fid, text: annotateFids(h.text, () => fid) }
@@ -5349,6 +5561,7 @@ function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
     }
   // 開輪時不再抄已裁決或 origin 輪已降為 Minor 的 finding：標 adjudicated／severity='minor' 留在 findings_held（稽核與跨機合併防復活），但不進 Prior Findings Held 段、不進 owed、不計 blocking。
   // 每條 held 都已帶 origin（上面兩路補齊），不依賴新輪的輪號。
+  held.splice(0, held.length, ...compactPlaceholderHeld(held))
   const savedPr = PR_NO
   PR_NO = prKey || null
   try {
@@ -5359,6 +5572,7 @@ function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
     PR_NO = savedPr
   }
   const shown = held.filter((h) => !h.adjudicated && !h.downgraded_from_origin)
+  const rulingNotes = placeholderRulingNotes(srcRounds)
   if (back.length)
     sections.push(`## Prior Findings Carried（更早輪次未解、檔案本輪有改動：對照新內容重審）\n${back.map((h) => h.text).join('\n')}\n`)
   // owed：上一輪（＋同 head 另一個阻擋輪）的最終阻擋、peer 的 Critical／Major、本輪仍開著（未裁決）的 held；同 fid 併 origins。
@@ -5367,9 +5581,11 @@ function findingsFor(ledger, path, n, diff = null, sink = null, extra = null) {
     for (const r of srcRounds) owedFromRound(owed, r)
     for (const { it, origin } of peerOwed) mergeOwed(owed, it, origin)
     for (const h of held) if (!h.adjudicated) mergeOwed(owed, h, { ...(h.origin ?? {}), source: 'held' })
+    // 各來源（前輪的 owed、同 head 的另一輪、peer、本輪 held）各自封頂過，合起來再收斂一次：跨來源的序號 > 上限的佔位併成一筆、同身分的併成一筆。
+    owed.splice(0, owed.length, ...capPlaceholderEntries(owed, migratePlaceholderCite))
   }
   if (shown.length)
-    sections.push(`## Prior Findings Held（上輪未解：檔案不在本輪 diff（自上輪起未改，或從未在本 PR 內），不需重審該檔 diff；仍計入本輪 Critical＋Major。開檔確認已解決或已不適用，請在 Prior Findings Status 寫 \`(F-…) <位置> — resolved.\`（帶列首的 fid））\n${shown.map((h) => h.text).join('\n')}\n`)
+    sections.push(`## Prior Findings Held（上輪未解：檔案不在本輪 diff（自上輪起未改，或從未在本 PR 內），不需重審該檔 diff；仍計入本輪 Critical＋Major。開檔確認已解決或已不適用，請在 Prior Findings Status 寫 \`(F-…) <位置> — resolved.\`（帶列首的 fid））\n${shown.map((h) => h.text + (rulingNotes.get(heldFid(h)) ?? '')).join('\n')}\n`)
   // 欠交代裡 brief 上面各段沒列到的（例：更早一輪沒收齊就換輪、從未寫進 held 的條目）另列一段，reviewer 才看得到原文與 fid。
   const listed = new Set(fidsIn(sections.join('\n')))
   const unlisted = owed.filter((o) => !listed.has(o.fid) && !(o.aliases ?? []).some((f) => listed.has(f)))
@@ -5562,7 +5778,9 @@ function preExistingProven(line) {
   return /(?:untouched|未觸碰)\s*[:：]\s*\S[^\n]{3,}/i.test(line) && /(?:no causal link|無因果)\s*[:：]\s*\S[^\n]{15,}/i.test(line)
 }
 // severity 後可帶 `(F-…)` 標記（FID_TAG）：位置照認。
-const CITE = new RegExp(String.raw`^\s*[-*+]\s+(?:\*{1,2})?\[(?:Critical|Major|Minor)\](?:\*{1,2})?\s+${FID_TAG}\`?([^\s\`]+:[≈~]?\d+)`, 'i')
+// proven-gate 的類別標籤（`[security]`／`[data-delete]`）列在嚴重度後、位置前：位置解析跳過它，否則驗證輪的 resolved 列結不清原 finding。
+const CATEGORY_TAG = String.raw`(?:\[(?:security|data-delete)\]\s+)?`
+const CITE = new RegExp(String.raw`^\s*[-*+]\s+(?:\*{1,2})?\[(?:Critical|Major|Minor)\](?:\*{1,2})?\s+${CATEGORY_TAG}${FID_TAG}${CATEGORY_TAG}\`?([^\s\`]+:[≈~]?\d+)`, 'i')
 // 被計數的 finding 列底下縮排（≥2 格或一個 tab、且比該列更深）的 `- …` 子條列與續行段落都屬於它，不是新 finding（曾因此整輪 review 作廢；
 // 續行段落：子條列之後空一行、縮排接 `  The same mismatch is in …`，S1 基線有一個 rep 因此 exit 6，見 W-2026-10-18-review-quality-loop 的 evidence/s1/baseline/README.md § 不計分的 rep）。
 // 只認「剛被計數的 finding 列」之後的續行：resolved 狀態列（含被略過的 `[sev] … resolved`）底下的子條列不開放——
@@ -5574,7 +5792,7 @@ const indentOf = (line) => /^\s*/.exec(line)[0].replace(/\t/g, '    ').length
 // 上一輪沒寫行號的 finding（`- [Major] vendor/scripts/x.ts — …`、`- [Major] .agents/skills/{a,b}/SKILL.md — …`）：
 // 位置就是 severity 後到破折號前的整段路徑字樣。只認這個形狀，且本輪狀態列 MUST 逐字引用同一段（#502 r4：
 // 批 2–8 每批都把這兩條 `— resolved.` 狀態列計成 Major 2）。
-const CITE_BARE = new RegExp(String.raw`^\s*[-*+]\s+(?:\*{1,2})?\[(?:Critical|Major|Minor)\](?:\*{1,2})?\s+${FID_TAG}\`?([^\s\`:]*[/.][^\s\`:]*)\`?\s+[—–]\s`, 'i')
+const CITE_BARE = new RegExp(String.raw`^\s*[-*+]\s+(?:\*{1,2})?\[(?:Critical|Major|Minor)\](?:\*{1,2})?\s+${CATEGORY_TAG}${FID_TAG}${CATEGORY_TAG}\`?([^\s\`:]*[/.][^\s\`:]*)\`?\s+[—–]\s`, 'i')
 const citeOf = (line) => normLoc(CITE.exec(line)?.[1]) ?? CITE_BARE.exec(line)?.[1]
 // 只有長得像路徑的 token 才算位置：含 `/` 要有副檔名或 `:行號`；不含 `/` 要有 `:行號`（或是破折號前的第一個 token 且有副檔名）。
 // `behavior.`、`(e.g`、`and/or` 之類散文判成位置會讓整條 finding 被當 diff 外丟掉——判不出就不算位置，finding 照帶（fail-safe）。
@@ -5935,6 +6153,7 @@ function finalRecord(round, ledger = null, part = null) {
   if (Object.values(round.parts ?? {}).some((p) => p.status === 'verdict'))
     for (const h of heldOpen(round)) if (h.severity !== 'minor')
       items.push({ severity: h.severity, fingerprint: null, fid: heldFid(h), cite: h.cite ?? null, text: String(h.text ?? h.line ?? ''), source: 'held',
+        ...(Number(h.overflow_count) > 1 ? { overflow_count: h.overflow_count } : {}),
         ...(h.origin ? { origin: h.origin } : {}), ...(h.origins ? { origins: h.origins } : {}) })
   const by = (src, sev) => items.filter((i) => i.source === src && i.severity === sev).length
   const rec = { schema: 'oa-final/1', pr: round.pr ?? null, head: round.head ?? null, round: round.n, kind: round.kind ?? null,
@@ -6236,7 +6455,7 @@ function applyPrimaryEvent(ledger, round, ev) {
   const now2 = round.parts[ev.part]
   const gv = slotView({ entries: slotEntries(now2).filter((e) => seatOf(e) === 'gpt' && currentEntry(e)) })
   if (gv && !ev.revoked)
-    now2.seats = { ...(now2.seats ?? {}), gpt: { status: 'verdict', model: ev.model ?? null, effort: ev.effort ?? null,
+    now2.seats = { ...(now2.seats ?? {}), gpt: { status: 'verdict', model: ev.model ?? null, effort: ev.effort ?? null, ...(gv.provider === 'api' ? { provider: 'api' } : {}),
       critical: gv.critical, major: gv.major, minor: gv.minor, verdict_file: gv.verdict_file, at: gv.at } }
   return true
 }
@@ -6389,11 +6608,11 @@ function recordPrimary(ledger, path, round, slot, part, text, v, verdictFile) {
   const id = createHash('sha256').update(text).update('\0').update(WRITER).digest('hex').slice(0, 12)
   if (existsSync(verdictFile)) {
     if (readFileSync(verdictFile, 'utf8') !== text) fail(verdictFile + ' 已存在且內容不同：NEVER 覆寫既有 verdict 檔')
-  } else copyFileSync(need('verdict'), verdictFile)
+  } else writeFileSync(verdictFile, text)
   const done = new Set(v.discharged.discharged ?? [])
-  const entry = { writer: WRITER, seat: 'gpt', primary: true, verdict_file: verdictFile, ...v.counts, items: v.items, ...v.discharged, at: now,
+  const entry = { writer: WRITER, seat: 'gpt', primary: true, ...(opt.provider === 'api' ? { provider: 'api' } : {}), verdict_file: verdictFile, ...v.counts, items: v.items, ...v.discharged, at: now,
     ...(v.cleared.length ? { held_cleared: v.cleared } : {}) }
-  const ev = { id, part, at: now, writer: WRITER, model: opt.model ?? null, effort: opt.effort ?? null, entry }
+  const ev = { id, part, at: now, writer: WRITER, model: opt.model ?? null, effort: opt.effort ?? null, ...(opt.provider === 'api' ? { provider: 'api' } : {}), entry }
   const preview = previewFinal(ledger, round, part, ev)
   // 交付 verdict（人讀）：GPT 原文的 Review Verdict 段標題下補上這一輪另外擋著的阻擋（續帶的欠交代、held），逐條帶 fid；原文已有的不重複。
   const own = new Set(v.items.map((i) => i.fid))
@@ -6406,7 +6625,7 @@ function recordPrimary(ledger, path, round, slot, part, text, v, verdictFile) {
   const delivered = extra.length && at >= 0 ? [...lines.slice(0, at + 1), ...extra, ...lines.slice(at + 1)].join('\n') : text
   const deliverFile = roundFile(path, round.n, 'p' + part.replace('/', 'of') + '-' + sha + '.deliver.md', round.pr ?? PR_NO)
   writeFileSync(deliverFile, delivered)
-  slot.primary_pending = { id, writer: WRITER, verdict_file: verdictFile, model: opt.model ?? null, effort: opt.effort ?? null, head: round.head,
+  slot.primary_pending = { id, writer: WRITER, verdict_file: verdictFile, model: opt.model ?? null, effort: opt.effort ?? null, ...(opt.provider === 'api' ? { provider: 'api' } : {}), head: round.head,
     opened_at: batchOpenedAt(round, slot), at: now, counts: v.counts, items: v.items,
     discharge: (v.discharged.discharged ?? []).map((fid) => ({ fid, how: v.items.some((i) => i.fid === fid) ? 're-reported' : 'resolved' })),
     carry: owedFor(round, part).filter((o) => o.severity !== 'minor' && !done.has(o.fid)).map((o) => o.fid), clear: v.cleared,
@@ -6754,6 +6973,23 @@ if (cmd === 'counts') {
     return d
   })
   process.stdout.write(`${JSON.stringify(d)}\n`)
+} else if (cmd === 'gate') {
+  // 兩席 wrapper 在依 Critical／Major 分流前先把該席 verdict 過 proven-gate（與 record 內同一份判定、同一份狀態列判斷、同一個 head 綁定）。
+  // 只改該席自己的 WORK_DIR verdict 檔；沒開閘、沒有 Critical／Major 或已帶有效標記＝不動。
+  if (process.env.CLADE_REVIEW_PROVEN_GATE === '0') process.exit(0)
+  const file = need('verdict')
+  const gateHead = need('head')
+  const pg = await import(new URL('./proven-gate.ts', pathToFileURL(verdictModule).href).href)
+  const g = pg.applyProvenGate(readFileSync(file, 'utf8'), {
+    cwd: opt['repo-root'] || process.cwd(),
+    env: process.env,
+    context: gateHead,
+    skipLine: (l) => resolvedStatus(l) || pg.looksResolved(l),
+  })
+  if (g.changed) {
+    try { writeFileSync(file, g.text) } catch (e) { fail(`proven-gate 結果寫不回 ${file}（${e.message}）`) }
+    process.stderr.write(pg.summarize(g.results) + '\n')
+  }
 } else if (cmd === 'record') {
   const path = need('ledger')
   const n = Number(need('round'))
@@ -6767,14 +7003,19 @@ if (cmd === 'counts') {
     fail(`非 home 且非 GPT 席持有機（CLADE_DISPATCH_HOME=${process.env.CLADE_DISPATCH_HOME}，本機 ${localMachine()}）不記兩席輪（CLADE_0A_PRIMARY=gemini）：兩席輪只能在 home 或 GPT 席持有機跑`)
   // GPT 席的合格組合只有 GPT-6.2 Sol xhigh 與 GPT-6.3 Astra xhigh：帶了別的 model／effort 的 verdict 不當 gate 證據（單家、雙審、任何 carrier 共用這道門）。
   // high 只收進切換前開的舊輪（沒有 round.gpt_effort），進鎖讀到該輪後再核一次。
+  // --provider api：GPT 席 verdict／缺席是 prod 倉 codex 額度用盡後走 OpenAI API 產的（只標註、不放寬任何判定）；只收 api。
+  if (opt.provider != null && opt.provider !== 'api') fail(`--provider 只收 api（收到 ${opt.provider}）`)
   if (SEAT === 'gpt' && !(opt.model === 'gpt-6.2-sol' ? (opt.effort === 'xhigh' || opt.effort === 'high') : (opt.model === 'gpt-6.3-astra' && opt.effort === 'xhigh')))
     fail(`--seat gpt 只收 gpt-6.2-sol／xhigh 或 gpt-6.3-astra／xhigh（切換前開的舊輪另收 Sol high），收到 ${opt.model ?? '?'}／${opt.effort ?? '?'}：不合格組合的 verdict 不當 gate 證據`)
-  const text = readFileSync(need('verdict'), 'utf8')
+  let text = readFileSync(need('verdict'), 'utf8')
   if (!text.split('\n').some((line) => VERDICT_HEADING.test(HEADING.exec(line)?.[2] ?? '')))
     fail('verdict 沒有 Review Verdict 區段')
-  const out = withLock(path, (ledger) => {
-    // subagent carrier 的 finalize 是另一個行程、不帶 PR 號：同號輪取最後開的那一輪（本 PR 的輪一定開在舊 PR 之後），
-    // verdict 檔名跟著該輪的 PR 號，NEVER 蓋掉重用 branch 名的舊 PR 同號輪的 verdict。
+  // 只有實跑證明的 Critical／Major 才擋（proven-gate.ts）：reviewer 附的 Repro 在沙盒（無網路、唯讀、隱藏家目錄）內、受審樹（--repo-root，沒帶才 cwd）跑一次；
+  // 沒 repro 或跑不出失敗的改成 [Minor]＋[follow-up: unproven …]，之後所有計數（passed、cap-stop、SPLIT-ADVICE）自然只剩 proven。
+  // repro 跑在鎖外（NEVER 在持鎖時跑：其他寫入者等鎖只有 30s）；先唯讀預檢輪身分，對不上的不跑。改寫結果要等鎖內所有身分檢查都過，
+  // 才寫回來源 verdict 檔並當作計數與 ledger 複本的唯一文字（拒收的呼叫不改來源檔；寫不回去＝拒收，NEVER 讓下游讀到未過閘原文）。
+  // 身分核對（純檢查：只讀 ledger、不改）：鎖內寫入前與鎖外跑 repro 前共用同一份——對不上的 verdict 兩處都被擋，拒收的呼叫不跑 repro、不改來源。
+  const checkRecordIdentity = (ledger) => {
     const round = scoped(ledger).findLast((r) => r.n === n)
     if (!round) fail(`ledger ${path} 沒有 round ${n}`)
     if (SEAT === 'gpt' && !gptEffortQualified(round, opt.effort))
@@ -6792,16 +7033,6 @@ if (cmd === 'counts') {
     // 輪檔缺失修復標失效的輪／批拒收晚到的 verdict：寫進去也不計（roundState 忽略失效輪），finding 會靜默消失。
     if (isInvalidatedRound(round) || slot.status === 'invalidated')
       fail(`ledger round ${n}${isInvalidatedRound(round) ? '' : ` 第 ${part} 批`} 已被 rounds repair-missing 標失效（輪檔缺失）：晚到的 verdict 不記${redo}`)
-    // 0-A 無 Claude 暫行例外：主審位由 Gemini 坐，GPT 席一定要求（續跑到開輪時沒帶 seats_required 的舊輪也一樣）。
-    // Gemini 主審標記寫在本次記的那筆 entry 上（primaryMark），NEVER 寫在批次 slot；兩席輪一律要求 GPT 席。
-    const primaryMark = SEAT === 'claude' && process.env.CLADE_0A_PRIMARY === 'gemini' ? { primary_reviewer: 'gemini' } : {}
-    // 放行 entry 帶補審紀錄 id（oa-no-claude record 回的 id）：roundState 對兩席輪的 Claude 席 entry 缺 pending_id 一律判該批未完成（輪層判斷，不看 entry 自己的 C／M）。
-    const pendingMark = opt['pending-id'] ? { pending_id: opt['pending-id'] } : {}
-    if (primaryMark.primary_reviewer) {
-      round.seats_required = [...new Set([...(round.seats_required ?? []), 'gpt'])]
-      // 輪級兩席旗標：撤回 entry 標記後仍留著，缺席照算未到齊（NEVER 靠舊豁免通過）。
-      round.primary_gemini = true
-    }
     if ((slot.files ?? '') !== PART_FILES)
       fail(`verdict 的第 ${part} 批檔案清單 hash ${PART_FILES || '無'} 與 ledger 記的 ${slot.files ?? '無'} 不符（批界位移後重開）${redo}`)
     // 該輪之後已在「不同 head」開了下一輪（缺席輪照算已用，換 head 就開 n+1）：下一輪的基準與 findings 在開輪時已算定，晚到的 verdict（例：GPT 席逾時後才交）
@@ -6816,6 +7047,45 @@ if (cmd === 'counts') {
     const carrier = carriedAwayRounds(ledger, round)[0]
     if (carrier)
       fail(`ledger round ${n} 之後已在同一 head、新 base ${carrier.base} 開 round ${carrier.n}（findings 已從本輪帶走）：晚到的 verdict 帶不到後續輪${redo}`)
+    return { round, slot }
+  }
+  let gated = null
+  if (process.env.CLADE_REVIEW_PROVEN_GATE !== '0') {
+    const pre = load(path)
+    const preRepo = repoField()
+    if (preRepo) pre.repo ??= preRepo
+    markOrphanRounds(pre)
+    checkRecordIdentity(pre)
+    const pg = await import(new URL('./proven-gate.ts', pathToFileURL(verdictModule).href).href)
+    const g = pg.applyProvenGate(text, {
+      cwd: opt['repo-root'] || process.cwd(),
+      env: process.env,
+      context: head,
+      skipLine: (l) => resolvedStatus(l) || pg.looksResolved(l),
+    })
+    if (g.changed) {
+      gated = g.text
+      process.stderr.write(pg.summarize(g.results) + '\n')
+    }
+  }
+  const out = withLock(path, (ledger) => {
+    // subagent carrier 的 finalize 是另一個行程、不帶 PR 號：同號輪取最後開的那一輪（本 PR 的輪一定開在舊 PR 之後），
+    // verdict 檔名跟著該輪的 PR 號，NEVER 蓋掉重用 branch 名的舊 PR 同號輪的 verdict。
+    const { round, slot } = checkRecordIdentity(ledger)
+    // 0-A 無 Claude 暫行例外：主審位由 Gemini 坐，GPT 席一定要求（續跑到開輪時沒帶 seats_required 的舊輪也一樣）。
+    // Gemini 主審標記寫在本次記的那筆 entry 上（primaryMark），NEVER 寫在批次 slot；兩席輪一律要求 GPT 席。
+    const primaryMark = SEAT === 'claude' && process.env.CLADE_0A_PRIMARY === 'gemini' ? { primary_reviewer: 'gemini' } : {}
+    // 放行 entry 帶補審紀錄 id（oa-no-claude record 回的 id）：roundState 對兩席輪的 Claude 席 entry 缺 pending_id 一律判該批未完成（輪層判斷，不看 entry 自己的 C／M）。
+    const pendingMark = opt['pending-id'] ? { pending_id: opt['pending-id'] } : {}
+    if (primaryMark.primary_reviewer) {
+      round.seats_required = [...new Set([...(round.seats_required ?? []), 'gpt'])]
+      // 輪級兩席旗標：撤回 entry 標記後仍留著，缺席照算未到齊（NEVER 靠舊豁免通過）。
+      round.primary_gemini = true
+    }
+    if (gated !== null) {
+      try { writeFileSync(need('verdict'), gated) } catch (e) { fail(`proven-gate 結果寫不回 verdict 檔 ${need('verdict')}（${e.message}）：不記，避免下游讀到未過閘的原文`) }
+      text = gated
+    }
     const found = []
     const resolved = new Set()
     const v = verdictAgainstOwed(round, slot, part, text, found, resolved, null, knownFids(ledger))
@@ -6846,7 +7116,8 @@ if (cmd === 'counts') {
     // batch_shifted 的舊 entry 審的是另一組檔：不參與同席「不比它嚴就拒收」（否則新批乾淨的 verdict 會被舊批的 Major 拒收、永遠收不齊）。
     const win = slotView({ entries: entries.filter((e) => seatOf(e) === SEAT && currentEntry(e)) })
     // Claude 席的 entry 另記實際用的席（model／effort，Fable 5.2 effort high 或 Opus 5.5 effort xhigh；呼叫端沒帶＝舊行為不寫）。
-    const entrySeat = { seat: SEAT, ...(SEAT === 'claude' && opt.model ? { model: opt.model, effort: opt.effort ?? null } : {}) }
+    // GPT 席 entry 自帶 provider（api）：槽位勝者換人時 seats.gpt.provider 由勝出 entry 重算，NEVER 沿用先前勝者的標註。
+    const entrySeat = { seat: SEAT, ...(SEAT === 'claude' && opt.model ? { model: opt.model, effort: opt.effort ?? null } : {}), ...(SEAT === 'gpt' && opt.provider === 'api' ? { provider: 'api' } : {}) }
     // GPT 席另記 slot.seats.gpt（狀態、模型、強度、計數、verdict 檔）：由該席 entries 重算，settleSlot 重建槽位時照帶。
     const markSeat = () => {
       if (SEAT !== 'gpt') return
@@ -6854,7 +7125,8 @@ if (cmd === 'counts') {
       const gv = slotView({ entries: slotEntries(slotNow).filter((e) => seatOf(e) === 'gpt' && currentEntry(e)) })
       if (!gv) return
       const prevSeat = slotNow.seats?.gpt?.status === 'verdict' ? slotNow.seats.gpt : {}
-      slotNow.seats = { ...(slotNow.seats ?? {}), gpt: { status: 'verdict', model: opt.model ?? prevSeat.model ?? null, effort: opt.effort ?? prevSeat.effort ?? null,
+      // provider 只看勝出的那筆 entry 本身（gv；與 settleSlot／applyPrimaryEvent 同一條規則）：NEVER 用 verdict 檔名比對、也 NEVER 沿用 prevSeat 的標註——後到較弱的 entry 不洗掉 API 勝者的標註，撤回 API writer 後同檔名的訂閱 entry 也不會被誤標。
+      slotNow.seats = { ...(slotNow.seats ?? {}), gpt: { status: 'verdict', model: opt.model ?? prevSeat.model ?? null, effort: opt.effort ?? prevSeat.effort ?? null, ...(gv.provider === 'api' ? { provider: 'api' } : {}),
         critical: gv.critical, major: gv.major, minor: gv.minor, verdict_file: gv.verdict_file, at: gv.at } }
     }
     if (win) {
@@ -6880,7 +7152,7 @@ if (cmd === 'counts') {
         if (next > 0) {
           if (existsSync(verdictFile)) {
             if (readFileSync(verdictFile, 'utf8') !== text) fail(`${verdictFile} 已存在且內容不同：NEVER 覆寫既有 verdict 檔`)
-          } else copyFileSync(need('verdict'), verdictFile)
+          } else writeFileSync(verdictFile, text)
           if (!mine) appendEntry(slot, { writer: WRITER, ...entrySeat, ...primaryMark, ...pendingMark, verdict_file: verdictFile, ...counts, items, ...discharged, at: now, ...(cleared.length ? { held_cleared: cleared } : {}) })
           settleSlot(ledger, round, part)
           markSeat()
@@ -6891,7 +7163,7 @@ if (cmd === 'counts') {
     }
     if (existsSync(verdictFile)) {
       if (readFileSync(verdictFile, 'utf8') !== text) fail(`${verdictFile} 已存在且內容不同：NEVER 覆寫既有 verdict 檔`)
-    } else copyFileSync(need('verdict'), verdictFile)
+    } else writeFileSync(verdictFile, text)
     // 新的較嚴者換成不同的 finding（A 的 Major X → B 的 Major Y、Z）時 X 不能無聲消失：settleSlot 把被取代的 Critical／Major 另記一筆
     // peer_blocking（machine＝本機標籤），blocking 與 findingsFor 的 extra.peers 照既有路徑繼續計數、帶給下一輪 reviewer。
     if (!mine) appendEntry(slot, { writer: WRITER, ...entrySeat, ...primaryMark, ...pendingMark, verdict_file: verdictFile, ...counts, items, ...discharged, at: now, ...(cleared.length ? { held_cleared: cleared } : {}) })
@@ -7100,7 +7372,7 @@ if (cmd === 'counts') {
     // 開輪後同步進來的阻擋（peer-stale 等）讓資格失效：不確認，wrapper 記不通過、放棄待確認紀錄。
     const re = primaryPlan(ledger, round, { part }, partTotal(part), true)
     if (!re.eligible) failCode(EXIT_PRIMARY_REFUSED, 'round ' + n + ' 開輪後單家資格已失效（' + re.reason + '）：不確認')
-    const ev = { id, part, at: now, opened_at: pend.opened_at ?? null, writer: pend.writer, model: pend.model ?? null, effort: pend.effort ?? null, entry: pend.entry, carry: pend.carry, clear: pend.clear }
+    const ev = { id, part, at: now, opened_at: pend.opened_at ?? null, writer: pend.writer, model: pend.model ?? null, effort: pend.effort ?? null, ...(pend.provider === 'api' ? { provider: 'api' } : {}), entry: pend.entry, carry: pend.carry, clear: pend.clear }
     delete slot.primary_pending
     round.primary_log = [...primaryLog(round), ev]
     applyPrimaryEvent(ledger, round, ev)
@@ -7187,6 +7459,7 @@ if (cmd === 'counts') {
   if (!reason) fail('--reason is required')
   // --quota yes：runner 判定是 codex 額度用盡（status.quota）。記 quota:true，roundState 不把它算缺席（seatQuotaAbsent）。
   if (opt.quota != null && opt.quota !== 'yes' && opt.quota !== 'no') fail(`--quota 只收 yes|no（收到 ${opt.quota}）`)
+  if (opt.provider != null && opt.provider !== 'api') fail(`--provider 只收 api（收到 ${opt.provider}）`)
   const quota = opt.quota === 'yes'
   // --quota yes 不收呼叫端自述：必帶 --quota-status 指向 runner 寫的 gpt-status.json，且其中 status=absent、quota=true。
   let quotaFrom = null
@@ -7211,7 +7484,7 @@ if (cmd === 'counts') {
     if (quota && slot.seats?.gpt?.status === 'absent' && slot.seats.gpt.quota !== true) fail(`round ${n} 第 ${part} 批已記非額度缺席（${slot.seats.gpt.reason}），不以 --quota 升級成不擋合入`)
     // 兩席輪的 GPT 席一定要求、NEVER 靠額度用盡單家放行：不寫 quota:true，照記為缺席並擋通過。
     const effectiveQuota = quota && !twoSeatRound(round)
-    slot.seats = { ...(slot.seats ?? {}), gpt: { status: 'absent', reason, ...(effectiveQuota ? { quota: true, quota_from: quotaFrom } : {}), model: opt.model ?? null, effort: opt.effort ?? null, at: now } }
+    slot.seats = { ...(slot.seats ?? {}), gpt: { status: 'absent', reason, ...(effectiveQuota ? { quota: true, quota_from: quotaFrom } : {}), model: opt.model ?? null, effort: opt.effort ?? null, ...(opt.provider === 'api' ? { provider: 'api' } : {}), at: now } }
     // base-check 輪靠額度缺席才收齊通過時，與 record／waive-seat 同一條：先前的通過輪延伸到這個 head。
     if (round.kind === 'base-check' && round.covers_on_pass?.length && roundState(round).passed) coverRounds(ledger, round.covers_on_pass, round.head)
     return { round: n, part, seat: 'gpt', recorded: true, absent_reason: reason, ...(effectiveQuota ? { absent_quota: true } : {}), ...roundState(round), ledger: path }
@@ -7699,7 +7972,15 @@ if (cmd === 'counts') {
   if (cap3.status !== 'awaiting-receipt' && cap3.status !== 'queued')
     fail(`cap3-receipt 狀態檔尚未收斂（status=${String(cap3.status ?? '無')}；須為 awaiting-receipt 或 queued）`)
   const findings = Array.isArray(cap3.findings) ? cap3.findings : []
-  if (!findings.length)
+  // 主席 design-ruling 後欠收據的 HQ 受守護 PR（cap3 狀態檔 ruled_receipt）：連擋 streak 已被裁決歸 0、cap3 沒有 repro finding 可驗，
+  // 改驗本 ledger 對本 PR 真的有 at_round ≥ 3（cap-stop 之後）的 design-ruling；狀態檔自述不算，ledger 沒記就照舊 fail-closed。
+  let ruledReceipt = false
+  if (!findings.length && cap3.ruled_receipt === true) {
+    try {
+      ruledReceipt = lastDesignRulingRound(JSON.parse(readFileSync(path, 'utf8'))) >= 3
+    } catch {}
+  }
+  if (!findings.length && !ruledReceipt)
     fail('cap3-receipt 狀態檔 findings 為空（fail-closed：無可驗證的 cap3 裁決紀錄）')
   const unresolved = findings.filter((f) => f?.status !== 'fixed' && f?.status !== 'no-repro')
   if (unresolved.length)
@@ -7719,6 +8000,13 @@ if (cmd === 'counts') {
   const out = withLock(path, (ledger) => {
     const rounds = scoped(ledger)
     const last = rounds.at(-1)
+    // 空 findings 的裁決後補收據：在鎖內以當下 ledger 重驗（含同 head 已登記的請求：already-requested 也不得跳過）——
+    // 裁決之後不得有任何擋關輪（blockedStreak > 0＝登記後才冒出的新擋關輪，補收據輪不得蓋過它）
+    if (!findings.length) {
+      const rulingRound = lastDesignRulingRound(ledger)
+      const streakAfter = blockedStreak(rounds.filter((r) => r.n > rulingRound))
+      if (rulingRound < 3 || streakAfter > 0) return { action: 'ruled-receipt-rejected', rulingRound, streakAfter }
+    }
     const dup = (ledger.cap3_receipts ?? []).find((q) => String(q.pr) === String(PR_NO) && q.head === head)
     if (dup) return { action: 'already-requested', ...dup, ledger: path }
     const request = {
@@ -7730,10 +8018,13 @@ if (cmd === 'counts') {
       cap3_started_head: typeof cap3.started_head === 'string' ? cap3.started_head : null,
       fixed: fixedCount,
       no_repro: noReproCount,
+      ...(findings.length ? {} : { ruled: true }),
     }
     ledger.cap3_receipts = [...(ledger.cap3_receipts ?? []), request]
     return { action: 'cap3-receipt-requested', ...request, ledger: path }
   })
+  if (out.action === 'ruled-receipt-rejected')
+    fail(`cap3-receipt 裁決後補收據被拒（fail-closed）：ledger 的 design-ruling at_round=${out.rulingRound}（須 ≥ 3），裁決後仍有 ${out.streakAfter} 個擋關輪（須為 0）`)
   process.stdout.write(`${JSON.stringify(out)}\n`)
 } else if (cmd === 'findings') {
   // 唯讀：列出某輪（預設最後一輪）各批 verdict 檔實際被計數的 Critical／Major／Minor finding 與指紋、裁決狀態，
@@ -7748,7 +8039,13 @@ if (cmd === 'counts') {
     for (const [part, slot] of Object.entries(round.parts ?? {})) {
       if (slot.status !== 'verdict') continue
       if (opt.part && opt.part !== part) continue
-      for (const f of findingsOfSlot(round, slot)) {
+      let listedSlot = null
+      try { listedSlot = soft(() => findingsOfSlot(round, slot)) } catch (e) {
+        // 有 held 要列時不因來源槽的 verdict 檔被清掉就整個結束（held 原文在帳上，與 verdict 快取無關）；沒有 held 可列才維持 exit 2。
+        if (!round.findings_held?.some((h) => (h.severity === 'major' || h.severity === 'critical') && h.removed !== true && !h.unverifiable)) fail(String(e?.message ?? e))
+        out.push({ part, unreadable: true, error: String(e?.message ?? e) })
+      }
+      for (const f of listedSlot ?? []) {
         const adj = effectiveAdjudications(slot.adjudications).find((a) => ruledAs(a, f))
         out.push({ part, ...f, adjudication: adj ?? null })
       }
@@ -7767,12 +8064,12 @@ if (cmd === 'counts') {
     .map((b) => {
       let listed = null
       try {
-        listed = findingsOfSlot(peerRound(b), b).map((f) => ({ ...f, adjudication: effectiveAdjudications(b.adjudications).find((a) => ruledAs(a, f)) ?? null }))
+        listed = soft(() => findingsOfSlot(peerRound(b), b)).map((f) => ({ ...f, adjudication: effectiveAdjudications(b.adjudications).find((a) => ruledAs(a, f)) ?? null }))
       } catch {}
       return { machine: b.machine, round: b.n, part: b.part ?? '1/1', head: b.head, vid: pbVid(b), critical: b.critical, major: b.major, blocking: peerBlockingCount(b), findings: listed }
     })
   if (!round && (opt.round || !peers.length)) fail(`ledger ${path} 沒有${opt.round ? ` round ${opt.round}` : '任何一輪'}`)
-  process.stdout.write(`${JSON.stringify({ round: round?.n ?? null, head: targetHead ?? peers[0]?.head ?? null, ...(round ? roundState(round) : {}), findings: out, ...(peers.length ? { peer_blocking: peers } : {}), ledger: path })}\n`)
+  process.stdout.write(`${JSON.stringify({ round: round?.n ?? null, head: targetHead ?? peers[0]?.head ?? null, ...(round ? roundState(round) : {}), findings: out, ...(round?.findings_held?.length ? { findings_held: round.findings_held.filter((h) => (h.severity === 'major' || h.severity === 'critical') && h.removed !== true && !h.unverifiable).map((h) => ({ fid: h.fid ?? null, fingerprint: heldListFingerprint(rounds, h), ...(heldOriginFingerprints(rounds, h).length > 1 ? { fingerprints: heldOriginFingerprints(rounds, h) } : {}), severity: h.severity, cite: h.cite ?? null, origin: h.origin ?? null, ...(Array.isArray(h.origins) && h.origins.length > 1 ? { origins: h.origins } : {}), adjudicated: Boolean(h.adjudicated) })) } : {}), ...(peers.length ? { peer_blocking: peers } : {}), ledger: path })}\n`)
 } else if (cmd === 'adjudicate') {
   // 主線／主管對 reviewer 的每則 Critical／Major 落處置（disposition）：Act（成立，要修或已修）或 Dismiss（不成立）。
   //   --verdict act            Critical 或 Major 都收；只留紀錄，不改 gate 計數（Act 的 finding 靠修補後的下一輪清掉）。
@@ -7789,7 +8086,8 @@ if (cmd === 'counts') {
   //   --all-undisposed yes     只配 --verdict act：把該批（沒帶 --part 時 1/1）所有尚無紀錄的 Critical／Major 一次記成 Act；與 --finding 互斥（帶了 exit 2）。
   // 每筆紀錄帶 disposition（act｜dismiss）供處置覆蓋率（rounds coverage）計算。
   // 只疊在原始計數上（roundState 的 blocking 扣掉 dismiss），NEVER 改 slot.critical／major／minor 或 verdict 檔。
-  // fail-closed：指紋必須是該批 verdict 檔實際被計數的 finding；Minor 不收；缺 by／evidence、by 是 reviewer 自己、
+  // fail-closed：指紋必須是該批 verdict 檔實際被計數的 finding（或後續輪 held 複本的 fid／指紋：來源輪 --round／--part 指向 held 的 origin 批，
+  //   rounds findings --round <後續輪> 輸出的 findings_held 列出 held fid／origin；peer_blocking 來源的 held 不收（exit 2）；多來源 held 每個來源批各裁一次）；Minor 不收；缺 by／evidence、by 是 reviewer 自己、
   // 重複處置、verdict 不在上列清單一律 exit 2 且不寫 ledger。
   //   --verdict defer          Major 限定：finding 成立，但不擋本 PR（修補另開票追蹤）。必附 --issue <追蹤 issue 連結（URL，.../issues/<n>）>；Critical 不得 defer；
   //                            finding 文字屬資料遺失／安全／金流／對外可見（deferForbiddenReason），或帶 --category data-loss|security|payment|external，一律 exit 2。
@@ -7858,15 +8156,71 @@ if (cmd === 'counts') {
     } else {
       round = scoped(ledger).findLast((r) => r.n === n)
       if (!round) fail(`ledger ${path} 沒有 PR #${PR_NO} 的 round ${n}`)
+      // 佔位 held（verdict 只留在別台、本機沒有原文）：沒有 verdict 槽可對，處置 append 到持有它的輪的 held_adjudications（見 recordPlaceholderRuling）。
+      const phHeld = all ? null : placeholderHeldHit(round, fingerprint)
+      if (phHeld) {
+        if (verdict === 'act') fail(`佔位 ${heldFid(phHeld)} 沒有原文可「成立待修」：act 不解除 held；已修請用 --verdict fixed、不成立用 dismiss、成立但不擋本 PR 用 defer（Major）`)
+        if (verdict === 'out-of-diff') fail(`佔位 ${heldFid(phHeld)} 沒有位置可驗 diff：不收 out-of-diff`)
+        if (phHeld.severity === 'critical' && verdict !== FIXED_VERDICT) fail(`佔位 ${heldFid(phHeld)} 是 Critical：只收 --verdict fixed（Critical 一律要修）`)
+        if (placeholderSeverityUnknown(phHeld) && verdict !== FIXED_VERDICT) fail(`佔位 ${heldFid(phHeld)} 只帶阻擋總數、嚴重度不明（可能是 Critical）：只收 --verdict fixed`)
+        const rec0 = { fingerprint: null, fid: heldFid(phHeld), severity: phHeld.severity, verdict, disposition, by, evidence, at: now, finding: String(phHeld.text ?? '').slice(0, 300), placeholder: true,
+          ...(verdict === 'defer' ? { issue: issueUrl } : {}),
+          ...(supersede ? { supersedes: { reason: supersedeReason } } : {}) }
+        recordPlaceholderRuling(round, phHeld, rec0, { supersede })
+        const { fingerprint: _fp, finding: _f, supersedes: _s, ...recOut } = rec0
+        return { action: 'adjudicated', round: n, part: 'held', head: round.head, ...recOut, held: true, ...roundState(round), ledger: path }
+      }
       slot = round.parts?.[part]
-      if (slot?.status !== 'verdict') fail(`ledger round ${n} 第 ${part} 批沒有已記的 verdict：沒有 finding 可裁決`)
+      if (slot?.status !== 'verdict') fail(`ledger round ${n} 第 ${part} 批沒有已記的 verdict：沒有 finding 可裁決（佔位 fid 請帶持有它的輪：該輪 findings_held 要有這個 fid 的 unverifiable 條目）`)
     }
-    const live = findingsOfSlot(round, slot)
+    // verdict 檔被清掉且槽沒存 items 時 live 讀不到：不結束行程（held 複本的 origin 批仍可裁決，held 的原文在後續輪帳上）；真要找 live 時才報缺檔。
+    let live = []
+    let liveError = null
+    try { live = soft(() => findingsOfSlot(round, slot)) } catch (e) { liveError = e }
     // --finding 收 fid（F-…）或指紋；已有處置以 fid 或指紋任一相同判定（取最後一筆有效處置）。
     const effList = effectiveAdjudications(slot.adjudications)
     const effectiveOf = (f) => effList.find((a) => ruledAs(a, f)) ?? null
     const has = (f) => Boolean(effectiveOf(f))
-    const targets = all ? live.filter((f) => f.severity !== 'minor' && !has(f)) : [live.find((f) => f.fid === fingerprint || f.fingerprint === fingerprint)]
+    // 被指定的那一批（--round／--part）上的 finding 清單：讀槽上存的 items，沒存 items 才讀 live；兩者都讀不到＝判不出（null）。
+    const targetList = Array.isArray(slot.items)
+      ? slot.items.filter((i) => !i.placeholder).map((i) => ({ fingerprint: i.fingerprint, fid: i.fid ?? fidOf(i.severity, i.text, slotOrigin(round, slot, part)) }))
+      : liveError ? null : live
+    // 後續輪的 held 複本（verify 輪『— resolved.』狀態列被重供應誤計成 Major 等）不在來源批的 live 清單內：來源輪 --finding 給 held 的 fid／指紋時，
+    // 把裁決記進 origin 那一批的 adjudications（heldRuling／slotRuling 就是從那裡讀），NEVER 為此開新輪或手改帳。
+    const heldTarget = (fp) => {
+      if (peerMode || !fp) return null
+      // 同輪同 PR 的 peer_blocking 槽也持有這個 held（fid 或實際要寫入的指紋）：歸屬不明（舊帳 carry-in 漏記 machine／vid、同機輸席同 fid），
+      // 寫進本機勝席槽會回 adjudicated 卻解不開 held，NEVER 收（exit 2，維持舊行為）。只讀槽上存的 items（不碰 verdict 檔，檔不在本機也不影響本機來源的裁決）。
+      const peerClaims = (keys) => allPeerBlocking(ledger).some((b) =>
+        String(b.pr ?? '') === String(PR_NO) && b.n === n && b.part !== 'home_only' &&
+        // 沒存 items 的舊槽判不出歸屬：fail-closed 視為持有（exit 2，維持舊行為），NEVER 略過該槽。
+        (!Array.isArray(b.items) ? true : b.items.some((i) => !i.placeholder && keys.some((k) => k && (i.fid === k || i.fingerprint === k)))))
+      for (const later of scoped(ledger)) {
+        if (!(later.n > n)) continue
+        for (const h of later.findings_held ?? []) {
+          if (h.severity !== 'major' && h.severity !== 'critical') continue
+          // 墓碑（removed）與未驗佔位（unverifiable）不是 heldRuling 認的 held：不可成為裁決目標。
+          if (h.removed === true || h.unverifiable) continue
+          // 多來源 held（origins>1）每個來源各自要有裁決（heldRuling）：任一本機來源批對得上就收，另一來源以自己的 --round／--part 再裁一次。
+          // 指向 peer_blocking 的 origin（machine 是別台或 'orphan'，或帶 vid；判準同 rulingAt）NEVER 收：rulingAt 只讀 peerOfOrigin 那一筆、不讀本機槽，
+          // 寫進本機槽會回 adjudicated 卻解不開 held；這類 held 本入口一律 exit 2。
+          const origins = Array.isArray(h.origins) && h.origins.length ? h.origins : [h.origin]
+          const toPeer = (o) => Boolean(o?.machine && (o.machine !== localMachine() || o.vid !== undefined))
+          if (!origins.some((o) => o?.round === n && (o.part == null || o.part === part) && !toPeer(o))) continue
+          // 指紋只認被指定的那一批（--round／--part）上同 fid 的序號指紋，NEVER 跨批查（part 不限的來源各批序號可能不同）。
+          // 該批沒有這個 fid（舊帳誤歸屬）或判不出（沒 items 且 verdict 檔缺）才用基底指紋——那也就是會寫進裁決的指紋。
+          const hfp = (h.fid && targetList ? targetList.find((i) => i.fid === h.fid && i.fingerprint)?.fingerprint : null) ?? heldFingerprint(h)
+          if (h.fid !== fp && hfp !== fp) continue
+          // peer 歸屬以這條 held 本身（fid＋實際寫入的指紋）判定，與 --finding 給 fid 或指紋無關。
+          if (peerClaims([h.fid, hfp])) continue
+          return { fingerprint: hfp, ...(h.fid ? { fid: h.fid } : {}), severity: h.severity, text: String(h.text ?? '') }
+        }
+      }
+      return null
+    }
+    if (all && liveError) fail(String(liveError.message ?? liveError))
+    const targets = all ? live.filter((f) => f.severity !== 'minor' && !has(f)) : [live.find((f) => f.fid === fingerprint || f.fingerprint === fingerprint) ?? heldTarget(fingerprint)]
+    if (!all && !targets[0] && liveError) fail(String(liveError.message ?? liveError))
     if (all && !targets.length) fail(`round ${n} 第 ${part} 批沒有尚無處置紀錄的 Critical／Major：不寫`)
     const recs = []
     let pinned = null
@@ -7929,7 +8283,7 @@ if (cmd === 'counts') {
         for (const h of markHeldAdjudicated(pool, later, later.findings_held ?? [], undefined, peers))
           propagated.push({ round: later.n, cite: h.cite, ...(h.carry_part ? { carry_part: h.carry_part } : {}) })
         // 佔位（unverifiable）的解除／撤銷不走 markHeldAdjudicated：寫入當下就重算，save 落盤的 held 與 final 才不會留著舊 Dismiss 的解除。
-        clearPlaceholders(later.findings_held ?? [], peers)
+        clearPlaceholders(later.findings_held ?? [], peers, pool)
       }
       return { action: 'adjudicated', peer: true, machine: slot.machine, round: n, part, head: slot.head, vid: pbVid(slot), ...rec, ...extra, ...(propagated.length ? { propagated_held: propagated } : {}), blocking: peerBlockingCount(slot), ledger: path }
     }
@@ -7940,7 +8294,7 @@ if (cmd === 'counts') {
       if (!(later.n > n)) continue
       for (const h of markHeldAdjudicated(pool, later, later.findings_held ?? [], undefined, allPeerBlocking(ledger)))
         propagated.push({ round: later.n, cite: h.cite, ...(h.carry_part ? { carry_part: h.carry_part } : {}) })
-      clearPlaceholders(later.findings_held ?? [], allPeerBlocking(ledger))
+      clearPlaceholders(later.findings_held ?? [], allPeerBlocking(ledger), pool)
     }
     const postState = roundState(round)
     return { action: 'adjudicated', round: n, part, head: round.head, ...rec, ...extra, ...(propagated.length ? { propagated_held: propagated } : {}), ...postState, ledger: path }
@@ -8287,7 +8641,8 @@ if (cmd === 'counts') {
     // 已裁決或已被 reviewer 清掉（held_cleared／discharged）的列是「定案列」：永遠原樣保留、不計 cap、不被折進彙總——
     // 彙總若沿用被折列的 cite／fid，會把清除紀錄套到仍開著的列上，連帶清掉它們。
     const openSet = new Set(heldOpen(round))
-    const isSettled = (row) => Boolean(row.adjudicated) || !openSet.has(row)
+    // fixed 處置不解除佔位（列照開），但處置清單指向這一列的 fid：折掉它會讓 fixed 紀錄失去目標（--supersede 找不到列、下一輪 Held 行帶不出修復證據），所以有處置紀錄的列同樣是定案列。
+    const isSettled = (row) => Boolean(row.adjudicated) || !openSet.has(row) || Boolean(heldRulingOf(round, row))
     const nonPlaceholder = []
     const groups = new Map()
     const groupOrder = []
@@ -8363,8 +8718,12 @@ if (cmd === 'counts') {
       const template = rest.length ? rest[0].row : (g.summaries[0]?.row ?? rest[0]?.row)
       const sevLabel = template.severity === 'critical' ? 'Critical' : 'Major'
       const summaryCite = `${g.baseCite}:${sorted[0]}`
+      // 彙總是一條新的列：NEVER 繼承被折列的 fid／處置快取（否則彙總與明細同鍵，跨機同步會把對端那條明細當成已在而丟掉，
+      // 或把明細的處置套到仍開著的其他被折列上）；fid 留空，由 heldFid 依彙總自己的原文配。沿用既有彙總（rest 為空）時照舊。
+      const { fid: _tf, adjudicated: tAdj, ...tRest } = template
+      const inherit = rest.length ? { ...tRest, ...(tAdj && tAdj.held_list !== true ? { adjudicated: tAdj } : {}) } : template
       next.push({
-        ...template,
+        ...inherit,
         cite: summaryCite,
         unverifiable: true,
         overflow_count: sorted.length,
@@ -8374,6 +8733,8 @@ if (cmd === 'counts') {
     }
     const before = held.length
     round.findings_held = next
+    // 縮小後的彙總文字變了、heldFid 跟著變：沿用來的 held_list 快取要依清單重推導，不能留舊彙總的處置。
+    derivePlaceholderRulings(round)
     return { before, after: next.length, removed: before - next.length }
   }
 
@@ -9371,7 +9732,7 @@ review_gpt_seat_collect() {
   [ -n "${REVIEW_ROUND_LEDGER:-}" ] || return 0
   local status_file="$WORK_DIR/gpt-status.json" verdict_file="$WORK_DIR/gpt-verdict.md" pid_file="$WORK_DIR/gpt-runner.pid"
   review_gpt_seat_wait
-  local gstatus model effort reason quota final="" note="" rc=0 gout record_failed=""
+  local gstatus model effort reason quota provider final="" note="" rc=0 gout record_failed=""
   REVIEW_GPT_RECORD_FAILED=""
   REVIEW_GPT_RECORD_UNRECORDED=""
   # 本批的 GPT 席結果交給 review_emit_verdict（併 Critical／Major 進 stdout）與 review_gpt_seat_absent_exit（缺席未豁免 → exit 18）；每次 collect 重算。
@@ -9382,6 +9743,9 @@ review_gpt_seat_collect() {
   model="$(review_gpt_seat_field "$status_file" model)"
   effort="$(review_gpt_seat_field "$status_file" effort)"
   reason="$(review_gpt_seat_field "$status_file" reason)"
+  # provider=api：prod 倉 codex 額度用盡後 runner 改走 OpenAI API 的結果（oa-gpt-seat.ts runGptSeatWithApiFallback）；ledger 另記 provider，兩席 0-A 照常採認。
+  provider="$(review_gpt_seat_field "$status_file" provider)"
+  [ "$provider" = api ] || provider=""
   # runner 判定 codex 額度用盡（status.quota=true）才帶 --quota yes：ledger 記 quota:true、不擋合入（flow span 41fb536333dc5e6e）。
   quota=""
   [ "$gstatus" = absent ] && [ "$(review_gpt_seat_field "$status_file" quota)" = true ] && quota=yes
@@ -9397,12 +9761,20 @@ review_gpt_seat_collect() {
     local writer="${REVIEW_PRIMARY_GPT_WRITER:-gpt-$$-${RANDOM}${RANDOM}-$(date +%s%N 2>/dev/null || date +%s)}"
     REVIEW_ROUND_GPT_WRITER="$writer"
     # GPT 席的 Critical／Major 一律併進 stdout（記不進 ledger 時也讓呼叫端看得到）。歧義不退件，verdict 照記進 ledger（兩席同規則；--ambiguous carry 照收、等同預設）。
-    grep -E '^[[:space:]]*[-*][[:space:]]*\[(Critical|Major)\]' "$verdict_file" | sed 's/^/[GPT 席] /' >&2 || true
-    review_gpt_seat_blocking_lines "$verdict_file" >"$WORK_DIR/gpt-blocking-lines.txt" 2>/dev/null || true
-    [ -s "$WORK_DIR/gpt-blocking-lines.txt" ] && REVIEW_GPT_BLOCKING_FILE="$WORK_DIR/gpt-blocking-lines.txt"
+    # blocking 行在 record 之後算（proven-gate 在 record 內改寫 verdict：只留 proven 的 Critical／Major）；記不進去時用來源檔（保守：多列不少列）。
+    review_gpt_blocking_after_record() {
+      local src="$verdict_file" ledger_copy=""
+      [ -n "${1:-}" ] && ledger_copy="$(node -e 'try{process.stdout.write(JSON.parse(process.argv[1]).verdict_file||"")}catch{}' "$1" 2>/dev/null || true)"
+      [ -n "$ledger_copy" ] && [ -s "$ledger_copy" ] && src="$ledger_copy"
+      grep -E '^[[:space:]]*[-*][[:space:]]*\[(Critical|Major)\]' "$src" | grep -v '\[follow-up: unproven' | sed 's/^/[GPT 席] /' >&2 || true
+      review_gpt_seat_blocking_lines "$src" >"$WORK_DIR/gpt-blocking-lines.txt" 2>/dev/null || true
+      [ -s "$WORK_DIR/gpt-blocking-lines.txt" ] && REVIEW_GPT_BLOCKING_FILE="$WORK_DIR/gpt-blocking-lines.txt"
+      return 0
+    }
     if gout="$(review_rounds record --seat gpt --ambiguous carry --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" \
-      --verdict "$verdict_file" "${ident[@]}" --writer "$writer" ${model:+--model "$model"} ${effort:+--effort "$effort"})"; then
+      --verdict "$verdict_file" "${ident[@]}" --writer "$writer" ${model:+--model "$model"} ${effort:+--effort "$effort"} ${provider:+--provider "$provider"})"; then
       final="$gout"
+      review_gpt_blocking_after_record "$gout"
       # GPT 席也可能交代了欠交代：stdout 併的續帶列以收完 GPT 席之後的 ledger 為準（與 rounds passed 同一個判定）。
       node -e 'for (const l of JSON.parse(process.argv[1]).owed_carry_lines ?? []) process.stdout.write(l + "\n")' "$gout" >"$WORK_DIR/owed-carry-lines.txt" 2>/dev/null || true
       if [ -s "$WORK_DIR/owed-carry-lines.txt" ]; then REVIEW_OWED_CARRY_FILE="$WORK_DIR/owed-carry-lines.txt"; else REVIEW_OWED_CARRY_FILE=""; fi
@@ -9415,6 +9787,7 @@ review_gpt_seat_collect() {
       # （下游 countVerdict／oa-batches finalizeRoute 只讀 stdout，只放 Claude 席時 GPT 的 Major 會被判 route=pass）。
     else
       rc=$?
+      review_gpt_blocking_after_record ""
       reason="GPT 席 verdict 記不進 ledger（exit $rc；原因見上方 review_rounds 輸出）"
       if [ "$rc" = 21 ]; then
         # record 依輪判這份 verdict 不合格（effort 不符）＝依規則不當 gate 證據：記缺席。
@@ -9442,7 +9815,7 @@ review_gpt_seat_collect() {
   if [ -z "$record_failed" ] && { [ "$gstatus" != verdict ] || [ -z "$final" ]; }; then
     [ -n "$reason" ] || reason="GPT 席沒有可用的結果（status=${gstatus:-無}）"
     if gout="$(review_rounds seat-absent --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" \
-      "${ident[@]}" --reason "$reason" ${quota:+--quota yes --quota-status "$status_file"} ${model:+--model "$model"} ${effort:+--effort "$effort"})"; then
+      "${ident[@]}" --reason "$reason" ${quota:+--quota yes --quota-status "$status_file"} ${model:+--model "$model"} ${effort:+--effort "$effort"} ${provider:+--provider "$provider"})"; then
       final="$gout"
     else
       echo "[$REVIEW_SAFE_TAG] warn: GPT 席缺席沒記進 ledger（$REVIEW_ROUND_LEDGER）；該批仍缺 GPT 席，本輪不算通過" >&2
@@ -9547,11 +9920,13 @@ review_primary_gpt_run() {
     echo "[$REVIEW_SAFE_TAG] RESULT: 等 GPT 席時被呼叫端中斷（exit 143）：不再派 Claude 席" >&2
     return 143
   fi
-  local gstatus model effort reason
+  local gstatus model effort reason provider
   gstatus="$(review_gpt_seat_field "$status_file" status)"
   model="$(review_gpt_seat_field "$status_file" model)"
   effort="$(review_gpt_seat_field "$status_file" effort)"
   reason="$(review_gpt_seat_field "$status_file" reason)"
+  provider="$(review_gpt_seat_field "$status_file" provider)"
+  [ "$provider" = api ] || provider=""
   if [ "$gstatus" != verdict ] || [ ! -s "$verdict_file" ]; then
     echo "[$REVIEW_SAFE_TAG] GPT 席不可用（${reason:-status=${gstatus:-無}}）：verify 輪落回 Claude 席（雙審路徑；GPT 席照現行規則記缺席）" >&2
     return "$REVIEW_PRIMARY_FALLBACK"
@@ -9563,7 +9938,7 @@ review_primary_gpt_run() {
   fi
   local writer="gpt-$$-${RANDOM}${RANDOM}-$(date +%s%N 2>/dev/null || date +%s)"
   local -a ident=(--head "${REVIEW_ROUND_HEAD:-}" ${REVIEW_ROUND_FILTER:+--filter "$REVIEW_ROUND_FILTER"} ${REVIEW_ROUND_OPENED_AT:+--opened-at "$REVIEW_ROUND_OPENED_AT"} ${REVIEW_ROUND_PART_FILES:+--part-files "$REVIEW_ROUND_PART_FILES"})
-  local -a common=(--seat gpt --ambiguous carry --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" --verdict "$verdict_file" "${ident[@]}" --writer "$writer" ${model:+--model "$model"} ${effort:+--effort "$effort"})
+  local -a common=(--seat gpt --ambiguous carry --ledger "$REVIEW_ROUND_LEDGER" --round "$REVIEW_ROUND_N" --part "${ROUND_PART:-1/1}" --verdict "$verdict_file" "${ident[@]}" --writer "$writer" ${model:+--model "$model"} ${effort:+--effort "$effort"} ${provider:+--provider "$provider"})
   # GPT 席審查期間受審 changeset 被改動＝verdict 不可信：任何記帳（含語意缺口路徑的一般 entry）之前先驗，exit 6。
   if ! (review_verify_integrity); then return 6; fi
   local gap

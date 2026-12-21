@@ -1040,6 +1040,14 @@ export const LINT_EXCEPTIONS: LintException[] = [
   },
   {
     repo: '<consumer-b>',
+    kind: 'rule',
+    target: 'typescript/no-unsafe-type-assertion',
+    reason:
+      '長期例外（2026-12-21 Charles 拍板，<consumer-b> W-2026-11-26-tsrs-type-aware-<consumer-b> H3）：type-aware（tsrs）實測 4011 筆（test/ 占大宗）、無 autofix，幾乎全是 strict:false 下以 `as` 收 JSON／unknown 的慣例收窄斷言；逐筆改 type guard 的收益低於維護成本，不再排收斂',
+    removeWhen: '<consumer-b> tsconfig 開 strict 時重新評估；在此之前不收斂',
+  },
+  {
+    repo: '<consumer-b>',
     kind: 'lint-ignore',
     target: 'codex',
     reason:

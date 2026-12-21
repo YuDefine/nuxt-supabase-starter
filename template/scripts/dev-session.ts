@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 🔒 LOCKED — managed by clade · Source: vendor/scripts/dev-session.ts · 改這裡無效，下次 propagate 會覆寫；請改 $CLADE_HOME/vendor/scripts/dev-session.ts
 /**
- * dev-session.ts — durable dev-server 單一入口（herdr tab + lease + 反累積）.
+ * dev-session.ts — durable dev-server 單一入口（hc terminal + lease + 反累積）.
  *
  * 為什麼存在（root cause）：
  *   agent（Claude Code）的 harness 會在 tool-call 生命週期結束時回收
@@ -11,14 +11,14 @@
  *   的 `spawn(detached:true)` 同樣會被回收。
  *
  *   唯一可靠的持久化 = 把 dev process 交給一個**獨立於 agent session 的常駐
- *   multiplexer daemon**（本倉唯一標準：herdr）。dev process 變成 herdr server 的
+ *   multiplexer daemon**（本倉唯一標準：hc terminal）。dev process 變成 hc core 的
  *   子孫、不在 agent 的 spawn tree 裡 → 跨 tool-call / 跨 session 存活。
  *
- *   **NEVER** 改回 tmux / zellij：本 fleet 的多工器唯一標準是 herdr
+ *   **NEVER** 改回 tmux / zellij：本 fleet 的多工器唯一標準是 hc（herdr 已退役）
  *   （見 rules/core/proactive-skills.dev-server-spawn.md § 多工器唯一標準）。
  *
  * 三層職責（本 script 是單一入口，收斂三者）：
- *   1. durability   → herdr 獨立 Tab（`tab create --label --cwd --no-focus` + `pane run`）
+ *   1. durability   → hc 背景 terminal（`hc run --bg --no-parent --name <session> --cwd`），名稱即 session 名
  *   2. ownership    → verification-lease（相容 dev-singleton.ts 的 /tmp/<id>-verification-lease.json schema v1）
  *   3. 反累積       → 一 consumer(-app) 一個 durable session（起前先查、有就 reuse）；
  *                     多 worktree 切換走 dev-router 不要 N 個 dev+tunnel；sweep 清死 session
@@ -38,13 +38,13 @@
  *   **還能回應 HTTP** 的 dev server 永遠不會被 agent 踢掉。
  *
  *   例外（卡住）：port LISTEN 但 HTTP 連續兩次短逾時都無狀態碼 → event loop 已死。
- *   關 herdr Tab 再重建（killSession），不是 --takeover，也不是叫 user Ctrl+C。
+ *   關 hc terminal 再重建（killSession），不是 --takeover，也不是叫 user Ctrl+C。
  *
  * 用法：
  *   node scripts/dev-session.ts [opts] -- <cmd...>   # 起/reuse durable dev session（= start）
  *   node scripts/dev-session.ts wait [opts] -- <cmd...>  # 排隊等 slot，取得後直接接手
  *   node scripts/dev-session.ts heartbeat [opts]     # 續租（heartbeatAt=now、expiresAt 往後推一個 TTL）
- *   node scripts/dev-session.ts release [opts]       # 主動釋放 lease（不動 herdr tab）
+ *   node scripts/dev-session.ts release [opts]       # 主動釋放 lease（不動 hc terminal）
  *   node scripts/dev-session.ts status [opts]        # 查 session + port + lease + 佇列
  *   node scripts/dev-session.ts stop [opts]          # 關掉 tab + 釋放 lease
  *   node scripts/dev-session.ts list                 # 列所有 dev-* session + health
@@ -70,11 +70,11 @@
  *   --no-lease               跳過 lease（純 durability + 反累積）
  *
  * 退出碼：0 成功（起 / reuse / status / stop / sweep）；1 lease 衝突 refuse / 啟動逾時 / 用法錯 /
- *         herdr server 不可用
+ *         hc 不可用
  *
  * 與 dev-singleton / dev-router 的關係：
  *   - dev-singleton.ts 是舊的「lease + spawn(detached)」wrapper —— spawn 層會被 reap，
- *     dev-session 取而代之（durability 靠 herdr，lease schema 相容）。
+ *     dev-session 取而代之（durability 靠 hc terminal，lease schema 相容）。
  *   - dev-router.ts 管「一個公開 port 後面多 worktree backend 切換」；dev-session 起的
  *     是「一 consumer 一個 durable backend」。多 worktree 驗收走 dev-router，不要對每個
  *     worktree 各起一個 dev-session（那就是反累積要防的）。
@@ -111,12 +111,19 @@ import {
   runWtEnvBootstrap,
   describeBackingServiceGap,
 } from './lib/wt-env-bootstrap-runner.ts'
+import { defaultHcClient } from './lib/hc-address.ts'
 import {
-  assertDefaultHerdrCaller,
-  taskName,
-  verifyVisibleIdentity,
-} from './herdr-visible-identity.ts'
-import { chooseDevWorkspace, labelBelongsToOtherRepo } from './lib/dev-workspace.ts'
+  formatHcError,
+  hcBinaryAbsent,
+  hcGet,
+  hcKill,
+  hcLs,
+  hcRead,
+  hcRm,
+  hcRun,
+  hcSend,
+  type HcTerminal,
+} from './lib/hc-backend.ts'
 import { confirmExit, listeningPortsOf, readProcTable, treeOf } from './lib/proc-tree.ts'
 import {
   applyIdleStates,
@@ -168,10 +175,6 @@ function err(s) {
 }
 
 function sh(cmd, args, { allowFail = true } = {}) {
-  if (cmd === 'herdr') {
-    assertDefaultHerdrCaller()
-    args = ['--session', 'default', ...args]
-  }
   try {
     return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   } catch (e) {
@@ -180,55 +183,14 @@ function sh(cmd, args, { allowFail = true } = {}) {
   }
 }
 
-/**
- * herdr CLI 走 unix socket 連常駐 server，**不要求 caller 自己在 Herdr 內**
- * （實測 2026-08-12：`env -u HERDR_ENV herdr tab list` exit 0）。所以這裡驗的是
- * 「server 在跑且 CLI 通得到」，不是 `HERDR_ENV=1`——後者會讓所有非 Herdr 終端
- * 起的 agent 失去 durable dev server 的能力，而它們其實用得了。
- */
-function herdrAvailable() {
-  return herdrJson(['tab', 'list']) !== null
-}
-
-/**
- * herdr 不可用時分辨**三種**成因，各自給不同訊息 —— 塌成同一句的代價已實測過一次
- * （2026-08-28：某個 systemd service 的 PATH 缺 ~/.local/bin，binary 明明裝著、
- * server 明明在跑，訊息卻把讀的人導向「herdr 掛了」）：
- *
- * 1. binary 不在**本行程**的 PATH → 附上實際 PATH。這是唯一能讓讀的人看出
- *    「是 service 環境問題、不是安裝問題」的資訊。
- * 2. binary 在、版本 / protocol 不相容 → 附 `herdr status` 的相容性段落。
- * 3. binary 在、server 連不上 → 維持原訊息（先 `herdr status`，再重跑）。
- */
-function herdrUnavailableReason() {
-  let probe
-  try {
-    probe = spawnSync('herdr', ['--version'], { encoding: 'utf8' })
-  } catch {
-    probe = { error: { code: 'ENOENT' } }
-  }
-  if (probe?.error?.code === 'ENOENT') {
-    // herdr 已退役（2026-12-02）：PATH 之外它的安裝位置也沒有 binary＝不是環境問題，是 herdr 已不存在，dev-session 沒有持久層可用。
-    if (!existsSync(join(homedir(), '.local', 'bin', 'herdr')))
-      return (
-        'herdr 已退役（binary 不存在，PATH 與 ~/.local/bin 都找不到）：dev-session 以 herdr 為持久層，目前沒有可用的持久層，不會啟動 dev server。\n' +
-        '改用 hc terminal 長駐啟動，或請主管確認 dev-session 的 hc 版本進度。'
-      )
-    return (
-      '`herdr` 不在本行程的 PATH（不是沒安裝 —— 呼叫端環境沒帶到它的安裝目錄，' +
-      '典型：systemd service 未設 Environment=PATH= 含 ~/.local/bin）。\n' +
-      `本行程 PATH=${process.env.PATH ?? '(未設)'}`
-    )
-  }
-  const status = sh('herdr', ['status'])
-  if (status && /compatible:\s*no/i.test(status)) {
-    const compat = status
-      .split('\n')
-      .filter((l) => /version|protocol|compatible/i.test(l))
-      .join('\n')
-    return `herdr client 與 server 版本 / protocol 不相容：\n${compat}\n先升級或重啟 herdr server 再重跑。`
-  }
-  return 'herdr server 連不上（server 沒在跑 / socket 不通）。dev-session 以 herdr 為持久層：先確認 `herdr status`，再重跑。'
+/** 持久層是 hc terminal；讀得到 `hc ls` 才算可用。回 null＝可用，否則是給人看的原因。 */
+function hcUnavailableReason() {
+  const listed = hcLs(defaultHcClient())
+  if (listed.ok !== false) return null
+  return (
+    `hc 不可用（${formatHcError(listed.error)}）：dev-session 以 hc terminal 為持久層，不會啟動 dev server。\n` +
+    `先確認 \`node ~/offline/clade/scripts/hc-pinned.ts ls\`；本行程 PATH=${process.env.PATH ?? '(未設)'}`
+  )
 }
 
 function sleep(ms) {
@@ -538,28 +500,70 @@ function resolveConsumerId(o, meta) {
 }
 
 /**
- * 這次要起的 dev server 屬於哪些 repo 路徑（用來比對 herdr pane 的 cwd）。
+ * session 原名 → hc terminal 名（hc `--name` 只收 1–32 個 [a-z0-9_-]）。
  *
- * 回 main worktree root 與當前 toplevel 兩者：從 linked worktree 起 dev server 時，
- * consumer 的 workspace 裡放的多半是 main worktree 的 pane，只比對其中一邊會漏。
+ * 名字本身合法且無損就原樣用；有字元被替換、含 `--`、或超長就截斷＋接原名 sha1 前 6 碼，
+ * 讓不同原名不會撞同一個 terminal。輸出的 hash 名 NEVER 再餵回本函式（會被當成有損再 hash 一次）：
+ * 要重現同一個名字，帶使用者原本的 --session／--app（見 sessionSourceOf）。
  */
-function resolveRepoRoots(o) {
-  const roots = []
-  const mainRoot = mainCheckoutRoot(o.cwd)
-  if (mainRoot) roots.push(mainRoot)
-  const top = sh('git', ['-C', o.cwd, 'rev-parse', '--show-toplevel'])
-  if (top) roots.push(top)
-  if (!roots.length) roots.push(o.cwd)
-  return [...new Set(roots)]
+export function hcTerminalName(raw) {
+  const text = String(raw)
+  const clean =
+    text
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9_-]+/g, '-')
+      .replaceAll(/^-+|-+$/g, '') || 'dev'
+  // 只大小寫不同不算有損（consumerId 大寫是常態）；有字元被替換／修剪（'Preview.Site'）就接原名 hash，
+  // 否則 `Preview.Site` 與已存在的合法名 `preview-site` 撞同一個 terminal（stop 會關錯那個）（F-08b9060966）。
+  const lossy = clean !== text.toLowerCase() || clean.includes('--')
+  if (clean.length <= 32 && !lossy) return clean
+  const tail = createHash('sha1').update(text).digest('hex').slice(0, 6)
+  const base = clean.replaceAll(/-{2,}/g, '-').slice(0, 24).replaceAll(/-+$/g, '')
+  return `${base}--${tail}`
+}
+
+/** 印給人複製的 stop 指令旗標：帶使用者原本給的 --session／--app，由 stop 重新推出同一個名字（直接帶已正規化的 hash 名會被再 hash 一次）。 */
+export function stopFlagsOf(o) {
+  // 值一律 shell 引用（'Preview Site'）；決定目標名的 consumer-meta 與 port 也帶，否則裸 stop 會查預設名的 terminal（F-3c3fc9cf2f）。
+  const q = shellWord
+  let flags = ''
+  if (o.session) flags += ` --session ${q(o.session)}`
+  else if (o.app) flags += ` --app ${q(o.app)}`
+  if (o.cwd && o.cwd !== process.cwd()) flags += ` --cwd ${q(o.cwd)}`
+  if (o.consumerMeta) flags += ` --consumer-meta ${q(o.consumerMeta)}`
+  // 啟動時 port 只在被啟動的指令 argv（`-- pnpm dev --port 3001`）裡：stop 沒有那段 argv，要明帶 --port
+  const port = o.port || resolvePort({ cmd: o.cmd }, null)
+  if (port) flags += ` --port ${q(port)}`
+  return flags
+}
+
+/** 單引號 shell 引用（印給人複製、或寫進 restart 指令的值）。 */
+function shellWord(v) {
+  return `'${String(v).replaceAll("'", "'\\''")}'`
+}
+
+/**
+ * 已正規化的 terminal 名 → 能讓 resolveSessionName 重推出同一個名字的原名。
+ * 把 hash 名直接帶回 --session 會被 hcTerminalName 當成有損名再 hash 一次（變成另一個 terminal），
+ * 所以 restart 指令 MUST 帶原名：--session 的值，或 --app／port 推出的 `dev-<consumer>…`。
+ */
+export function sessionSourceFor(o, consumerId, sessionName, port) {
+  if (o.session) return o.session
+  const candidates = [
+    ...(o.app ? [`dev-${consumerId}-${o.app}`] : []),
+    `dev-${consumerId}`,
+    ...(port ? [`dev-${consumerId}-${port}`] : []),
+  ]
+  return candidates.find((c) => hcTerminalName(c) === sessionName) ?? sessionName
 }
 
 export function resolveSessionName(o, consumerId, port = null, primaryPort = null) {
-  if (o.session) return o.session
-  if (o.app) return `dev-${consumerId}-${o.app}`
+  if (o.session) return hcTerminalName(o.session)
+  if (o.app) return hcTerminalName(`dev-${consumerId}-${o.app}`)
   // port 分名與 leaseId 同規則：primary（或未知）維持舊名，非 primary 才加後綴。
   // 無條件加後綴會讓既有的 `dev-<consumer>` session 變孤兒。
-  if (!port || !primaryPort || port === primaryPort) return `dev-${consumerId}`
-  return `dev-${consumerId}-${port}`
+  if (!port || !primaryPort || port === primaryPort) return hcTerminalName(`dev-${consumerId}`)
+  return hcTerminalName(`dev-${consumerId}-${port}`)
 }
 
 // 從 cmd argv 找 `--port N`；或從 consumer-meta dev.ports 推
@@ -601,7 +605,7 @@ function portPid(port) {
 
 /**
  * LISTEN ≠ 可服務。nuxi event loop 卡住時 port 仍 LISTEN、pid 仍活，
- * 但 HTTP 拿不到狀態碼（curl 印 000 / 逾時）。恢復路徑是關 herdr Tab 重建。
+ * 但 HTTP 拿不到狀態碼（curl 印 000 / 逾時）。恢復路徑是關 hc terminal 重建。
  *
  * curl 不在 PATH 時 fail-open（當成活著），避免沒探針就拆掉健康 Tab。
  */
@@ -648,10 +652,11 @@ function listeningPortsFor(pids) {
   return raw ? listeningPortsOf(raw, pids) : []
 }
 
-/** pane shell 的程序樹；問不到 herdr 或讀不到 /proc 回 null。 */
+/** pane shell 的程序樹；問不到 hc 或讀不到 /proc 回 null。 */
 function paneTreePids(paneId) {
-  const info = herdrJson(['pane', 'process-info', '--pane', paneId])?.result?.process_info
-  return typeof info?.shell_pid === 'number' ? treeOf(info.shell_pid, readProcTable()) : null
+  const got = hcGet(defaultHcClient(), paneId)
+  const pid = got.ok ? got.terminal.foregroundPid : undefined
+  return typeof pid === 'number' ? treeOf(pid, readProcTable()) : null
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -958,199 +963,139 @@ export async function killStrayListeners(ownPids, requestedPort) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// herdr tab primitives
+// hc terminal primitives
 //
-// 一個 durable dev session = 一個 herdr Tab，session 名記在 **pane 的 label**。
-// tab_id / pane_id 由 herdr 指派、跨 process 呼叫（stop / sweep / status）拿不到，
-// 一律用 label 反查現況。
-//
-// **identity 用 pane.label，不用 tab label**（2026-08-12 實測）：`tab create --label`
-// 給的名字會被 pane 的第一次 terminal title 更新蓋掉——shell 依 cwd 設 title，於是
-// `dev-probe` 在 dev 起來前就變成了 `tmp`，findSession 從此找不到自己剛建的 session。
-// `pane rename` / `tab rename` 寫的是獨立於 title 的 label 欄，明確設定後不再被覆寫，
-// 所以 createBackgroundTab **MUST** 在 create 之後補一次 rename。
+// 一個 durable dev session = 一個 hc 背景 terminal，session 名就是 terminal 的 `--name`
+// （同時記在 `dev_session` label）。address（tN）由 hc 指派、跨 process 呼叫
+// （stop / sweep / status）拿不到也不穩定，一律用名字反查現況。
 // ─────────────────────────────────────────────────────────────────────────
 
-/** 跑一個回 JSON 的 herdr 指令；非 0 或非 JSON 一律 null（caller 自行 fail-open / 報錯）。 */
-function herdrJson(args) {
-  const raw = sh('herdr', args)
-  if (!raw) return null
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return null
-  }
-}
-
 /**
- * `herdr pane run` 的介面是 **command 字串**（`herdr pane run <PANE_ID> <COMMAND>...`），
- * 不是 argv 陣列——直接把 argv 用空白接起來會讓含空白 / 引號的參數在 pane 的 shell 內
- * 被重新斷詞。逐個 single-quote 才能保證 pane 內看到的 argv 與 caller 給的一致。
+ * 把 argv 逐個 single-quote 接成一條 shell 指令字串：含空白 / 引號的參數丟進 terminal 的 shell
+ * 時才不會被重新斷詞，shell 內看到的 argv 與 caller 給的一致。
  */
 function shellQuote(argv) {
   return argv.map((a) => `'${String(a).replaceAll("'", `'\\''`)}'`).join(' ')
 }
 
-// 回傳 [{ name, tabId, paneId, workspaceId }]（name = pane label）
-function listHerdrTabs() {
-  const panes = herdrJson(['pane', 'list'])?.result?.panes
-  if (!Array.isArray(panes)) return []
-  return panes
-    .filter((p) => typeof p?.label === 'string' && p.label)
-    .map((p) => ({
-      name: taskName(p.label),
-      tabId: p.tab_id,
-      paneId: p.pane_id,
-      workspaceId: p.workspace_id,
-    }))
-}
+const asSession = (t: HcTerminal) => ({ name: t.name ?? '', tabId: t.address, paneId: t.address })
 
-function listDevTabs() {
-  return listHerdrTabs().filter((t) => t.name.startsWith('dev-'))
+/** 清單讀不到的原因（給人看）。 */
+function hcListFailure(error) {
+  return `hc ls 讀不到（${formatHcError(error)}）`
 }
 
 /**
- * herdr 沒有 zellij 的 EXITED session 概念：Tab 在就是在。「裡面的 dev 是否還活著」
- * 由 caller 用 port + lease 的 devServer.pid 判定（見 cmdLaunch），或用
- * devProcessAlive() 直接問 herdr 前景程序。
+ * 讀 hc 的 live terminal 清單。hc 沒有 zellij 的 EXITED session 概念：terminal 在（state live）就是在，
+ * 「裡面的 dev 是否還活著」由 caller 用 port + lease 的 devServer.pid 判定（見 cmdLaunch），
+ * 或用 devProcessAlive() 直接問 hc 前景程序。讀不到回 { error }，NEVER 當成沒有 terminal。
  */
+function readLiveTerminals():
+  | { terminals: HcTerminal[] }
+  | { error: Parameters<typeof formatHcError>[0] } {
+  const listed = hcLs(defaultHcClient())
+  if (listed.ok === false) {
+    // 呼叫者在 hc terminal 裡（HC_TERMINAL_ID）或明示 CLADE_HC_MERGE=1＝hc 一定有人用：連「找不到 hc」都是讀不到，
+    // 不能當成沒有 terminal 而釋放租約（F-2f9c5ef6e2；同 hcMergeStrict 的保守版，不 import shim 以免擴大 consumer 投影閉包）。
+    const hcInUse =
+      process.env.CLADE_HC_MERGE === '1' || Boolean(process.env.HC_TERMINAL_ID?.trim())
+    return listed.error.kind === 'spawn_failed' &&
+      listed.error.spawnErrorCode === 'ENOENT' &&
+      hcBinaryAbsent() &&
+      !hcInUse
+      ? { terminals: [] }
+      : { error: listed.error }
+  }
+  return {
+    terminals: listed.terminals.filter(
+      (t) => !t.address.includes('/') && (!t.state || t.state === 'live'),
+    ),
+  }
+}
+
+/** 本機 live 的 `dev-*` terminal（list／sweep 的管理範圍）。讀失敗回 null（呼叫端自己決定 fail-open 或中止）。 */
+function readDevTabs() {
+  const live = readLiveTerminals()
+  if ('error' in live) return null
+  return live.terminals.filter((t) => t.name?.startsWith('dev-')).map(asSession)
+}
+
+/** 以 session 名找 live hc terminal：{ session } 找不到為 null；讀不到清單回 { error }（兩者 NEVER 混為一談）。 */
+function lookupSession(name): { session: ReturnType<typeof asSession> | null } | { error: string } {
+  const live = readLiveTerminals()
+  if ('error' in live) return { error: hcListFailure(live.error) }
+  const t = live.terminals.find((tab) => tab.name === name)
+  return { session: t ? asSession(t) : null }
+}
+
+/** 找不到與讀不到都回 null（start／status／writeLease 的容錯讀法）；要區分兩者的 caller 用 lookupSession。 */
 export function findSession(name) {
-  return listHerdrTabs().find((t) => t.name === name) || null
+  const found = lookupSession(name)
+  return 'session' in found ? found.session : null
 }
 
-/**
- * 前景還有沒有 dev 在跑。前景 process group == shell 本身 = 命令已結束、只剩 prompt，
- * 那個 Tab 就是殘骸（等同舊的 EXITED）。查不到資訊時回 true——**NEVER** 讓一個
- * 判不出來的 Tab 被 sweep 當成死的殺掉。
- */
+/** terminal 內的 dev 前景程序是否還活著：問 hc 該 terminal 的狀態；沒有 paneId 或讀不到（非 not_found）時保守回 true。 */
 function devProcessAlive(paneId) {
   if (!paneId) return true
-  const info = herdrJson(['pane', 'process-info', '--pane', paneId])?.result?.process_info
-  if (!info) return true
-  const fg = info.foreground_process_group_id
-  const shell = info.shell_pid
-  if (typeof fg !== 'number' || typeof shell !== 'number') return true
-  return fg !== shell
+  const got = hcGet(defaultHcClient(), paneId)
+  if (got.ok === false) return got.error.kind !== 'not_found'
+  if (got.terminal.state && got.terminal.state !== 'live') return false
+  return got.terminal.harness !== 'dead'
 }
 
-/**
- * 這個 cwd 所在 repo 的主 checkout 名（＝派工端 `repoWorkspaceLabel` 給 workspace 的名）；
- * 不在 git 樹內回 null。`git worktree list` 第一行是 main checkout，linked worktree 也
- * 認回同一個 repo 名。
- */
-function repoLabelOf(path, memo) {
-  if (memo.has(path)) return memo.get(path)
-  let label = null
-  try {
-    const listing = execFileSync('git', ['-C', path, 'worktree', 'list', '--porcelain'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    const mainCheckout = /^worktree (.+)$/mu.exec(listing)?.[1]
-    if (mainCheckout) label = basename(mainCheckout.trim())
-  } catch {
-    label = null
-  }
-  memo.set(path, label)
-  return label
-}
-
-/**
- * 這台 dev server 的 Tab 該落在哪個 workspace；null = 沒有夠格的既有 workspace。
- *
- * herdr 的清單取不到時一律回 null（caller 會退回「建新 workspace」而非硬塞進當前
- * workspace）——猜錯歸屬正是本函式要修的病。
- *
- * workspace 層排除與派工端同規則：label 可證明屬於別的 repo（它有 pane 坐在那個 repo
- * 裡、且 label 等於那個 repo 的主 checkout 名）的 workspace 不算候選——即使它誤放著
- * 一個 cwd 落在本 repo 的 pane。使用者自訂、對不上任何 repo 的 label 不在此列。
- */
-function resolveDevWorkspaceId(consumerId, repoRoots) {
-  const workspaces = herdrJson(['workspace', 'list'])?.result?.workspaces
-  if (!Array.isArray(workspaces)) return null
-  const panes = herdrJson(['pane', 'list'])?.result?.panes
-  const memo = new Map()
-  const roots = repoRoots.filter(Boolean)
-  return chooseDevWorkspace({
-    workspaces,
-    panes: Array.isArray(panes) ? panes : [],
-    consumerId,
-    repoRoots,
-    excludeWorkspace: (workspace, ownPanes) =>
-      labelBelongsToOtherRepo(workspace, ownPanes, {
-        roots,
-        wantedLabels: [consumerId],
-        repoLabelOf: (path) => repoLabelOf(path, memo),
-      }),
-  }).workspaceId
-}
-
-/**
- * 起一個 background Tab（不搶焦點），回 { tabId, paneId }。
- * 已存在同 label 的 Tab 時直接回它的 id，維持 zellij `attach --create-background`
- * 的 idempotent 語意。
- *
- * **MUST 顯式指定 workspace**：不帶 `--workspace` 時 herdr 把 Tab 建在當下 focused
- * workspace，而 agent 幾乎都從別的 repo（典型：clade）的 session 起 consumer 的 dev
- * server，於是每台 dev server 都堆在那個 repo 的 space 裡。`--cwd` 只管 shell 的工作
- * 目錄，對 Tab 歸屬零影響（2026-08-12 實證）。找不到該 consumer 的 workspace 就**建
- * 一個**，NEVER 退回不帶 `--workspace` 的寫法。
- */
+/** 起一個 background terminal（互動 shell），回 { tabId, paneId }；已存在同名的直接沿用。 */
 export function createBackgroundTab(name, cwd, ownership) {
-  const existing = findSession(name)
-  if (existing) return { tabId: existing.tabId, paneId: existing.paneId }
-
-  const consumerId = ownership?.consumerId || name.replace(/^dev-/, '')
-  const workspaceId = resolveDevWorkspaceId(consumerId, ownership?.repoRoots || [cwd])
-
-  let res
-  if (workspaceId) {
-    res = herdrJson([
-      'tab',
-      'create',
-      '--workspace',
-      workspaceId,
-      '--cwd',
-      cwd,
-      '--label',
-      name,
-      '--no-focus',
-    ])?.result
-  } else {
-    // 建新 workspace 會連 Tab + root pane 一起建出來，回應形狀與 `tab create` 相同
-    // （多一層 result.workspace）。
-    out(`  找不到 ${consumerId} 的 herdr workspace → 新建一個（label: ${consumerId}）`)
-    res = herdrJson([
-      'workspace',
-      'create',
-      '--cwd',
-      cwd,
-      '--label',
-      consumerId,
-      '--no-focus',
-    ])?.result
+  // 清單讀不到 ≠ 不存在：照常 run 會疊出同名第二個 terminal。讀不到就不建，回 null 讓 caller 中止。
+  const found = lookupSession(name)
+  if ('error' in found) {
+    err(`  ${found.error}，無法確認 ${name} 是否已存在，不建立新 terminal`)
+    return null
   }
-  const tabId = res?.tab?.tab_id
-  const paneId = res?.root_pane?.pane_id
-  if (!tabId || !paneId) return null
-
-  // create 的 --label 撐不過第一次 title 更新（見本區塊開頭）。rename 才是 identity 的落點：
-  // pane 的給 findSession 用，tab 的給人在 UI 上認。
-  verifyVisibleIdentity(herdrJson, { paneId, tabId, label: name, cwd, nameTab: true })
-  return { tabId, paneId }
+  const existing = found.session
+  if (existing) return { tabId: existing.tabId, paneId: existing.paneId }
+  const run = hcRun(defaultHcClient(), {
+    name,
+    labels: { dev_session: name, consumer: ownership?.consumerId || name.replace(/^dev-/, '') },
+    cwd,
+  })
+  if (run.ok === false) {
+    err(`  ${formatHcError(run.error)}`)
+    return null
+  }
+  return { tabId: run.terminal.address, paneId: run.terminal.address }
 }
 
 /** Tab 建立時已帶 --cwd，這裡不再 cd。 */
 function runInTab(paneId, cmdArgv) {
-  return sh('herdr', ['pane', 'run', paneId, shellQuote(cmdArgv)], { allowFail: false })
+  // send-guard-exempt: 對本行程剛建的 dev shell 打啟動指令，不是送 agent prompt
+  const sent = hcSend(defaultHcClient(), paneId, shellQuote(cmdArgv))
+  if (sent.ok === false) throw new Error(formatHcError(sent))
 }
 
-/** 關掉 Tab 連同裡面的 process（實測：Tab 一關，dev 的 port 立即 dead）。回傳是否真的關了 Tab。 */
-function killSession(name) {
-  const t = findSession(name)
-  if (!t) return false
-  sh('herdr', ['tab', 'close', t.tabId])
+/**
+ * 關掉一個已定位的 terminal 連同裡面的 process。`hc kill` 失敗 throw（terminal 與 dev 都還在，什麼都還沒破壞）；
+ * kill 成功才回 true。kill 之後 `hc rm` 失敗不翻盤（程序已終止、不再是 live），但 NEVER 靜默：stderr 留一行。
+ */
+function closeTerminal(t: { name: string; paneId: string }) {
+  const client = defaultHcClient()
+  const killed = hcKill(client, t.paneId)
+  if (killed.ok === false)
+    throw new Error(`hc kill ${t.name}（${t.paneId}）失敗，terminal 仍在：${formatHcError(killed)}`)
+  const removed = hcRm(client, t.paneId)
+  if (removed.ok === false)
+    err(`  ⚠ ${t.name}（${t.paneId}）已終止，但 hc rm 失敗：${formatHcError(removed)}`)
   return true
+}
+
+/**
+ * 依名字關 terminal。回傳是否真的關了（找不到＝false）；hc 讀不到、或 kill 失敗時 throw
+ *（兩者都發生在任何破壞之前或沒有生效，caller 不得當成「已關」）。
+ */
+function killSession(name) {
+  const found = lookupSession(name)
+  if ('error' in found) throw new Error(`${found.error}，沒有關閉 ${name}`)
+  if (!found.session) return false
+  return closeTerminal({ name, paneId: found.session.paneId })
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1249,7 +1194,7 @@ function recordRuntimeEntry(o, consumerId, sessionName, port, lease) {
         kind: lease.holder.kind === 'human' ? 'human' : 'agent',
       },
       lease: { expiresAt: lease.expiresAt, heartbeatAt: lease.heartbeatAt },
-      restart: `node scripts/dev-session.ts start --session ${sessionName} --port ${port} --cwd ${canonicalCwd(o.cwd)}`,
+      restart: `node scripts/dev-session.ts start --session ${shellWord(sessionSourceFor(o, consumerId, sessionName, port))} --port ${port} --cwd ${canonicalCwd(o.cwd)}`,
     })
   } catch {
     /* fail-open */
@@ -1285,9 +1230,9 @@ function writeLease(o, consumerId, sessionName, port, id) {
         url: port ? `http://127.0.0.1:${port}` : null,
       },
       // tabId / paneId 純供除錯與 log 追查。**NEVER** 拿它們當 identity 反查現況：
-      // herdr 重建 Tab 後 id 會換，label（= name）才是穩定的 session 名。
+      // hc 重建 terminal 後 address 會換，name 才是穩定的 session 名。
       devSession: {
-        multiplexer: 'herdr',
+        multiplexer: 'hc',
         name: sessionName,
         tabId: tab?.tabId ?? null,
         paneId: tab?.paneId ?? null,
@@ -1491,8 +1436,15 @@ function enforceLeaseOrExit(o, meta, consumerId, lid) {
 export function preflightBackingService(o) {
   // `status` 與 `ensure` 都走 shim 的 resolveTarget：樹自己的 shim 認不得分支名（E_BRANCH_SLUG）時
   // 兩者同樣失敗，所以 probe 與補建後的重 probe 都要帶同一個 fallback，否則 preflight 在補建前就退出。
+  // linked worktree 在非標準 branch（例 `--checkout clade-sync`）時，兩份 shim 都會回 E_BRANCH_SLUG，
+  // 才退回 `--slug <basename>`（與 wt-helper add --checkout 同一份退路）——但只限 wt-helper 管的樹，見
+  // `wtHelperManagedBranchTree`。
   const slugFallbackRoot = mainCheckoutRoot(o.cwd)
-  const probe = probeBackingService(o.cwd, { slugFallbackRoot })
+  const basenameFallback = wtHelperManagedBranchTree(o.cwd, slugFallbackRoot)
+  const probe = probeBackingService(o.cwd, {
+    slugFallbackRoot,
+    slugFromBasename: basenameFallback,
+  })
   if (!probe.applicable) return
   if (probe.state === 'ready') return
 
@@ -1503,13 +1455,19 @@ export function preflightBackingService(o) {
   try {
     // 樹自己的 shim 先跑；認不得自己的分支名（E_BRANCH_SLUG，如 base 早於 slug 支援的
     // cloud/* 分支）才改用主 checkout 的 shim 重跑一次 —— 同 wt-helper add / batch bootstrap。
-    runWtEnvBootstrap(o.cwd, 'ensure', { slugFallbackRoot })
+    // 若 probe 本身是靠 slugFromBasename 退路才識別的，ensure 也帶同一個退路。
+    runWtEnvBootstrap(o.cwd, 'ensure', {
+      slugFallbackRoot,
+      slugFromBasename: probe.slugFromBasename === true,
+    })
   } catch (e) {
     ensureErr = (e as Error)?.message ?? String(e)
   }
 
   // ensure 的 exit 0 只代表「指令沒失敗」，不代表 service 真的起來了 —— 重新 probe 才算驗證。
-  const after = ensureErr ? probe : probeBackingService(o.cwd, { slugFallbackRoot })
+  const after = ensureErr
+    ? probe
+    : probeBackingService(o.cwd, { slugFallbackRoot, slugFromBasename: basenameFallback })
   if (!ensureErr && after.applicable && after.state === 'ready') {
     out(
       `✓ backing service 已補建：${after.dbName ?? svc}${after.port ? ` (port ${after.port})` : ''}`,
@@ -1520,9 +1478,30 @@ export function preflightBackingService(o) {
   const gapMsg = describeBackingServiceGap(
     after.applicable ? after : probe,
     ensureErr ?? `補建後 state 仍為 ${after.state}`,
+    o.cwd,
   )
   err(gapMsg)
   process.exit(1)
+}
+
+/**
+ * basename slug 退路只給「wt-helper 開、會被 `wt-helper cleanup` 收」且站在 branch 上的 linked worktree：
+ * 路徑是 `<main>-wt/<slug>`（wt-helper add 的固定落點）或樹裡有 `WORKTREE-BRIEF.md`，且 HEAD 不是 detached。
+ *
+ * 為什麼不能所有 linked worktree 都給：runner 的 `slugFromBasename` 只給呼叫端確知是使用者指名的既有 branch。
+ * 手動 `git worktree add` 到別處、Claude Code 的 worktree、detached 的 review 樹是用 `git worktree remove`／
+ * ExitWorktree 收的，`destroy` 不會跑；替它們建 clone DB＋PostgREST sidecar 會洩漏、吃滿 admission 上限
+ * （CDB-374 同型），ensure 失敗還會把原本照跑的 dev start 擋成 exit 1。這些樹維持 probe applicable:false。
+ */
+function wtHelperManagedBranchTree(cwd: string, mainRoot: string | undefined): boolean {
+  if (!mainRoot) return false
+  const tree = resolve(cwd)
+  const mainTree = resolve(mainRoot)
+  if (tree === mainTree) return false
+  const underWtDir = resolve(tree, '..') === resolve(mainTree, '..', `${basename(mainTree)}-wt`)
+  if (!underWtDir && !existsSync(join(tree, 'WORKTREE-BRIEF.md'))) return false
+  // detached HEAD：symbolic-ref 失敗回 null
+  return Boolean(sh('git', ['-C', tree, 'symbolic-ref', '-q', 'HEAD']))
 }
 
 /**
@@ -1557,6 +1536,22 @@ function reportMaxResident(gate) {
 }
 
 /**
+ * sweep 結果裡真的騰出格子的那幾份：只算 action 是 `reaped`／`reaped:*` 的過期租約。
+ * `failed:`（claim 已還原）、`failed-after-kill:`（claim 留待下次）、`skipped:lease-changed`、`would-reap` 都沒放掉格子，
+ * NEVER 算進「已回收 N 份」。
+ */
+export function reclaimedLeases<T extends { reason?: unknown; action?: unknown }>(
+  results: T[],
+): T[] {
+  return results.filter(
+    (r) =>
+      r.reason === 'expired' &&
+      typeof r.action === 'string' &&
+      (r.action === 'reaped' || r.action.startsWith('reaped:')),
+  )
+}
+
+/**
  * 主機並行上限（spec C1／C2）：滿額 → 先收 TTL 已過的 agent 租約（沿用 sweep 的 `reapExpiredLeases`），
  * 收完重數；仍滿回傳 verdict，caller 排隊或 exit 1。只約束 agent claim：人類無界（放行可超額）、`--no-lease` 自負。
  * **NEVER** 在這裡停 `human`／`unleased`／存活中的 agent。
@@ -1576,7 +1571,7 @@ async function hostCapGate(o, meta) {
   }
   let verdict = judge()
   if (verdict.action === 'reclaim') {
-    const reaped = reapExpiredLeases().filter((r) => r.reason === 'expired')
+    const reaped = reclaimedLeases(reapExpiredLeases())
     if (reaped.length) {
       out(`[hostCap] 已回收 ${reaped.length} 份 TTL 已過的 agent 租約，騰出格子`)
       // 等被收的 dev 真的放掉 port 再數（kill 是非同步的）
@@ -1642,9 +1637,9 @@ async function runLaunch(o, meta, port) {
     err(msg)
     process.exit(1)
   }
-  if (!herdrAvailable()) {
-    const msg = herdrUnavailableReason()
-    for (const line of msg.split('\n')) err(line)
+  const unavailable = hcUnavailableReason()
+  if (unavailable) {
+    for (const line of unavailable.split('\n')) err(line)
     err('  **NEVER** 退回 `run_in_background` / setsid / nohup —— 那些一律會被 harness reap。')
     process.exit(1)
   }
@@ -1663,8 +1658,13 @@ async function runLaunch(o, meta, port) {
   //    重建路徑，等於放過最常見的那一種缺席。
   preflightBackingService(o)
 
-  // 1) 反累積：起前先查 existing session
-  const existing = findSession(sessionName)
+  // 1) 反累積：起前先查 existing session。清單讀不到 ≠ 沒有：不能當成「沒有」去疊第二個 terminal。
+  const existingLookup = lookupSession(sessionName)
+  if ('error' in existingLookup) {
+    err(`✗ ${existingLookup.error}：無法確認 session ${sessionName} 是否已存在，不啟動`)
+    process.exit(1)
+  }
+  const existing = existingLookup.session
   if (existing) {
     // 「有人在聽 port」不等於「聽的是我們這個 session 的 dev」。Tab 還在、
     // 但裡面的 dev 已死、port 隨即被別的程序接手時，只驗 portListening 會走進 reuse 分支
@@ -1688,7 +1688,7 @@ async function runLaunch(o, meta, port) {
       err(`  不 reuse（會在外來程序上收 evidence），改重建`)
     } else if (stuck) {
       err(
-        `session ${sessionName} 存在、port ${port} LISTENING，但 HTTP 無回應 → event loop 卡住，關 Tab 重建`,
+        `session ${sessionName} 存在、port ${port} LISTENING，但 HTTP 無回應 → event loop 卡住，關 terminal 重建`,
       )
       err(`  LISTEN ≠ 可服務。這不是對健康人類租約的 --takeover。`)
     } else if (!port || listening) {
@@ -1721,8 +1721,8 @@ async function runLaunch(o, meta, port) {
           err(`  ⚠ 無 lease 紀錄，無法確認此 session 服務哪個 working tree。`)
           err(`    收 evidence 前請自行驗：ls -l /proc/<dev-pid>/cwd`)
         }
-        out(`  看畫面：herdr tab focus ${existing.tabId}`)
-        out(`  停止：  node scripts/dev-session.ts stop --session ${sessionName}`)
+        out(`  看畫面：hc attach ${existing.tabId}`)
+        out(`  停止：  node scripts/dev-session.ts stop${stopFlagsOf(o)}`)
         return
       }
     }
@@ -1773,25 +1773,24 @@ async function runLaunch(o, meta, port) {
     } else {
       err(`[dev-session] port ${port} 已被非本 session 的程序占用（PID ${squatter}）`)
       err(`  不自動回收：${verdict.why}`)
-      err(`  同名 herdr Tab（${sessionName}）不存在，因此這不是可 reuse 的 durable session。`)
+      err(`  同名 hc terminal（${sessionName}）不存在，因此這不是可 reuse 的 durable session。`)
       err(`  先確認該程序是什麼，再擇一處理：`)
-      err(`    - 若是舊的 dev server：node scripts/dev-session.ts stop --session ${sessionName}`)
+      err(`    - 若是舊的 dev server：node scripts/dev-session.ts stop${stopFlagsOf(o)}`)
       err(`    - 若是別的服務：換 port（--port <n>）或自行停掉該程序`)
       process.exit(1)
     }
   }
 
-  // 3) 起 background Tab（不搶焦點）+ 把 dev 命令丟進它的 pane
-  out(`▶ 起 durable dev session（herdr Tab）：${sessionName}`)
+  // 3) 起 background terminal + 把 dev 命令送進它的 shell
+  out(`▶ 起 durable dev session（hc terminal）：${sessionName}`)
   out(`  cmd: ${o.cmd.join(' ')}`)
   out(`  cwd: ${o.cwd}`)
-  const tab = createBackgroundTab(sessionName, o.cwd, {
-    consumerId,
-    repoRoots: resolveRepoRoots(o),
-  })
+  const tab = createBackgroundTab(sessionName, o.cwd, { consumerId })
   if (!tab) {
-    err(`[dev-session] herdr Tab 建立失敗（${sessionName}）—— 沒有拿到 tab_id / pane_id`)
-    err(`  先確認 \`herdr status\`，再重跑。**NEVER** 退回 run_in_background。`)
+    err(`[dev-session] hc terminal 建立失敗（${sessionName}）`)
+    err(
+      `  先確認 \`node ~/offline/clade/scripts/hc-pinned.ts ls\`，再重跑。**NEVER** 退回 run_in_background。`,
+    )
     process.exit(1)
   }
   // HMR port 由入口指定（port+10000，不共用 24678）；預設只聽 127.0.0.1（不聽 *），consumer 已宣告 host 則不蓋；
@@ -1800,8 +1799,8 @@ async function runLaunch(o, meta, port) {
 
   // 4) 等 port ready（若 port 已知）
   if (!port) {
-    out(`✓ 已丟進 herdr Tab ${sessionName}（port 未知，無法輪詢）`)
-    out(`  看畫面：herdr tab focus ${tab.tabId}`)
+    out(`✓ 已丟進 hc terminal ${sessionName}（port 未知，無法輪詢）`)
+    out(`  看畫面：hc attach ${tab.tabId}`)
     return
   }
   const start = Date.now()
@@ -1820,10 +1819,10 @@ async function runLaunch(o, meta, port) {
         }
       }
       out(
-        `✓ durable dev ready：${urlHint}（session ${sessionName}，掛在 herdr server 不會被 harness reap）`,
+        `✓ durable dev ready：${urlHint}（session ${sessionName}，掛在 hc terminal 不會被 harness reap）`,
       )
-      out(`  看畫面：herdr tab focus ${tab.tabId}`)
-      out(`  停止：  node scripts/dev-session.ts stop --session ${sessionName}`)
+      out(`  看畫面：hc attach ${tab.tabId}`)
+      out(`  停止：  node scripts/dev-session.ts stop${stopFlagsOf(o)}`)
       return
     }
     // 請求 A、聽到 B：上游靜默換 port 了。**殺掉再 fail** —— 留著它就是留下一個佔著
@@ -1837,22 +1836,23 @@ async function runLaunch(o, meta, port) {
       for (const k of killed) err(`  已殺掉綁錯號碼的 listener：port ${k.port}（PID ${k.pid}）`)
       for (const sp of spared) err(`  保留 port ${sp.port}（PID ${sp.pid}）：${sp.why}`)
       err(`  真因通常是請求的 ${port} 當時被別人佔著。session ${sessionName} 保留供檢查：`)
-      err(`  herdr tab focus ${tab.tabId}（看 dev 卡在哪）`)
+      err(`  hc attach ${tab.tabId}（看 dev 卡在哪）`)
       process.exit(1)
     }
     // dev 已退出（postinstall 失敗等）就把 pane 尾巴當錯誤印出來，不等到逾時。
     const exit = confirmExit(shellSince, devProcessAlive(tab.paneId), Date.now(), EXIT_CONFIRM_MS)
     shellSince = exit.since
     if (exit.exited) {
-      err(`⚠ dev 在 port ${port} ready 前就退出了。pane 最後 30 行：`)
-      const tail = sh('herdr', ['pane', 'read', tab.paneId, '--source', 'recent', '--lines', '30'])
-      for (const line of (tail || '（讀不到 pane 內容）').split('\n')) err(`  | ${line}`)
-      err(`  session ${sessionName} 保留供檢查：herdr tab focus ${tab.tabId}`)
+      err(`⚠ dev 在 port ${port} ready 前就退出了。terminal 最後 30 行：`)
+      const screen = hcRead(defaultHcClient(), tab.paneId, 30)
+      const tail = screen.ok ? screen.text.trimEnd() : ''
+      for (const line of (tail || '（讀不到 terminal 內容）').split('\n')) err(`  | ${line}`)
+      err(`  session ${sessionName} 保留供檢查：hc attach ${tab.tabId}`)
       process.exit(1)
     }
   }
   err(`⚠ 啟動逾時（${READY_TIMEOUT_MS}ms）port ${port} 仍未聽。session ${sessionName} 保留供檢查：`)
-  err(`  herdr tab focus ${tab.tabId}（看 dev 卡在哪）`)
+  err(`  hc attach ${tab.tabId}（看 dev 卡在哪）`)
   process.exit(1)
 }
 
@@ -1863,17 +1863,18 @@ function cmdStatus(o) {
   const primaryPort = resolvePrimaryPort(meta)
   const sessionName = resolveSessionName(o, consumerId, port, primaryPort)
   const lid = leaseId(consumerId, port, primaryPort)
-  const s = findSession(sessionName)
+  const found = lookupSession(sessionName)
+  const s = 'session' in found ? found.session : null
   out(`dev-session status — ${sessionName}`)
   out(
-    `  herdr tab: ${s ? `${s.tabId}（${devProcessAlive(s.paneId) ? '有前景程序' : '只剩 shell — dev 已退出'}）` : '不存在'}`,
+    `  hc terminal: ${'error' in found ? `未知（${found.error}，不代表不存在）` : s ? `${s.tabId}（${devProcessAlive(s.paneId) ? '有前景程序' : '只剩 shell — dev 已退出'}）` : '不存在'}`,
   )
   const listening = Boolean(port) && portListening(port)
   if (port) {
     const http = listening
       ? httpAliveOnce(port, 5)
         ? 'HTTP 有回應'
-        : 'HTTP 無回應（卡住 → 關 Tab 重建）'
+        : 'HTTP 無回應（卡住 → 關 terminal 重建）'
       : null
     out(`  port ${port}: ${listening ? `LISTENING ${http}（${urlOf(port)}）` : '沒在聽'}`)
   }
@@ -1886,7 +1887,7 @@ function cmdStatus(o) {
     if (!isAgentLease(lease)) {
       if (listening && !httpAliveOnce(port, 5)) {
         out(
-          `  租約: 人類，但 HTTP 無回應 → stuck，跑 dev-session start 關 Tab 重建（不是 --takeover）`,
+          `  租約: 人類，但 HTTP 無回應 → stuck，跑 dev-session start 關 terminal 重建（不是 --takeover）`,
         )
       } else {
         out(`  租約: 人類（無界）—— HTTP 有回應時 agent NEVER 自動接管`)
@@ -1949,7 +1950,7 @@ function cmdHeartbeat(o) {
   out(`✓ 續租 ${fmtDuration(ttlMs)}（到期 ${lease.expiresAt}）`)
 }
 
-/** 主動釋放 lease（不動 herdr Tab）——task 做完就該放手，別讓下一個 agent 等到 TTL 到期。 */
+/** 主動釋放 lease（不動 hc terminal）——task 做完就該放手，別讓下一個 agent 等到 TTL 到期。 */
 function cmdRelease(o) {
   const meta = readConsumerMeta(o.consumerMeta)
   const consumerId = resolveConsumerId(o, meta)
@@ -2047,12 +2048,23 @@ function cmdStop(o) {
   const sessionName = resolveSessionName(o, consumerId, port, primaryPort)
   // stop 也要解 port —— 否則非 primary port 的 lease 永遠釋放不到，殘留成假衝突
   const lid = leaseId(consumerId, port, primaryPort)
-  const s = findSession(sessionName)
+  // 清單讀不到 ≠ 不存在、kill 失敗 ≠ 已關：兩者都 NEVER 釋放租約／移除 runtime 登記（dev server 可能還在跑）。
+  const found = lookupSession(sessionName)
+  if ('error' in found) {
+    err(`✗ ${found.error}：無法確認 session ${sessionName} 是否存在，沒有停止、也沒有釋放租約`)
+    process.exit(1)
+  }
+  const s = found.session
   if (!s) {
     out(`session ${sessionName} 不存在，無需停止`)
   } else {
-    killSession(sessionName)
-    out(`✓ 已關閉 herdr Tab ${s.tabId}（session ${sessionName}）`)
+    try {
+      closeTerminal({ name: sessionName, paneId: s.paneId })
+    } catch (e) {
+      err(`✗ ${(e as Error).message}；租約與 runtime 登記保留`)
+      process.exit(1)
+    }
+    out(`✓ 已關閉 hc terminal ${s.tabId}（session ${sessionName}）`)
   }
   if (!o.noLease) releaseLease(o, lid)
   removeRuntimeForWorktree(canonicalCwd(o.cwd), consumerId, port)
@@ -2063,9 +2075,14 @@ function urlOf(port) {
 }
 
 function cmdList() {
-  const sessions = listDevTabs()
+  const sessions = readDevTabs()
+  // 清單讀不到 ≠ 沒有 terminal：NEVER 印「沒有」並 exit 0。
+  if (!sessions) {
+    err('  hc terminal 清單讀不到（hc ls 失敗），無法列出 dev-* terminal')
+    process.exit(1)
+  }
   if (!sessions.length) {
-    out('沒有 dev-* herdr Tab')
+    out('沒有 dev-* hc terminal')
     return
   }
   out('dev-* durable sessions：')
@@ -2296,7 +2313,7 @@ function cmdSlots(o) {
  */
 function cmdRegister(o) {
   if (claimingAsAgent(o)) {
-    err('register 只給人類前景 server 用；agent 請走 start / wait（有 herdr Tab 與 TTL）')
+    err('register 只給人類前景 server 用；agent 請走 start / wait（有 hc terminal 與 TTL）')
     process.exit(1)
   }
   const meta = readConsumerMeta(o.consumerMeta)
@@ -2338,10 +2355,33 @@ function sameLease(a, b) {
 }
 
 /**
+ * 回收器要關哪個 terminal。租約只記了 session 名；同名 hc terminal 不一定還是那台 dev 的家
+ * （舊版 `multiplexer: 'herdr'` 租約、terminal 被別人用同名重建），照名字關會誤關無關的 terminal。
+ * 兩道證據缺一就不關（只報 skipped，dev 的 kill 仍照 listener 驗證走）：
+ *   1. 租約後端 MUST 是 hc（舊後端的名字在 hc 上沒有意義）
+ *   2. 租約記錄的 dev pid（已驗證此刻在聽租約 port）MUST 在該 terminal 前景程序樹裡
+ * 清單讀不到 throw（還沒破壞任何東西，caller 還原 claim）；找不到同名 terminal ＝ 沒有東西要關。
+ */
+function reaperTerminalTarget(
+  lease,
+  sessionName,
+  pid,
+): { close: { name: string; paneId: string } | null; why?: string } {
+  const backend = lease.devSession?.multiplexer
+  if (backend !== 'hc') return { close: null, why: `lease-backend:${backend ?? 'unknown'}` }
+  const found = lookupSession(sessionName)
+  if ('error' in found) throw new Error(`${found.error}，沒有關閉 ${sessionName}`)
+  if (!found.session) return { close: null, why: 'terminal-absent' }
+  const tree = paneTreePids(found.session.paneId)
+  if (!tree || !pid || !tree.has(pid)) return { close: null, why: 'listener-not-in-terminal' }
+  return { close: { name: sessionName, paneId: found.session.paneId } }
+}
+
+/**
  * 回收**沒人爭用**的過期 agent 租約（TD-763）。
  *
  * 之前過期租約只在「下一個人剛好要用同一個 slot」那一刻，由競爭者在 enforceLeaseOrExit 的
- * 有界性 gate 裡順手接管——沒人來搶就永遠佔著 port 與 herdr Tab。偵測（leaseReclaimable）
+ * 有界性 gate 裡順手接管——沒人來搶就永遠佔著 port 與 hc terminal。偵測（leaseReclaimable）
  * 一直是完整的，缺的是一個不綁在「有人要用」上的執行點。本函式就是那個執行點；誰、多久
  * 呼叫它一次（排程觸發點）不在本函式的範圍。
  *
@@ -2399,7 +2439,15 @@ export function reapExpiredLeases({ dryRun = false, unlink = unlinkSync } = {}) 
     const port = Number(lease.devServer?.port) || null
     const serving = Boolean(pid && port && Number(portPid(port)) === pid)
     const sessionName = lease.devSession?.name || null
-    const entry = { id, reason, pid, port, sessionName, serving, action: 'reaped' }
+    const entry: Record<string, unknown> & { action: string } = {
+      id,
+      reason,
+      pid,
+      port,
+      sessionName,
+      serving,
+      action: 'reaped',
+    }
     if (dryRun) {
       results.push({ ...entry, action: 'would-reap' })
       continue
@@ -2428,13 +2476,18 @@ export function reapExpiredLeases({ dryRun = false, unlink = unlinkSync } = {}) 
     let destructive = false
     try {
       if (serving) {
-        // 與 takeover 分支同一組動作：關 lease 記錄的 herdr Tab，再 kill lease 記錄的 dev pid。
-        // destructive 只在破壞動作跑完之後才立：killSession 唯一的 throw 路徑是
-        // assertDefaultHerdrCaller（非預設 Herdr socket 的 pane 跑 sweep），它在任何 herdr
-        // 指令發出之前就被拒——什麼都還沒被破壞，claim MUST 還原。記成 failed-after-kill
+        // 與 takeover 分支同一組動作：關 lease 記錄的 hc terminal，再 kill lease 記錄的 dev pid。
+        // destructive 只在破壞動作跑完之後才立：reaperTerminalTarget 的 throw 路徑是
+        // 清單讀不到（hc ls 失敗），它在任何 hc kill 之前就丟出——什麼都還沒被破壞，claim MUST 還原。記成 failed-after-kill
         // 會讓租約對 lease gate 與 readLease 隱形到下一次 sweep（#321 0-A Minor）。
         if (sessionName) {
-          destructive = killSession(sessionName)
+          const target = reaperTerminalTarget(lease, sessionName, pid)
+          if (target.close) {
+            closeTerminal(target.close)
+            destructive = true
+          } else {
+            entry.terminal = `skipped:${target.why}`
+          }
         }
         if (pidAlive(pid) && Number(portPid(port)) === pid) {
           sh('kill', [String(pid)])
@@ -2549,14 +2602,16 @@ function cmdSweep(o) {
         continue
       }
       const what = r.serving
-        ? `dev PID ${r.pid} 仍在聽 :${r.port}${r.sessionName ? `，Tab ${r.sessionName}` : ''}`
+        ? `dev PID ${r.pid} 仍在聽 :${r.port}${r.sessionName ? `，terminal ${r.sessionName}${r.terminal ? `（${r.terminal}，未關）` : ''}` : ''}`
         : 'dev 已不在（只刪 lease）'
       out(`  [${r.action}] ${r.id}（${r.reason}）— ${what}`)
     }
+    // 回收失敗不是成功：租約與 terminal 都還在，排程／caller 要看得到
+    if (reaped.some((r) => r.action.startsWith('failed'))) process.exitCode = 1
   }
 
   // (1.5) 閒置觀察（spec C3／C4）：寫各 resident server 的 lastActiveAt，列出閒置的 human／unleased。
-  //       只報告，NEVER 停——`unleased` 沒有 herdr Tab，`human` 無界；兩者的收斂靠人手動停。
+  //       只報告，NEVER 停——`unleased` 沒有 hc terminal，`human` 無界；兩者的收斂靠人手動停。
   const live = liveSlots()
   const observed = observeAndStoreIdle(live, { dryRun: o.dryRun })
   reportIdleServers(observed, live.idleWindowMs)
@@ -2564,16 +2619,35 @@ function cmdSweep(o) {
   // dev node timer 只收租約：dead-tab 可能正被人讀 crash log，不在無人值守的排程裡關
   if (o.leasesOnly) return
 
-  // herdr 沒有 EXITED session：殘骸 = Tab 還在但前景只剩 shell（dev 命令已結束）。
-  const sessions = listDevTabs().map((s) => ({ ...s, alive: devProcessAlive(s.paneId) }))
+  // 殘骸 = terminal 還在但前景只剩 shell（dev 命令已結束）。
+  // 清單讀不到 ≠ 沒有殘骸：不能印「沒有需要清的」然後 exit 0。
+  const tabs = readDevTabs()
+  if (tabs === null) {
+    err('✗ sweep：hc ls 讀不到，無法判斷 dev-* terminal 殘骸；沒有關閉任何 terminal')
+    process.exitCode = 1
+    return
+  }
+  const sessions = tabs.map((s) => ({ ...s, alive: devProcessAlive(s.paneId) }))
   const dead = sessions.filter((s) => !s.alive)
   if (!dead.length) {
-    out('sweep：沒有 dev 已退出的 dev-* Tab 需要清')
+    out('sweep：沒有 dev 已退出的 dev-* terminal 需要清')
   } else {
-    out(`sweep：${dead.length} 個 dev 已退出的 dev-* Tab${o.dryRun ? '（--dry-run，不動）' : ''}`)
+    out(
+      `sweep：${dead.length} 個 dev 已退出的 dev-* terminal${o.dryRun ? '（--dry-run，不動）' : ''}`,
+    )
     for (const s of dead) {
-      out(`  ${o.dryRun ? '[would close]' : '[closed]'} ${s.name}（${s.tabId}）`)
-      if (!o.dryRun) killSession(s.name)
+      if (o.dryRun) {
+        out(`  [would close] ${s.name}（${s.tabId}）`)
+        continue
+      }
+      // 先關再報：[closed] 只在 hc kill 真的成功之後才印；失敗不宣稱已關、exit 非零，繼續處理下一個。
+      try {
+        closeTerminal({ name: s.name, paneId: s.paneId })
+        out(`  [closed] ${s.name}（${s.tabId}）`)
+      } catch (e) {
+        err(`  [failed] ${s.name}（${s.tabId}）：${(e as Error).message}`)
+        process.exitCode = 1
+      }
     }
   }
   // 提醒跨 consumer 累積（純報告，不自動殺活的）

@@ -6,7 +6,9 @@ description: >-
   SECURITY.md。
 metadata:
   clade:
+    invocation: explicit
     permission_tier: read
+disable-model-invocation: true
 effort: high
 ---
 
