@@ -1,4 +1,5 @@
-// useConfirmDestructive — Open ConfirmDestructive via Nuxt UI useOverlay and return Promise<boolean>.
+// useConfirmDestructive — 以 Nuxt UI 4 useOverlay 開 ConfirmDestructive，回傳 Promise<boolean>。
+// 由 clade vendor/snippets/destructive-confirm/ 散播，請勿在 consumer 改副本。規約：rules/core/destructive-confirm.md
 //
 //   const confirmDestructive = useConfirmDestructive()
 //   if (await confirmDestructive({ title: '刪除檔案？', target: file.name, consequence: '檔案內容與分享連結會一併刪除',

@@ -374,6 +374,9 @@ export function briefRefusal(
 }
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024
+// staged 檔從 >4MB 刪減縮小到 <=4MB 時，HEAD 基準仍須讀取原文字內容（上限 32MB），
+// 否則把 HEAD 當空字串會把所有原本就在的舊文字誤判成「本次新增」
+const MAX_BASELINE_BYTES = 32 * 1024 * 1024
 const SKIP_FILE =
   /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|bun\.lockb?)$|(?:^|\/)node_modules\//
 const git = (root: string, args: string[]) =>
@@ -399,10 +402,10 @@ function mergeParentRefs(root: string): string[] {
   }
 }
 
-function blobAtRef(root: string, ref: string, file: string): string {
+function blobAtRef(root: string, ref: string, file: string, maxBytes = MAX_TEXT_BYTES): string {
   const spec = ref + ':./' + file
   try {
-    if (Number(git(root, ['cat-file', '-s', spec])) > MAX_TEXT_BYTES) return ''
+    if (Number(git(root, ['cat-file', '-s', spec])) > maxBytes) return ''
     const content = git(root, ['cat-file', 'blob', spec])
     return content.includes('\0') ? '' : content
   } catch {
@@ -784,7 +787,10 @@ export function stagedNewFindings(
     if (!findings.length) continue
     const had = merging
       ? mergeBaselineCounts(root, mergeParents, file, meta[4] === 'A', pairs)
-      : countFindings(meta[4] !== 'A' ? blobAtRef(root, 'HEAD', file) : '', pairs)
+      : countFindings(
+          meta[4] !== 'A' ? blobAtRef(root, 'HEAD', file, MAX_BASELINE_BYTES) : '',
+          pairs,
+        )
     for (const f of findings) {
       const n = had.get(f.text) ?? 0
       if (n > 0) had.set(f.text, n - 1)

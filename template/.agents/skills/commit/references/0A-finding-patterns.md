@@ -9,6 +9,12 @@
 - `dismiss`：命中本庫已記錄之低風險雜訊 pattern，且現有程式碼／實跑輸出可當場提供 `<file>:<line>` 或測試綠燈反證 → 回覆短理由並記 R1 `wrong`。
 - `ask`：新穎、高風險、安全／資料相關或證據兩可 → 不自動略過，依高風險閘處理。
 
+## 「已裁定」重提
+
+同一 PR、同 base 與同一完整 head 上，若先前有主持者或主管以證據正式駁回的 Major，後續輪會驗兩份 verdict 原文及檔名摘要。檔案、行號、敘述與附屬證據都完全一致，才在該批的 `repeat_dismissals[].repeat_of` 記來源。新意見照審，換 head、重開、缺原文、證據有變或涉及下列高風險類別就保留阻擋。查核請用 `rounds findings` 和 `rounds final`。
+
+整輪只有上述重提且席位完整、無其他阻擋時，帳上才記 `repeat_only: true`。輪次歷史、原始 C/M、人工裁決及收據不改，計數輪與獨立通過次數都不增加。每次讀寫重驗，主管更正來源裁決後重新計入。
+
 ## Learned pattern format
 
 - `Confidence`: `candidate`（1–2 例）｜`recurring`（多張 PR 實證）｜`strong`（窄範圍、多次驗證、低風險；升級至 `strong` 須經人或主管核可）

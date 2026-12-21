@@ -23,6 +23,7 @@ paths: ['app/**/*.vue', 'packages/*/app/**/*.vue', 'app/**/*.ts', 'packages/*/ap
 
 - 共用元件把 1～3、5 做成必填 props（`title` 型別限「？」結尾、`target`、`consequence`、`reversible`、`confirmLabel`），漏填在型別檢查就失敗；4、6 由元件固定。
 - `scripts/checks/destructive-confirm-detect.ts` 偵測自寫入口（UModal 含危險色按鈕、或標題含破壞性動詞且有按鈕；巢狀的各自判；只看 `<template>` 區、原生 `confirm()`、自製確認元件與 `confirm({…})` 呼叫、「確定嗎／確定」文案、`ConfirmDestructive` 標題非問句或主鈕動詞不一致）。
+- 寫檔當下（只提醒不擋）：PostToolUse hook `post-edit-standards-on-write.sh` 經 `vendor/scripts/checks/on-write-registry.json` 對剛寫的檔跑 `--file <path>... --json`，命中就把行號、規則、改法回給模型當場改；非 Nuxt 倉不跑。
 - pre-push `checks/destructive-confirm.sh` 以 merge-base 為基準**只擋新增**：逐檔逐規則件數比 base 多才失敗；既有違規不擋。全倉現況用 `--report`（exit 0）出清單，照清單另開小批修。
 
 ## 例外

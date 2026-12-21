@@ -62,7 +62,7 @@
 // Why a preset (not inline rule duplication):
 //   `rules/core/code-style.md` § MUST documents these fields as required, but
 //   text-only governance does not lock structure — 5 consumers had drifted
-//   (trailingComma 'es5' vs 'all', missing categories/plugins on <consumer-d>, etc.).
+//   (trailingComma 'es5' vs 'all', missing categories/plugins on sroi, etc.).
 //   This preset turns the rule into an importable artifact; changing the
 //   baseline = edit this file in clade + propagate.
 
@@ -521,7 +521,7 @@ export const lintBase = {
     // Explicit pin keeps `_serviceClient` / fixture private prefix conventions
     // from breaking CI lint gate on lockfile regen. `allow` covers:
     //   __dirname / __filename — Node ESM reconstructions (via fileURLToPath)
-    //   _serviceClient — Supabase admin-client private convention (<consumer-a> / <consumer-d>)
+    //   _serviceClient — Supabase admin-client private convention (<consumer-a> / sroi)
     //   _samples / _corrupt / _evlogFlushPromise — internal audit/digest fields
     //     in vendor/scripts/*, capabilities/core/scripts/commit-lock.mjs, and
     //     vendor/snippets/evlog-drain-pipeline/* (all propagate to consumers).
@@ -639,7 +639,7 @@ export const VITEST_DEFAULT_EXCLUDE = ['**/node_modules/**', '**/.git/**']
  * Agent runtime 在 consumer working tree 留下的 cache／投影目錄。
  *
  * 這裡面的「測試檔」**不是這個 repo 的測試** —— `.pi/git/` 底下是 Pi 為了做 code review
- * 而 clone 的**外部 repo 全文**（例：<consumer-g> 的 `.pi/git/` 有 114 MB、
+ * 而 clone 的**外部 repo 全文**（例：cnc-link-dashboard 的 `.pi/git/` 有 114 MB、
  * 578 支測試檔，全部屬於 `github.com/YuDefine/clade`，而該 repo 自有測試檔為 **0**）。
  * 跑它們的結果是 107 失敗 → `vp test` exit 1，而紅綠取決於「這棵樹有沒有被 Pi clone 過」。
  *
@@ -689,7 +689,7 @@ export const AGENT_CACHE_TEST_EXCLUDES = [
  *
  * clade 自己**不消費本 base**：它的 `test.include` 收窄成 `vp-tests/**\/*.vp.ts`，
  * 掃描面本來就進不到 `.pi/`。**NEVER** 拿「clade 沒事」推論 consumer 也沒事 ——
- * fleet 現況不齊一：ai-quota／<consumer-i>／<consumer-l> 已收窄 `test.include`（同樣免疫，
+ * fleet 現況不齊一：ai-quota／fc-stepwall／yudefine-blog 已收窄 `test.include`（同樣免疫，
  * 但理由跟 clade 一樣是 include 收窄，不是本 base）；<consumer-b>／<consumer-c> 則是
  * consumer 自己手寫 `test.exclude`（如 `['e2e/**', 'node_modules/**', '.nuxt/**', '.output/**']`），
  * 這正是本檔開頭警告的覆蓋語義事故現場 —— 手寫版把 `**\/.git/**` 弄丟了、`node_modules/**`

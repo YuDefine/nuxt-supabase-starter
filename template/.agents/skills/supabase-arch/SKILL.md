@@ -1,8 +1,12 @@
 ---
 name: supabase-arch
 description: >-
-  Supabase 架構決策：RPC vs Edge Function 選型、新功能的技術路線取捨。NOT for 撰寫 migration SQL
-  或 debug 既有 RLS policy，NOT for 前端狀態管理（走 pinia-store）。
+  Supabase 架構決策：RPC vs Edge Function 選型、新功能的技術路線取捨。NOT for 撰寫 migration SQL 或
+  debug 既有 RLS policy，NOT for 前端狀態管理（走 pinia-store）。
+metadata:
+  clade:
+    invocation: explicit
+disable-model-invocation: true
 ---
 
 

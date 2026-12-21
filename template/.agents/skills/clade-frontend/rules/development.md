@@ -13,7 +13,7 @@ paths: ['app/**/*.{vue,ts}', 'packages/*/app/**/*.{vue,ts}', 'server/**/*.ts', '
 
 - 測試落點照 `testing-anti-patterns.md` § 測試從哪裡來（aixbdd）；**NEVER** `.skip` 或註解掉測試。
 - **ALWAYS**：Tailwind classes（禁手寫 CSS／硬編碼色）、Nuxt UI 語意色、named function/export、Composition API + `<script setup>`（禁 Options API）、`interface` over `type`。
-- **ALWAYS**：`defineProps<T>()` 用編譯器可解析型別（見下）；Vue ≥ 3.5 `<script setup>` 直接解構 props（見下）；Pinia Colada 手動重整用 `refetch`（非 `refresh`）；`pageSize` 上限取 `PAGE_SIZE_MAX`（`shared/schemas/pagination`）；UTable cell slot 加 `-cell` 後綴（`#actions-cell`，**NEVER** `#actions`）；Nuxt UI 元件明寫 `color`/`variant`/`size` props；`dev`/`dev:*` script 前綴 `NODE_OPTIONS=--dns-result-order=ipv4first`；enum 分支用 `switch + assertNever`（`~/utils/assert-never`，離線稽核 `pnpm audit:ux-drift`，[[ux-completeness]]）。
+- **ALWAYS**：`defineProps<T>()` 用編譯器可解析型別（見下）；Vue ≥ 3.5 `<script setup>` 直接解構 props（見下）；Pinia Colada 手動重整用 `refetch`（非 `refresh`）；`pageSize` 上限取 `PAGE_SIZE_MAX`（`shared/schemas/pagination`）；UTable cell slot 加 `-cell` 後綴（`#actions-cell`，**NEVER** `#actions`）；Nuxt UI 元件的 `color`/`variant`/`size` 寫出或省略跟既有同語義多數一致，沿用 `defaultVariants` 時省略、NEVER 寫死相同值（[[nuxt-ui-conventions]] § 預設狀態為基準）；`dev`/`dev:*` script 前綴 `NODE_OPTIONS=--dns-result-order=ipv4first`；enum 分支用 `switch + assertNever`（`~/utils/assert-never`，離線稽核 `pnpm audit:ux-drift`，[[ux-completeness]]）。
 
 # defineProps 型別約束
 

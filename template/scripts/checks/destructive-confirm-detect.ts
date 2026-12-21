@@ -14,6 +14,7 @@
  *
  * 模式：
  *   --report [--json]          全倉現況報表（exit 0），供分批修排程
+ *   --file <path>... [--json]   寫檔當下提示（PostToolUse；exit 0，只提醒不擋）：逐檔列命中與改法
  *   --diff <base-ref> [--head <ref>]  只擋新增：逐檔逐規則比 base 與已提交的 head（預設 HEAD）件數，head > base 才算違規（exit 1）；改名檔以改名前的路徑為基準
  *   --root <dir>               掃描根（預設 git toplevel；CLADE_PROJECT_ROOT 覆寫）
  *
@@ -22,8 +23,8 @@
  * 由 ~/clade vendor/scripts/checks/ 散播，請勿直接編輯 consumer 副本。
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 
 export type RuleId =
   | 'raw-modal'
@@ -37,7 +38,7 @@ export interface Hit {
   snippet: string
 }
 
-const FIX: Record<RuleId, string> = {
+export const FIX: Record<RuleId, string> = {
   'raw-modal':
     '改用 <ConfirmDestructive>（或 useConfirmDestructive()）：title「刪除檔案？」、target 點名對象、confirm-label「刪除檔案」',
   'native-confirm': '瀏覽器原生 confirm() 無法點名對象與危險色主鈕 → 改用 useConfirmDestructive()',
@@ -457,9 +458,45 @@ export function report(root: string): {
   return { total, byRule, files }
 }
 
+/** 寫檔當下提示用：只看指定檔，套跟 --report 相同的略過規則（測試、server、vendor 等不看）。讀不到的檔略過。 */
+export function fileCheck(root: string, files: string[]): { file: string; hits: Hit[] }[] {
+  const out: { file: string; hits: Hit[] }[] = []
+  const real = (p: string) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return resolve(p)
+    }
+  }
+  const base = real(resolve(root))
+  for (const f of files) {
+    const abs = real(resolve(base, f))
+    const r = relative(base, abs)
+    if (!r || r.startsWith('..') || isAbsolute(r)) continue
+    const rel = r
+    if (
+      !/\.(vue|[cm]?[jt]s)$/.test(rel) ||
+      SKIP.test('/' + rel) ||
+      SKIP_FILE.test(rel) ||
+      /(^|\/)scripts\//.test(rel)
+    )
+      continue
+    let src: string
+    try {
+      src = readFileSync(abs, 'utf8')
+    } catch {
+      continue
+    }
+    const hits = detect(src, rel)
+    if (hits.length) out.push({ file: rel, hits })
+  }
+  return out
+}
+
 function main(argv: string[]): number {
   let root = process.env.CLADE_PROJECT_ROOT ?? ''
-  let mode: 'report' | 'diff' | '' = ''
+  let mode: 'report' | 'diff' | 'file' | '' = ''
+  const files: string[] = []
   let baseRef = ''
   let headRef = 'HEAD'
   let json = false
@@ -470,15 +507,37 @@ function main(argv: string[]): number {
     else if (a === '--head') headRef = argv[++i] || 'HEAD'
     else if (a === '--root') root = argv[++i] ?? ''
     else if (a === '--json') json = true
+    else if (a === '--file') {
+      mode = 'file'
+      while (argv[i + 1] && !argv[i + 1].startsWith('--')) files.push(argv[++i])
+    }
   }
   if (!mode || (mode === 'diff' && !baseRef)) {
     process.stderr.write(
-      'usage: destructive-confirm-detect.ts --report [--json] | --diff <base-ref> [--head <ref>] [--root <dir>]\n',
+      'usage: destructive-confirm-detect.ts --report [--json] | --file <path>... [--json] | --diff <base-ref> [--head <ref>] [--root <dir>]\n',
     )
     return 2
   }
   try {
     root = resolve(root || git(process.cwd(), ['rev-parse', '--show-toplevel']).trim())
+    if (mode === 'file') {
+      const r = fileCheck(root, files)
+      if (json) {
+        const rows = r.map((f) => ({
+          ...f,
+          fixes: [...new Set(f.hits.map((h) => h.rule))].map((k) => ({ rule: k, fix: FIX[k] })),
+        }))
+        process.stdout.write(
+          JSON.stringify({ checker: 'destructive-confirm', mode, root, files: rows }) + '\n',
+        )
+      } else
+        for (const f of r)
+          for (const h of f.hits)
+            process.stdout.write(
+              `${f.file}:${h.line} [${h.rule}] ${h.snippet}\n    改法：${FIX[h.rule]}\n`,
+            )
+      return 0
+    }
     if (mode === 'report') {
       const r = report(root)
       if (json) {

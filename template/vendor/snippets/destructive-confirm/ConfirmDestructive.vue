@@ -1,4 +1,4 @@
-<!-- Shared destructive confirmation modal built on Nuxt UI UModal (alertdialog, focus-cancel, typed-name unlock) -->
+<!-- 規約與 Nuxt UI 預設對照：rules/core/destructive-confirm.md、同目錄 README.md；請勿在 consumer 改副本 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
@@ -22,12 +22,17 @@ export interface ConfirmDestructiveProps {
   cancelLabel?: string
 }
 
-const props = withDefaults(defineProps<ConfirmDestructiveProps>(), {
-  recoveryHint: undefined,
-  requireTypedName: undefined,
-  loading: false,
-  cancelLabel: '取消',
-})
+const {
+  title,
+  target,
+  consequence,
+  reversible,
+  confirmLabel,
+  recoveryHint = undefined,
+  requireTypedName = undefined,
+  loading = false,
+  cancelLabel = '取消',
+} = defineProps<ConfirmDestructiveProps>()
 
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{
@@ -42,10 +47,10 @@ const emit = defineEmits<{
 const VAGUE_TITLE = /確定嗎|您確定|你確定|是否確定|are you sure/i
 const VAGUE_LABEL = /^\s*(確定|確認|是|好|ok|yes|confirm)\s*$/i
 if (import.meta.dev) {
-  if (VAGUE_TITLE.test(props.title) || !/[？?]\s*$/.test(props.title))
-    console.warn('[ConfirmDestructive] title 要寫「動詞＋對象？」（例：刪除檔案？），收到：' + props.title)
-  if (VAGUE_LABEL.test(props.confirmLabel))
-    console.warn('[ConfirmDestructive] confirmLabel 要寫動詞＋對象（例：刪除檔案），收到：' + props.confirmLabel)
+  if (VAGUE_TITLE.test(title) || !/[？?]\s*$/.test(title))
+    console.warn('[ConfirmDestructive] title 要寫「動詞＋對象？」（例：刪除檔案？），收到：' + title)
+  if (VAGUE_LABEL.test(confirmLabel))
+    console.warn('[ConfirmDestructive] confirmLabel 要寫動詞＋對象（例：刪除檔案），收到：' + confirmLabel)
 }
 
 const cancelButton = ref<{ $el?: HTMLElement } | null>(null)
@@ -53,9 +58,15 @@ const typed = ref('')
 watch(open, (v) => {
   if (v) typed.value = ''
 })
-const locked = computed(() => !!props.requireTypedName && typed.value.trim() !== props.requireTypedName)
+const locked = computed(() => !!requireTypedName && typed.value.trim() !== requireTypedName)
 const recovery = computed(() =>
-  props.reversible ? (props.recoveryHint ?? '之後可以復原。') : '此動作無法復原。',
+  reversible ? (recoveryHint ?? '之後可以復原。') : '此動作無法復原。',
+)
+
+// @nuxt/ui v4 ModalProps['content'] 省略 HTML 屬性（如 role），但 Modal.vue 執行期將 contentProps 直接 v-bind 給 Reka DialogContent
+const modalContent: { onOpenAutoFocus: (e: Event) => void } = Object.assign(
+  { onOpenAutoFocus: focusCancel },
+  { role: 'alertdialog' },
 )
 
 function focusCancel(e: Event) {
@@ -65,13 +76,13 @@ function focusCancel(e: Event) {
 }
 
 function cancel() {
-  if (props.loading) return
+  if (loading) return
   open.value = false
   emit('close', false)
 }
 
 function confirm() {
-  if (locked.value || props.loading) return
+  if (locked.value || loading) return
   emit('confirm')
   emit('close', true)
 }
@@ -88,7 +99,7 @@ function onUpdateOpen(v: boolean) {
     :title="title"
     :dismissible="!loading"
     :close="{ disabled: loading }"
-    :content="{ role: 'alertdialog', onOpenAutoFocus: focusCancel }"
+    :content="modalContent"
     :ui="{ footer: 'justify-end' }"
     @update:open="onUpdateOpen"
     @after:leave="emit('after:leave')"

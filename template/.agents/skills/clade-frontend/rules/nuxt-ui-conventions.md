@@ -49,6 +49,16 @@ consumer 有自己的產品方向（例如 chat-first 的寫入走確認卡片�
 - 既有頁面之間本身不一致 → 以**最多頁面採用**的寫法為準
 - 新增一種既有沒有的語義角色 → 採用該專案 DESIGN.md 的 Components 段（語意角色對照見 [[nuxt-ui-mcp]] § Token 來源對照）決定，並在 commit message / PR 留言說明新增的角色
 
+## 預設狀態為基準，客製化走標準自訂元件（Charles 2026-12-20「具體的 UI 應該搭配 Nuxt UI 預設狀況，看是否要做客製化，標準化要求的自定義 component 修改」）
+
+具體 UI 的起點是 Nuxt UI 元件的**預設狀態**（預設 `color`／`variant`／`size`／slots／主題 token），不是先憑想像改樣式。
+
+- 先用預設實作並看實際畫面；只有判定預設達不到需求（DESIGN.md、選型表或驗收明文要求、實測溢出或無障礙不過）才客製化。
+- 客製化 **MUST** 走標準化的自訂元件：clade 已有標準元件的（如 `vendor/snippets/destructive-confirm/ConfirmDestructive.vue`）直接用；內建 overlay 的內容與寬度照 [[nuxt-overlay-slot]] 的用法，不另包。沒有就在該 app 的元件自動匯入目錄（`<srcDir>/components/`；Nuxt 4 預設 `srcDir: app/`，即 `app/components/`）包一個共用元件並在 DESIGN.md Components 段登記，**NEVER** 在各頁用 class／`:ui` 各改一份。全站層級的調整寫 `app.config.ts` 的 `ui.<component>`。
+- 本節管「要不要客製化、客製化放哪」；同語義角色用哪組 props 仍看上方 § Hard rule 的多數寫法。「用預設」＝沿用 Nuxt UI 預設或 `app.config.ts` 的 `ui.<component>.defaultVariants`：同語義多數省略該 prop 就跟著省略，**NEVER** 在各處寫死與 defaultVariants 相同的值（會蓋掉全站設定）；與下方 § 禁止事項 不衝突。
+- `assumption`：預設狀態經 Nuxt UI 上游維護，改動越少、升版越不用重做；客製化集中在標準元件才查得到、改得動。
+- `retire_if`：clade 改採自有設計系統取代 Nuxt UI 預設。
+
 ## Dashboard 外殼與主題
 
 - 有側欄的 dashboard 版型 **MUST** 用 `UDashboardGroup`（`unit="rem"`）＋`UDashboardSidebar`（`resizable`＋`collapsible`），**NEVER** 自刻側欄寬度拖拉與收合。卡片與 panel 的間距在 `app.config.ts` 的 `ui.<component>.slots` 統一設定，不在每頁用 class 各寫一次。外殼上的互動狀態見 [[dashboard-shell]]。
@@ -82,7 +92,7 @@ consumer 有自己的產品方向（例如 chat-first 的寫入走確認卡片�
 ## 禁止事項
 
 - **NEVER** 在元件寫死色碼（`#1e40af`、`text-[#…]`、`bg-[rgb(…)]`）——一律用語義色（`primary`、`neutral`、`text-muted` 等），換主題或切暗色時寫死的顏色不會跟著變
-- **NEVER** 依賴預設值（「不寫 size 就是 md 吧」）— 顯式寫出，跟既有多數一致
+- **NEVER** 憑猜測的預設值寫或省略 props（「不寫 size 就是 md 吧」）— 寫出或省略都跟既有同語義多數一致；要沿用預設時以 Nuxt UI 文件／`app.config.ts` `ui.<component>.defaultVariants` 查到的實際值為準（見上方 § 預設狀態為基準）
 
 ## 靜默失效偵測（mechanical）
 
