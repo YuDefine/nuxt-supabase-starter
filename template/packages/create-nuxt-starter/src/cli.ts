@@ -5,7 +5,7 @@ import { basename, resolve } from 'pathe'
 import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { assembleProject } from './assemble'
-import { type ResolvedOverlaySource, resolveOverlaySource } from './overlays'
+import { isGitOverlaySource, type ResolvedOverlaySource, resolveOverlaySource } from './overlays'
 import {
   type TargetDirState,
   classifyTargetDir,
@@ -964,27 +964,17 @@ const main = defineCommand({
         return failRun('INTAKE_INVALID', `--theme：${(error as Error).message}`)
       }
     }
-    // --overlay-source：寫任何專案檔之前就解析＋驗 manifest（git 來源此時 clone 進暫存目錄）。
+    // --overlay-source：先只解析旗標；git 來源的 clone 延到「確定會 scaffold」之後（managed adopt
+    // 拒絕、--offline 拒絕都不得先連網）。
     const overlaySourceArg = args['overlay-source'] as string | undefined
-    const overlaySources: ResolvedOverlaySource[] = []
-    if (overlaySourceArg !== undefined) {
-      const specs = overlaySourceArg
-        .split(',')
-        .map((spec) => spec.trim())
-        .filter(Boolean)
-      if (specs.length === 0) failRun('INTAKE_INVALID', '--overlay-source 不得為空')
-      for (const spec of specs) {
-        try {
-          overlaySources.push(resolveOverlaySource(spec, invocationCwd))
-        } catch (error) {
-          for (const resolved of overlaySources) resolved.cleanup()
-          return failRun('INTAKE_INVALID', `--overlay-source ${spec}：${(error as Error).message}`)
-        }
-      }
-      process.once('exit', () => {
-        for (const resolved of overlaySources) resolved.cleanup()
-      })
+    const overlaySpecs = (overlaySourceArg ?? '')
+      .split(',')
+      .map((spec) => spec.trim())
+      .filter(Boolean)
+    if (overlaySourceArg !== undefined && overlaySpecs.length === 0) {
+      failRun('INTAKE_INVALID', '--overlay-source 不得為空')
     }
+    const overlaySources: ResolvedOverlaySource[] = []
     const releaseArg = args['release'] as string | undefined
     if (releaseArg !== undefined && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(releaseArg)) {
       failRun('INTAKE_INVALID', '--release 必須是 semver（例如 1.13.16）')
@@ -992,6 +982,15 @@ const main = defineCommand({
     const releaseStoreArg = args['release-store'] as string | undefined
     const registryPathArg = args['registry-path'] as string | undefined
     const offline = args.offline === true
+    if (offline) {
+      const remote = overlaySpecs.find((spec) => isGitOverlaySource(spec))
+      if (remote !== undefined) {
+        failRun(
+          'INTAKE_INVALID',
+          `--offline 禁止外部下載：--overlay-source ${remote} 是 git 來源（需要 git clone）。請改用本機目錄，或拿掉 --offline。`,
+        )
+      }
+    }
     const noPush = args.push === false
     const answersFileArg = args['answers-file'] as string | undefined
     const hasCustomFlags = Boolean(
@@ -1181,11 +1180,26 @@ const main = defineCommand({
       )
     }
 
-    if (managedAdopt && overlaySources.length > 0) {
+    if (managedAdopt && overlaySpecs.length > 0) {
       failRun(
         'INTAKE_INVALID',
         '--overlay-source 只在 scaffold 新專案時套用；採用既有業務專案（managed adopt）不改業務檔，請拿掉 --overlay-source',
       )
+    }
+
+    // 解析＋驗 manifest／symlink（git 來源此時才 clone 進暫存目錄）；仍在寫任何專案檔之前。
+    if (overlaySpecs.length > 0) {
+      process.once('exit', () => {
+        for (const resolved of overlaySources) resolved.cleanup()
+      })
+      for (const spec of overlaySpecs) {
+        try {
+          overlaySources.push(resolveOverlaySource(spec, invocationCwd))
+        } catch (error) {
+          for (const resolved of overlaySources) resolved.cleanup()
+          return failRun('INTAKE_INVALID', `--overlay-source ${spec}：${(error as Error).message}`)
+        }
+      }
     }
 
     // Display summary and confirm

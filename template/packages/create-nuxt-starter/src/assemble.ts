@@ -16,6 +16,8 @@ import {
   applyOverlay,
   applyOverlayFromDir,
   applyOverlayManifest,
+  loadOverlayManifest,
+  preflightOverlay,
   type OverlaySelections,
 } from './overlays'
 import { applyStripManifest, loadStripManifest } from './strip-manifest'
@@ -66,6 +68,54 @@ export function assembleProject(
     )
   }
 
+  const overlaySelections: OverlaySelections = {
+    auth: inferAuthSelection(selectedFeatureIds),
+    dbStack,
+    features: selectedFeatureIds,
+  }
+  // 就地展開：使用者既有的根層項目（.gitignore 除外，它走合併）不得被外部 overlay 覆寫或刪除。
+  const protectedEntries = new Set<string>(
+    options.mergeExistingGitignore && existsSync(targetDir)
+      ? readdirSync(targetDir).filter((entry) => entry !== '.gitignore')
+      : [],
+  )
+  const orderedFeatures = orderByDependency(selectedFeatureIds)
+  const dbOverlayDir = join(TEMPLATES_DIR, 'overlays', 'db-nuxthub-d1')
+
+  // 0. 寫任何檔之前先驗完所有 overlay（相容性、symlink、路徑邊界、保留檔）——
+  // 半成品會讓補旗標重跑時撞上 TARGET_OCCUPIED。overlays 名單與步驟 2／9／9b 的累積一致。
+  {
+    for (const featureId of orderedFeatures) {
+      const mod = getModuleById(featureId)
+      if (!mod) continue
+      const overlayDir = join(TEMPLATES_DIR, mod.templateDir)
+      preflightOverlay(
+        featureOverlayManifest(mod, existsSync(overlayDir)),
+        overlayDir,
+        overlaySelections,
+      )
+    }
+    const preflightApplied: string[] = [...selectedFeatureIds]
+    if (dbStack === 'nuxthub-d1') {
+      const dbManifest = loadOverlayManifest(dbOverlayDir)
+      preflightOverlay(dbManifest, dbOverlayDir, {
+        ...overlaySelections,
+        overlays: preflightApplied,
+      })
+      preflightApplied.push(dbManifest.name)
+    }
+    for (const sourceDir of options.overlaySources ?? []) {
+      const manifest = loadOverlayManifest(sourceDir)
+      preflightOverlay(
+        manifest,
+        sourceDir,
+        { ...overlaySelections, overlays: [...preflightApplied] },
+        { untrusted: true, protectedEntries },
+      )
+      preflightApplied.push(manifest.name)
+    }
+  }
+
   // 1. Copy base template
   const existingGitignore =
     options.mergeExistingGitignore && existsSync(join(targetDir, '.gitignore'))
@@ -76,15 +126,8 @@ export function assembleProject(
     mergeGitignore(join(targetDir, '.gitignore'), existingGitignore)
   }
 
-  const overlaySelections: OverlaySelections = {
-    auth: inferAuthSelection(selectedFeatureIds),
-    dbStack,
-    features: selectedFeatureIds,
-  }
-
   // 2. Apply feature overlays in dependency order —— 與 dbStack／外部 overlay 走同一套
   // manifest 套用器（plans/82 S2）；feature manifest 由 features.ts 合成，不另存一份。
-  const orderedFeatures = orderByDependency(selectedFeatureIds)
   for (const featureId of orderedFeatures) {
     const mod = getModuleById(featureId)
     if (!mod) continue
@@ -135,9 +178,10 @@ export function assembleProject(
   copyGatePlaybookPack(targetDir)
 
   // 9. Apply database stack overlay before evlog preset files are layered on top.
-  const appliedOverlays: string[] = []
+  // appliedOverlays 含已選 feature 與 dbStack overlay 的名稱，外部 overlay 的 conflicts_with 才看得到。
+  const appliedOverlays: string[] = [...selectedFeatureIds]
   if (dbStack === 'nuxthub-d1') {
-    applyOverlay(targetDir, 'db-nuxthub-d1', overlaySelections)
+    applyOverlay(targetDir, 'db-nuxthub-d1', { ...overlaySelections, overlays: appliedOverlays })
     appliedOverlays.push('db-nuxthub-d1')
   }
 
@@ -147,7 +191,7 @@ export function assembleProject(
       targetDir,
       sourceDir,
       { ...overlaySelections, overlays: [...appliedOverlays] },
-      { untrusted: true },
+      { untrusted: true, protectedEntries },
     )
     appliedOverlays.push(result.name)
   }

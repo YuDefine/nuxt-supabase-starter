@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'pathe'
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
-import { applyOverlay, validateOverlayCompatibility } from '../src/overlays'
+import { applyOverlay, type OverlayManifest, validateOverlayCompatibility } from '../src/overlays'
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), 'overlays-test-'))
 
@@ -76,7 +76,8 @@ describe('overlay compatibility', () => {
   afterEach(cleanTestDir)
 
   it('accepts selections that satisfy manifest requires', () => {
-    const manifest = {
+    const manifest: OverlayManifest = {
+      schema_version: 1,
       name: 'db-nuxthub-d1',
       requires: {
         auth: ['better-auth', 'none'],
@@ -89,7 +90,8 @@ describe('overlay compatibility', () => {
   })
 
   it('fails before file operations when a requires constraint is unmet', () => {
-    const manifest = {
+    const manifest: OverlayManifest = {
+      schema_version: 1,
       name: 'db-nuxthub-d1',
       requires: {
         auth: ['better-auth', 'none'],
@@ -102,7 +104,8 @@ describe('overlay compatibility', () => {
   })
 
   it('fails before file operations when conflicts_with matches', () => {
-    const manifest = {
+    const manifest: OverlayManifest = {
+      schema_version: 1,
       name: 'db-nuxthub-d1',
       conflicts_with: [{ key: 'dbStack', values: ['supabase'] }],
     }

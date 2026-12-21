@@ -9,11 +9,12 @@ import {
   rmSync,
   writeFileSync,
   realpathSync,
+  statSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, normalize, relative, resolve } from 'pathe'
+import { basename, dirname, join, normalize, relative, resolve } from 'pathe'
 import { z } from 'zod'
-import { copyDirectory } from './copy-tree'
+import { copyOverlayDirectory } from './copy-tree'
 
 /**
  * Overlay manifest 的 schema 版本（plans/82 S2）。feature 模組、dbStack overlay 與
@@ -99,7 +100,7 @@ const overlayManifestSchema = z.object({
       z
         .string()
         .min(1)
-        .regex(/^[^\n'\\]+$/, 'nuxt_extends 項目不得含換行、單引號或反斜線'),
+        .regex(/^[^\r\n'\\]+$/, 'nuxt_extends 項目不得含換行、單引號或反斜線'),
     )
     .optional(),
 })
@@ -189,11 +190,18 @@ export function loadOverlayManifest(overlayDir: string): OverlayManifest {
   return overlayManifestSchema.parse(raw)
 }
 
+export interface ApplyManifestOptions {
+  /** 外部（`--overlay-source`）overlay：不受信任，套用前整棵驗 symlink、路徑與保留檔。 */
+  untrusted?: boolean
+  /** 就地展開時使用者既有的根層項目；不受信任的 overlay 不得覆寫、刪除。 */
+  protectedEntries?: ReadonlySet<string>
+}
+
 export function applyOverlayFromDir(
   targetDir: string,
   overlayDir: string,
   selections: OverlaySelections,
-  options: { untrusted?: boolean } = {},
+  options: ApplyManifestOptions = {},
 ): ApplyOverlayResult {
   return applyOverlayManifest(
     targetDir,
@@ -204,9 +212,21 @@ export function applyOverlayFromDir(
   )
 }
 
-/** overlay 目錄內每個 symlink 的實際目標都必須仍在 overlay 目錄內（斷鏈也拒絕）。 */
+/**
+ * 外部 overlay 的 symlink 規則：實際目標必須在 overlay 目錄內（不含目錄本身）、不得斷鏈，
+ * 且不得指向目錄——目錄 symlink 同時是「指到 overlay 根再藉 `add/` 前綴被剝掉而逃出專案目錄」
+ * 與「迴圈遞迴複製」的來源。檔案 symlink 複製時一律解參照成實體內容。
+ */
 export function assertSymlinksConfined(overlayDir: string): void {
-  const root = realpathSync(overlayDir)
+  let root: string
+  try {
+    root = realpathSync(overlayDir)
+  } catch {
+    throw new Error(`Overlay directory not found: ${overlayDir}`)
+  }
+  if (!statSync(root).isDirectory()) {
+    throw new Error(`Overlay source is not a directory: ${overlayDir}`)
+  }
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
@@ -217,8 +237,11 @@ export function assertSymlinksConfined(overlayDir: string): void {
         } catch {
           throw new Error(`Overlay symlink is broken: ${relative(root, full)}`)
         }
-        if (target !== root && !target.startsWith(`${root}/`)) {
+        if (target === root || !target.startsWith(`${root}/`)) {
           throw new Error(`Overlay symlink escapes overlay directory: ${relative(root, full)}`)
+        }
+        if (statSync(target).isDirectory()) {
+          throw new Error(`Overlay directory symlink is not allowed: ${relative(root, full)}`)
         }
       } else if (entry.isDirectory()) {
         walk(full)
@@ -228,18 +251,74 @@ export function assertSymlinksConfined(overlayDir: string): void {
   walk(root)
 }
 
+/**
+ * 套用前的全部檢查（相容性、symlink、路徑邊界、來源檔存在、保留檔），不寫任何檔。
+ * assembleProject 在寫第一個檔之前對每個 overlay 跑一次；applyOverlayManifest 開頭再跑一次
+ * （單獨呼叫套用器時同樣有保護）。
+ */
+export function preflightOverlay(
+  manifest: OverlayManifest,
+  overlayDir: string,
+  selections: OverlaySelections,
+  options: ApplyManifestOptions = {},
+): void {
+  validateOverlayCompatibility(manifest, selections)
+  // 外部 overlay（--overlay-source）不受信任：symlink 指到 overlay 目錄外（例如 ~/.ssh）
+  // 會在複製時被解參照寫進新專案，所以在動任何檔之前整棵掃一遍、越界就拒絕。
+  if (options.untrusted) assertSymlinksConfined(overlayDir)
+
+  const guard = (relativePath: string, action: string) => {
+    if (!options.untrusted) return
+    if (relativePath.split('/').includes('.git')) {
+      throw new Error(`Overlay ${manifest.name} ${action} 不得碰 .git：${relativePath}`)
+    }
+    const top = relativePath.split('/')[0]
+    if (options.protectedEntries?.has(top)) {
+      throw new Error(
+        `Overlay ${manifest.name} ${action} 會動到使用者既有的起手檔 ${top}（就地展開時原封不動）：${relativePath}`,
+      )
+    }
+  }
+
+  for (const removeSpec of manifest.remove || []) {
+    guard(resolveOverlayFilePath(removeSpec), 'remove')
+  }
+
+  if (manifest.copy_dir) {
+    const relativeDir = resolveOverlayFilePath(manifest.copy_dir, { allowRoot: true })
+    const srcDir = join(overlayDir, relativeDir)
+    if (!existsSync(srcDir)) {
+      throw new Error(`Overlay ${manifest.name} copy_dir is missing: ${manifest.copy_dir}`)
+    }
+    if (options.untrusted && options.protectedEntries && options.protectedEntries.size > 0) {
+      const skipManifest = normalize(srcDir) === normalize(overlayDir)
+      for (const entry of readdirSync(srcDir)) {
+        if (entry === '.gitkeep' || entry === '.git') continue
+        if (skipManifest && entry === 'manifest.json') continue
+        guard(entry, 'copy_dir')
+      }
+    }
+  }
+
+  for (const addSpec of manifest.add || []) {
+    const relativePath = resolveOverlayFilePath(addSpec)
+    if (!matchesWhen(addSpec, selections)) continue
+    guard(relativePath, 'add')
+    if (!existsSync(join(overlayDir, 'add', relativePath))) {
+      throw new Error(`Overlay ${manifest.name} add file is missing: ${relativePath}`)
+    }
+  }
+}
+
 /** 單一套用器：feature 模組（合成的 manifest）、dbStack overlay、外部 overlay 都走這裡。 */
 export function applyOverlayManifest(
   targetDir: string,
   manifest: OverlayManifest,
   overlayDir: string,
   selections: OverlaySelections,
-  options: { untrusted?: boolean } = {},
+  options: ApplyManifestOptions = {},
 ): ApplyOverlayResult {
-  validateOverlayCompatibility(manifest, selections)
-  // 外部 overlay（--overlay-source）不受信任：symlink 指到 overlay 目錄外（例如 ~/.ssh）
-  // 會在複製時被解參照寫進新專案，所以在動任何檔之前整棵掃一遍、越界就拒絕。
-  if (options.untrusted) assertSymlinksConfined(overlayDir)
+  preflightOverlay(manifest, overlayDir, selections, options)
 
   let removed = 0
   for (const removeSpec of manifest.remove || []) {
@@ -255,11 +334,13 @@ export function applyOverlayManifest(
 
   let copied = false
   if (manifest.copy_dir) {
-    const srcDir = join(overlayDir, resolveOverlayFilePath(manifest.copy_dir))
-    if (!existsSync(srcDir)) {
-      throw new Error(`Overlay ${manifest.name} copy_dir is missing: ${manifest.copy_dir}`)
-    }
-    copyOverlayTree(srcDir, targetDir, normalize(srcDir) === normalize(overlayDir))
+    const srcDir = join(overlayDir, resolveOverlayFilePath(manifest.copy_dir, { allowRoot: true }))
+    copyOverlayTree(
+      srcDir,
+      targetDir,
+      normalize(srcDir) === normalize(overlayDir),
+      options.untrusted === true,
+    )
     copied = true
   }
 
@@ -269,13 +350,18 @@ export function applyOverlayManifest(
     if (!matchesWhen(addSpec, selections)) continue
 
     const srcPath = join(overlayDir, 'add', relativePath)
-    if (!existsSync(srcPath)) {
-      throw new Error(`Overlay ${manifest.name} add file is missing: ${relativePath}`)
-    }
-
     const destPath = join(targetDir, relativePath)
     mkdirSync(dirname(destPath), { recursive: true })
-    cpSync(srcPath, destPath, { recursive: true })
+    if (options.untrusted) {
+      // symlink 解參照成實體內容（產物不得依賴暫存 clone），並且不帶來源的 .git。
+      cpSync(srcPath, destPath, {
+        recursive: true,
+        dereference: true,
+        filter: (source) => basename(source) !== '.git',
+      })
+    } else {
+      cpSync(srcPath, destPath, { recursive: true })
+    }
     added++
   }
 
@@ -286,25 +372,27 @@ export function applyOverlayManifest(
   return { name: manifest.name, copied, nuxtExtends, added, removed, packageJsonChanged }
 }
 
-/** overlay 目錄本身當 copy_dir 時，根層的 manifest.json 是描述檔、不是專案檔。 */
-function copyOverlayTree(srcDir: string, targetDir: string, skipManifest: boolean): void {
-  if (!skipManifest) {
-    copyDirectory(srcDir, targetDir)
-    return
-  }
-  const staging = mkdtempSync(join(tmpdir(), 'overlay-copy-'))
-  try {
-    for (const entry of readdirSync(srcDir)) {
-      if (entry === 'manifest.json' || entry === '.git') continue
-      cpSync(join(srcDir, entry), join(staging, entry), { recursive: true, dereference: false })
-    }
-    copyDirectory(staging, targetDir)
-  } finally {
-    rmSync(staging, { recursive: true, force: true })
-  }
+/**
+ * overlay 目錄本身當 copy_dir 時，根層的 manifest.json 是描述檔、不是專案檔（.git 亦同）。
+ * 外部 overlay 另外在任何深度都不帶 .git，新專案才有自己獨立的 Git 歷史。
+ */
+function copyOverlayTree(
+  srcDir: string,
+  targetDir: string,
+  overlayRoot: boolean,
+  untrusted: boolean,
+): void {
+  copyOverlayDirectory(srcDir, targetDir, {
+    skipRoot: overlayRoot ? new Set(['manifest.json', '.git']) : undefined,
+    skipAny: untrusted ? new Set(['.git']) : undefined,
+  })
 }
 
-/** 把 layer 追加進 nuxt.config.ts 的 `extends`（已有就合併去重，沒有就插在 defineNuxtConfig 開頭）。 */
+/**
+ * 把 layer 追加進 nuxt.config.ts 的 `extends`：已有陣列就保留原項目（含非字串的識別字、函式呼叫）
+ * 並追加去重後的新 layer；沒有就插在 defineNuxtConfig 開頭。`extends` 存在但不是可安全改寫的
+ * 陣列字面值時直接報錯，不插入第二個 `extends`（後者會讓物件字面值靜默吃掉原本那個）。
+ */
 export function applyNuxtExtends(targetDir: string, layers: string[]): void {
   const configPath = join(targetDir, 'nuxt.config.ts')
   if (!existsSync(configPath)) {
@@ -312,15 +400,28 @@ export function applyNuxtExtends(targetDir: string, layers: string[]): void {
   }
   const config = readFileSync(configPath, 'utf-8')
   const quote = (value: string) => `'${value}'`
-  const existing = /^(\s*)extends:\s*\[([^\]]*)\],?$/m.exec(config)
+  const existing = /^(\s*)extends:\s*\[([^\]]*)\],?[ \t]*$/m.exec(config)
   if (existing) {
-    const current = [...existing[2].matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1])
-    const merged = [...new Set([...current, ...layers])]
+    const items = splitTopLevel(existing[2])
+    if (items === undefined) {
+      throw new Error(
+        `Cannot apply nuxt_extends: ${configPath} 的 extends 內含巢狀括號，無法安全合併`,
+      )
+    }
+    const literalValue = (item: string) => /^(['"])(.*)\1$/s.exec(item)?.[2]
+    const present = new Set(items.map(literalValue).filter((v) => v !== undefined))
+    const merged = [...items, ...layers.filter((layer) => !present.has(layer)).map(quote)]
+    const replacement = `${existing[1]}extends: [${merged.join(', ')}],`
     writeFileSync(
       configPath,
-      config.replace(existing[0], `${existing[1]}extends: [${merged.map(quote).join(', ')}],`),
+      config.replace(existing[0], () => replacement),
     )
     return
+  }
+  if (/(^|[\s,{])extends\s*:/m.test(config)) {
+    throw new Error(
+      `Cannot apply nuxt_extends: ${configPath} 已有 extends 但不是單一的 \`extends: [...]\` 陣列字面值，無法安全合併`,
+    )
   }
   const anchor = /defineNuxtConfig\(\{\n/.exec(config)
   if (!anchor) {
@@ -331,6 +432,33 @@ export function applyNuxtExtends(targetDir: string, layers: string[]): void {
     configPath,
     `${config.slice(0, insertAt)}  extends: [${layers.map(quote).join(', ')}],\n\n${config.slice(insertAt)}`,
   )
+}
+
+/** 以頂層逗號切陣列內文；遇到巢狀 ( [ { 回傳 undefined（不猜）。字串字面值內的逗號不切。 */
+function splitTopLevel(inner: string): string[] | undefined {
+  const items: string[] = []
+  let current = ''
+  let quoteChar: string | undefined
+  for (const char of inner) {
+    if (quoteChar) {
+      current += char
+      if (char === quoteChar) quoteChar = undefined
+      continue
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      quoteChar = char
+      current += char
+    } else if ('([{'.includes(char)) {
+      return undefined
+    } else if (char === ',') {
+      items.push(current.trim())
+      current = ''
+    } else {
+      current += char
+    }
+  }
+  items.push(current.trim())
+  return items.filter((item) => item.length > 0)
 }
 
 const GIT_SOURCE_PATTERN = /^(?:git\+|git@|ssh:\/\/|https?:\/\/|file:\/\/)|\.git(?:#.*)?$/
@@ -357,6 +485,8 @@ export function resolveOverlaySource(
 ): ResolvedOverlaySource {
   if (!isGitOverlaySource(source)) {
     const dir = resolve(cwd, source)
+    // 先驗 symlink 再讀 manifest：manifest.json 本身若是指到目錄外的 symlink，不得被讀進來。
+    assertSymlinksConfined(dir)
     loadOverlayManifest(dir)
     return { source, dir, cleanup: () => {} }
   }
@@ -368,7 +498,8 @@ export function resolveOverlaySource(
   const dir = join(workDir, 'overlay')
   const cleanup = () => rmSync(workDir, { recursive: true, force: true })
   const args = ['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', url, dir]
-  const result = spawnSync('git', args, { encoding: 'utf-8' })
+  // 相對的本機 .git 路徑以呼叫端目錄解析（不是 CLI 套件自己的 process.cwd()）。
+  const result = spawnSync('git', args, { encoding: 'utf-8', cwd })
   if (result.status !== 0) {
     cleanup()
     throw new Error(
@@ -376,6 +507,7 @@ export function resolveOverlaySource(
     )
   }
   try {
+    assertSymlinksConfined(dir)
     loadOverlayManifest(dir)
   } catch (error) {
     cleanup()
@@ -434,12 +566,20 @@ function ensureObject(target: Record<string, unknown>, key: string): Record<stri
   return next
 }
 
-function resolveOverlayFilePath(spec: OverlayFileSpec): string {
+function resolveOverlayFilePath(
+  spec: OverlayFileSpec,
+  options: { allowRoot?: boolean } = {},
+): string {
   const relativePath = typeof spec === 'string' ? spec : spec.path
   const normalized = normalize(relativePath)
 
   if (normalized.startsWith('../') || normalized === '..' || normalized.startsWith('/')) {
     throw new Error(`Unsafe overlay path: ${relativePath}`)
+  }
+  // '.'（含 './'、'a/..' 正規化後）指到專案／overlay 根：只有 copy_dir 允許，
+  // remove／add 拿它當路徑會變成 rmSync(targetDir)。
+  if (!options.allowRoot && ['', '.'].includes(normalized.replace(/\/+$/, ''))) {
+    throw new Error(`Unsafe overlay path (resolves to root): ${relativePath}`)
   }
 
   return normalized

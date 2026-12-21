@@ -194,7 +194,11 @@ feature 模組、dbStack overlay（`templates/overlays/db-nuxthub-d1`）與外�
 
 套用順序：base → feature 模組 → 生成 package.json／nuxt.config／.env.example → dbStack overlay → 外部 overlay（依 `--overlay-source` 順序）→ `{{projectName}}` 替換 → 主題 → evlog preset → strip。
 
-- git 來源以 `git clone --depth 1` 抓進暫存目錄，用完即刪；來源不合法或 manifest 不合 schema 時在寫任何專案檔之前失敗。
+- git 來源以 `git clone --depth 1` 抓進暫存目錄（相對的本機 `.git` 路徑以呼叫端目錄解析），用完即刪；來源不合法或 manifest 不合 schema 時在寫任何專案檔之前失敗。`--offline` 與 git 來源互斥（需要連網 clone），本機目錄來源不受限；managed adopt 先拒絕、不 clone。
+- 外部 overlay 不受信任，`assembleProject` 在寫第一個檔之前就對所有 overlay（feature／dbStack／外部）驗完相容性（`conflicts_with` 名稱含已選 feature、dbStack overlay 與先前外部 overlay）、symlink、路徑邊界與來源檔存在；失敗時目標目錄不留半成品。
+- symlink 規則：實際目標須在 overlay 目錄內（不含目錄本身）、不得斷鏈、**不得指向目錄**；檔案 symlink 複製成實體檔。`remove`／`add` 路徑不得解析成根（`.`、`./`、`a/..`），不得碰 `.git`；`copy_dir`／`add` 不帶來源的 `.git`（任何深度），新專案有自己獨立的 Git 歷史。
+- 就地展開既有 repo（adoptable）時，外部 overlay 不得覆寫或刪除使用者既有的根層起手檔（README 等）。
+- `nuxt_extends` 合併既有 `extends: [...]` 時保留原項目（含識別字）；`extends` 不是陣列字面值時報錯，不插第二個。
 - 採用既有業務專案（managed adopt）不改業務檔，帶 `--overlay-source` 直接拒絕。
 - 本 repo 是公開 repo：測試只用 `test/fixtures/fake-overlay` 假 overlay，**NEVER** 放私有 overlay 內容。
 

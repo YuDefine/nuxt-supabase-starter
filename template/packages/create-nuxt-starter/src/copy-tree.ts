@@ -23,6 +23,28 @@ export function copyDirectory(src: string, dest: string): void {
   }
 }
 
+/**
+ * overlay 的 `copy_dir` 專用複製：`skipRoot` 只擋根層名稱（例如 overlay 目錄本身當 copy_dir 時的
+ * manifest.json／.git），`skipAny` 擋任何深度的名稱（外部 overlay 的 `.git`：來源 repo 的
+ * Git metadata 不得被帶進新專案）。
+ */
+export function copyOverlayDirectory(
+  src: string,
+  dest: string,
+  options: { skipRoot?: ReadonlySet<string>; skipAny?: ReadonlySet<string> } = {},
+  isRoot = true,
+): void {
+  if (!existsSync(src)) return
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    if (entry.name === '.gitkeep') continue
+    if (options.skipAny?.has(entry.name)) continue
+    if (isRoot && options.skipRoot?.has(entry.name)) continue
+    copyEntry(entry, join(src, entry.name), join(dest, entry.name), (from, to) =>
+      copyOverlayDirectory(from, to, options, false),
+    )
+  }
+}
+
 export function copyDirectoryFiltered(src: string, dest: string, exclude: Set<string>): void {
   if (!existsSync(src)) return
 
