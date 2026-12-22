@@ -21,15 +21,14 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Production needs a stable Nuxt
-        run: |
-          node -e "const v = require('./package.json').dependencies.nuxt; if (/\d-|nightly/.test(v)) { console.log('::error::nuxt ' + v + ' 還是預覽版，換成正式版再部署正式站'); process.exit(1) }"
-
       - name: Install pnpm
         uses: pnpm/action-setup@v4
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Production needs stable packages
+        run: node scripts/assert-stable-release.mjs
 
       - name: Format check
         run: pnpm format:check
@@ -104,13 +103,17 @@ jobs:
           secrets: |
             SUPABASE_URL
             SUPABASE_SECRET_KEY
-            NUXT_SESSION_PASSWORD
+            BETTER_AUTH_SECRET
+            DATABASE_URL
+            NUXT_PUBLIC_SITE_URL
             NUXT_OAUTH_GOOGLE_CLIENT_ID
             NUXT_OAUTH_GOOGLE_CLIENT_SECRET
         env:
           SUPABASE_URL: ${{ secrets.PROD_SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.PROD_SUPABASE_SECRET_KEY }}
-          NUXT_SESSION_PASSWORD: ${{ secrets.PROD_NUXT_SESSION_PASSWORD }}
+          BETTER_AUTH_SECRET: ${{ secrets.PROD_BETTER_AUTH_SECRET }}
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          NUXT_PUBLIC_SITE_URL: ${{ secrets.PROD_SITE_URL }}
           NUXT_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.PROD_NUXT_OAUTH_GOOGLE_CLIENT_ID }}
           NUXT_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.PROD_NUXT_OAUTH_GOOGLE_CLIENT_SECRET }}
 

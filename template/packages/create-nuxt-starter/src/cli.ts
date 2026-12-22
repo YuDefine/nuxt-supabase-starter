@@ -573,6 +573,17 @@ export function buildSelectionsFromArgs(args: {
     selected.delete(featureId)
   }
 
+  // Better Auth 的帳號存在 Postgres。沒指定 auth 又確定沒有 Postgres 時，預設改用不需要資料庫的那個，
+  // 不然會悄悄把使用者拿掉的 database 加回來，或撞上 void 軌的不相容檢查。
+  // nuxthub-d1 有自己的 D1，不算。
+  const withoutPostgres =
+    dbStack !== 'nuxthub-d1' &&
+    (dbStack === 'void-d1' || selected.has('deploy-void') || fromWithout.includes('database'))
+  const authChosen = Boolean(authArg) || fromWith.some((id) => id.startsWith('auth-'))
+  if (!authChosen && withoutPostgres && selected.has('auth-better-auth')) {
+    setAuthFeature(selected, 'nuxt-auth-utils')
+  }
+
   const resolvedFeatures = resolveFeatureDependencies([...selected])
   const features = DB_STACKS_WITHOUT_SUPABASE.has(dbStack)
     ? resolvedFeatures.filter((featureId) => featureId !== 'database')

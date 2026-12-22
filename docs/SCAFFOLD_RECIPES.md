@@ -112,7 +112,7 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 衍生：
 
 - 純前端（不需 Supabase）→ 改 `--auth none --without database`
-- 需要 OAuth 但仍簡單 → 加 `--with auth`，用 `--auth better-auth`
+- 需要 OAuth 但仍簡單 → 加 `--auth better-auth`
 
 ### R6 — 純 API / Mobile backend（無 web UI 但用 starter 的工具鏈）
 

@@ -122,13 +122,17 @@ jobs:
           secrets: |
             SUPABASE_URL
             SUPABASE_SECRET_KEY
-            NUXT_SESSION_PASSWORD
+            BETTER_AUTH_SECRET
+            DATABASE_URL
+            NUXT_PUBLIC_SITE_URL
             NUXT_OAUTH_GOOGLE_CLIENT_ID
             NUXT_OAUTH_GOOGLE_CLIENT_SECRET
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          NUXT_SESSION_PASSWORD: ${{ secrets.NUXT_SESSION_PASSWORD }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NUXT_PUBLIC_SITE_URL: ${{ secrets.NUXT_PUBLIC_SITE_URL }}
           NUXT_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_ID }}
           NUXT_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_SECRET }}
 

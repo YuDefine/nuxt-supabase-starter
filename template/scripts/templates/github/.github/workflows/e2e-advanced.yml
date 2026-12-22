@@ -59,6 +59,7 @@ jobs:
           {
             echo "anon_key=$(supabase status -o env | grep '^ANON_KEY=' | cut -d= -f2- | tr -d '\"')"
             echo "service_role_key=$(supabase status -o env | grep '^SERVICE_ROLE_KEY=' | cut -d= -f2- | tr -d '\"')"
+            echo "db_url=$(supabase status -o env | grep '^DB_URL=' | cut -d= -f2- | tr -d '\"')"
           } >> "$GITHUB_OUTPUT"
 
       - name: Seed database
@@ -74,7 +75,9 @@ jobs:
 
       - name: Run E2E tests
         env:
-          NUXT_SESSION_PASSWORD: e2e-ci-session-password-at-least-32-chars
+          BETTER_AUTH_SECRET: e2e-ci-only-secret-at-least-32-characters
+          DATABASE_URL: ${{ steps.supabase.outputs.db_url }}
+          NUXT_PUBLIC_SITE_URL: http://localhost:3000
           SUPABASE_URL: http://127.0.0.1:54321
           SUPABASE_KEY: ${{ steps.supabase.outputs.anon_key }}
           SUPABASE_SECRET_KEY: ${{ steps.supabase.outputs.service_role_key }}

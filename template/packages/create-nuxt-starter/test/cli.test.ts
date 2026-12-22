@@ -546,3 +546,29 @@ describe('question catalog', () => {
     expect(selections.deployTrack).toBe('none')
   })
 })
+
+describe('沒有 Postgres 時的 auth 預設', () => {
+  const pick = (args: Record<string, unknown>) =>
+    buildSelectionsFromArgs({ projectName: 'x', ...args } as Parameters<
+      typeof buildSelectionsFromArgs
+    >[0]).features
+
+  it('--without database：不把 database 加回來，改用 nuxt-auth-utils', () => {
+    const features = pick({ without: 'database' })
+    expect(features).not.toContain('database')
+    expect(features).toContain('auth-nuxt-utils')
+  })
+
+  it.each([[{ with: 'deploy-void', db: 'void-d1' }], [{ with: 'deploy-void' }]])(
+    'void 部署 %j：用 nuxt-auth-utils',
+    (args) => {
+      const features = pick(args)
+      expect(features).toContain('auth-nuxt-utils')
+      expect(features).not.toContain('auth-better-auth')
+    },
+  )
+
+  it('明確指定 Better Auth 時照指定的', () => {
+    expect(pick({ auth: 'better-auth', without: 'database' })).toContain('auth-better-auth')
+  })
+})

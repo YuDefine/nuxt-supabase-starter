@@ -605,7 +605,6 @@ export function generateNuxtConfig(
     runtimeLines.push(`    },`)
     runtimeLines.push(`    session: {`)
     runtimeLines.push(`      maxAge: 60 * 60 * 24 * 7,`)
-    runtimeLines.push(`      password: process.env.NUXT_SESSION_PASSWORD || '',`)
     runtimeLines.push(`    },`)
   }
   if (selectedFeatureIds.includes('monitoring')) {
@@ -807,9 +806,6 @@ export function generateEnvExample(
   ]
 
   const generatedValues: Record<string, string> = {}
-  const shouldGenerateSessionPassword =
-    selectedFeatureIds.includes('auth-nuxt-utils') ||
-    selectedFeatureIds.includes('auth-better-auth')
 
   // Supabase CLI 標準 local dev 預設值（公開 demo JWT，非 secret）
   if (selectedFeatureIds.includes('database') && !DB_STACKS_WITHOUT_SUPABASE.has(dbStack)) {
@@ -824,8 +820,8 @@ export function generateEnvExample(
     generatedValues.BETTER_AUTH_SECRET = randomBytes(32).toString('base64url')
   }
 
-  if (shouldGenerateSessionPassword) {
-    generatedValues.NUXT_SESSION_PASSWORD = randomBytes(32).toString('base64url')
+  if (selectedFeatureIds.includes('auth-nuxt-utils')) {
+    generatedValues.NUXT_APP_SECRET = randomBytes(32).toString('base64url')
   }
 
   const seenKeys = new Set<string>()
@@ -1522,6 +1518,11 @@ function copyWorkflows(targetDir: string, feats: string[]): void {
     files.push(['deploy-void-production.yml', 'deploy-production.yml'])
   }
 
+  // 自架 Node 沒有固定的部署方式，只發正式版關卡；部署 job 由專案接在 gate 後面
+  if (has(feats, 'deploy-node')) {
+    files.push(['release-gate.yml', 'release-gate.yml'])
+  }
+
   if (has(feats, 'testing-full')) {
     files.push([`e2e-${ciMode}.yml`, 'e2e.yml'])
   }
@@ -1531,9 +1532,14 @@ function copyWorkflows(targetDir: string, feats: string[]): void {
   mkdirSync(destDir, { recursive: true })
   for (const [srcName, destName] of files) {
     const src = join(srcDir, srcName)
-    if (existsSync(src)) {
-      cpSync(src, join(destDir, destName))
-    }
+    if (!existsSync(src)) continue
+    const workflow = readFileSync(src, 'utf-8')
+    writeFileSync(
+      join(destDir, destName),
+      has(feats, 'auth-nuxt-utils')
+        ? workflow.replaceAll('BETTER_AUTH_SECRET', 'NUXT_APP_SECRET')
+        : workflow,
+    )
   }
 }
 

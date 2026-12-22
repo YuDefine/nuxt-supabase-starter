@@ -15,7 +15,8 @@ export const featureModules: FeatureModule[] = [
     },
     nuxtModules: ['nuxt-auth-utils'],
     envVars: {
-      NUXT_SESSION_PASSWORD: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
+      // 0.6 起改讀 Nuxt 5 的 appSecret，不再認 NUXT_SESSION_PASSWORD
+      NUXT_APP_SECRET: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
       NUXT_OAUTH_GOOGLE_CLIENT_ID: '# Google OAuth Client ID',
       NUXT_OAUTH_GOOGLE_CLIENT_SECRET: '# Google OAuth Client Secret',
     },
@@ -26,7 +27,7 @@ export const featureModules: FeatureModule[] = [
   {
     id: 'auth-better-auth',
     name: 'Better Auth（推薦）',
-    description: '帳號與可撤銷的 session 存在 DB — ⚠️ Workers + 自架 DB 需 Hyperdrive',
+    description: '帳號與可撤銷的 session 存在 DB — ⚠️ Workers 要能直接連到 Postgres',
     default: true,
     group: 'auth',
     incompatible: ['auth-nuxt-utils'],
@@ -44,7 +45,6 @@ export const featureModules: FeatureModule[] = [
     envVars: {
       NUXT_PUBLIC_SITE_URL: 'http://localhost:3000',
       BETTER_AUTH_SECRET: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
-      NUXT_SESSION_PASSWORD: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
       NUXT_OAUTH_GOOGLE_CLIENT_ID: '# Google OAuth Client ID',
       NUXT_OAUTH_GOOGLE_CLIENT_SECRET: '# Google OAuth Client Secret',
       NUXT_OAUTH_GITHUB_CLIENT_ID: '# GitHub OAuth Client ID',
@@ -160,6 +160,8 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'extras',
     packages: {
+      // nuxt-security 的流量限制用 Nitro 的 lruCache；Nitro 3 要專案自己裝 lru-cache
+      'lru-cache': '^11.6.6',
       'nuxt-security': '^2.7.0',
     },
     nuxtModules: ['nuxt-security'],

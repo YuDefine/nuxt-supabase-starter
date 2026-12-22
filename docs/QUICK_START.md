@@ -127,6 +127,7 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-product \
 | `cloudflare-supabase`    | Cloudflare | Supabase    | baseline     | better-auth         | ci-simple     |
 | `cloudflare-nuxthub-ai`  | Cloudflare | NuxtHub D1  | nuxthub-ai   | better-auth（強制） | ci-simple     |
 | `self-hosted-node`       | Node       | Supabase    | baseline     | better-auth         | ci-advanced   |
+| `void-cloud`             | void.cloud | void D1     | baseline     | nuxt-auth-utils     | ci-simple     |
 | `minimal`                | Cloudflare | Supabase    | none         | none                | ci-simple     |
 
 - 預設 preset：`cloudflare-supabase`（不帶 `--preset` 等於這個）
@@ -245,7 +246,7 @@ pnpm dev          # 開啟 http://localhost:3000 看 Demo
 
 | 工具         | 版本               | 安裝方式                                                           |
 | ------------ | ------------------ | ------------------------------------------------------------------ |
-| Node.js      | 18+（建議 24 LTS） | [nodejs.org](https://nodejs.org/)                                  |
+| Node.js      | 26 LTS           | [nodejs.org](https://nodejs.org/)                                  |
 | pnpm         | 與 `template/package.json` 的 `packageManager` 相同（現為 11.24.0） | `corepack enable && corepack prepare pnpm@11.24.0 --activate` |
 | Docker       | -                  | [docker.com](https://www.docker.com/)                              |
 | Supabase CLI | -                  | macOS: `brew install supabase/tap/supabase`                        |

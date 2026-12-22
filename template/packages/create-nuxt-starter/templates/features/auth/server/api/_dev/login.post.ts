@@ -15,6 +15,7 @@
  *     subsequent navigation. There is intentionally no `redirect` param.
  *
  * Hard guard:
+ *   - 404 outside `nuxt dev` (`import.meta.dev`), whatever the config says.
  *   - 404 (NOT 403) on non-local environments to keep this route invisible.
  *
  * Source of truth: clade rules/modules/auth/better-auth/dev-login.md
@@ -169,6 +170,9 @@ async function finishAuthResponse(
 }
 
 export default defineEventHandler(async (event) => {
+  // 第一道：正式建置一律 404，不看任何設定（這條路由會自動開帳號，也不受登入次數限制）。
+  if (!import.meta.dev) throw createError({ statusCode: 404 })
+
   const runtimeConfig = useRuntimeConfig() as RuntimeConfigWithDevLogin
 
   // Hard guard: 404 (not 403) so the route is invisible in non-local envs.
