@@ -63,7 +63,8 @@ function scrubData(data: unknown): void {
 /** 事件（錯誤或 transaction）就地清洗並回傳同一個物件；永不 throw。 */
 export function scrubSentryEvent<E>(event: E): E {
   try {
-    const e = event as unknown as Json
+    if (!isObj(event)) return event
+    const e: Json = event
     scrubRequest(e.request)
 
     // 使用者：只留不可還原身分的 id；email、username、ip 一律不送
@@ -88,7 +89,7 @@ export function scrubSentryEvent<E>(event: E): E {
     if (typeof e.transaction === 'string') e.transaction = stripQuery(e.transaction)
   } catch {
     // 清洗失敗時寧可丟掉整個事件，也不送出可能未清洗的內容
-    return null as unknown as E
+    return null as never
   }
   return event
 }
