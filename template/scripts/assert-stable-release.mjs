@@ -36,7 +36,7 @@ for (const line of record.replace(/<!--[\s\S]*?-->/g, '').split('\n')) {
 }
 const excused = new Set(
   [...lastRows.values()]
-    .filter((cells) => cells[3] && !/^(?:規則|rule|ai|claude|codex|-+)$/i.test(cells[3]))
+    .filter((cells) => cells[3] && !/^(?:規則|rule|ai|claude|codex)(?![a-z])|^-+$/i.test(cells[3]))
     .flatMap(
       (cells) => /^例外（正式機）[：:]\s*(\S+)/u.exec(cells[5] ?? '')?.[1].split(/[、,，]/u) ?? [],
     )

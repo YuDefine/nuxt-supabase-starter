@@ -98,9 +98,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # 測試站用自己的 Worker；跟正式站同名的話，每次合進 main 都會蓋掉正式站
+      # 測試站用自己的 Worker；跟正式站同名的話，每次合進 main 都會蓋掉正式站。
+      # wrangler.jsonc 綁了網域、資料庫或儲存空間時，測試站要有自己的 wrangler.staging.jsonc
       - name: Use the staging worker
         run: |
+          if [ -f wrangler.staging.jsonc ]; then
+            cp wrangler.staging.jsonc wrangler.jsonc
+            exit 0
+          fi
+          if grep -qE '"(routes?|d1_databases|r2_buckets|kv_namespaces|hyperdrive|queues|durable_objects|services|vectorize)"[[:space:]]*:' wrangler.jsonc; then
+            echo "::error::wrangler.jsonc 綁了正式站的資源；另寫一份 wrangler.staging.jsonc（自己的 name、網域、資料庫），測試站才不會動到正式站"
+            exit 1
+          fi
           sed -i -E 's/^(  "name": "[^"]+)"/\1-staging"/' wrangler.jsonc
           grep -q -- '-staging"' wrangler.jsonc
 

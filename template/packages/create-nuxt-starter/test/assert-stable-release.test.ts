@@ -79,6 +79,7 @@ describe('正式站版本檢查', () => {
     ['寫在表格外', '例外（正式機）：nuxt、nitro 還沒有正式版'],
     ['規則自動套用的列', row('例外（正式機）：nuxt、nitro 還沒有正式版', '規則')],
     ['AI 自己填的列', row('例外（正式機）：nuxt、nitro 還沒有正式版', 'Claude')],
+    ['AI 代填的列', row('例外（正式機）：nuxt、nitro 還沒有正式版', 'AI 代填')],
     ['註解掉的列', `<!-- ${row('例外（正式機）：nuxt、nitro 還沒有正式版')} -->`],
     ['一般例外', row('例外：nuxt、nitro 開發期先用')],
     ['後面又有新的一列', `${row('例外（正式機）：nuxt、nitro 先上')}\n${row('改用正式版')}`],
@@ -110,18 +111,34 @@ describe('Cloudflare 測試站與正式站分開', () => {
     )
 
   it('測試站改用自己的 Worker 名稱，正式站不改', () => {
-    const rename = /sed -i -E '(s\/.+\/)' wrangler\.jsonc/.exec(read('deploy-staging.yml'))?.[1]
-    expect(rename).toBeDefined()
+    const step = /name: Use the staging worker\n +run: \|\n((?: {10}.*\n|\n)+)/.exec(
+      read('deploy-staging.yml'),
+    )?.[1]
+    expect(step).toBeDefined()
     expect(read('deploy-production.yml')).not.toContain('-staging')
-    const dir = mkdtempSync(join(tmpdir(), 'wrangler-'))
-    dirs.push(dir)
-    const file = join(dir, 'wrangler.jsonc')
+    const run = (files: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), 'wrangler-'))
+      dirs.push(dir)
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+      const { status } = spawnSync('bash', ['-e', '-c', step!], { cwd: dir, encoding: 'utf8' })
+      return { status, config: readFileSync(join(dir, 'wrangler.jsonc'), 'utf8') }
+    }
     const template = readFileSync(
       join(import.meta.dirname, '..', 'templates/features/deploy-cloudflare/wrangler.jsonc'),
       'utf8',
     )
-    writeFileSync(file, template.replace('{{projectName}}', 'shop'))
-    expect(spawnSync('sed', ['-i', '-E', rename!, file]).status).toBe(0)
-    expect(readFileSync(file, 'utf8')).toContain('"name": "shop-staging"')
+    const config = template.replace('{{projectName}}', 'shop')
+    expect(run({ 'wrangler.jsonc': config })).toMatchObject({
+      status: 0,
+      config: expect.stringContaining('"name": "shop-staging"'),
+    })
+    // 綁了正式站的網域或資料庫：沒有測試站自己的設定就停
+    const bound = config.replace('{', '{\n  "routes": [{ "pattern": "shop.example" }],')
+    expect(run({ 'wrangler.jsonc': bound }).status).toBe(1)
+    const staging = '{ "name": "shop-staging" }'
+    expect(run({ 'wrangler.jsonc': bound, 'wrangler.staging.jsonc': staging })).toEqual({
+      status: 0,
+      config: staging,
+    })
   })
 })

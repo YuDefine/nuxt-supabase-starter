@@ -230,7 +230,7 @@ supabase db push --linked
 | `SUPABASE_KEY`          | Supabase anon key                                               | Supabase Dashboard        |
 | `SUPABASE_SECRET_KEY`   | Supabase service role key                                       | Supabase Dashboard        |
 | `BETTER_AUTH_SECRET`    | Auth 加密金鑰                                                   | `openssl rand -base64 32` |
-| `ALLOW_SIGN_UP`         | 開放自行註冊；正式站預設關                                      | 要開放才設 `true`         |
+| `ALLOW_SIGN_UP`         | 開放自行註冊，預設關；正式站另設 `PROD_ALLOW_SIGN_UP`           | 要開放才設 `true`         |
 | `DATABASE_URL`          | Postgres 連線（直連或 session 模式，不要用 transaction pooler） | Supabase Dashboard        |
 | `NUXT_PUBLIC_SITE_URL`  | Production URL                                                  | 你的網站網址              |
 

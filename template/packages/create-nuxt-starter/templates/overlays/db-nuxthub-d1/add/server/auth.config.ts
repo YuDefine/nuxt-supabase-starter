@@ -30,8 +30,12 @@ export default defineServerAuth(() => ({
     updateAge: 60 * 60 * 24, // 每 24 小時更新
   },
 
-  // 預設只在 NODE_ENV=production 才限制登入次數，部署時不一定會設，所以明講
-  rateLimit: { enabled: !import.meta.dev },
+  // 預設只在 NODE_ENV=production 才限制登入次數，部署時不一定會設，所以明講。
+  // 次數照來源 IP 算；預設 10 秒 3 次，同一間辦公室共用一個 IP 時早上一起登入就會被擋。
+  rateLimit: {
+    enabled: !import.meta.dev,
+    customRules: { '/sign-in/*': { window: 60, max: 60 } },
+  },
 
   advanced: {
     database: { generateId: 'uuid' },
