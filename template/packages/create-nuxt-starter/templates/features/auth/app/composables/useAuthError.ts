@@ -25,6 +25,9 @@ function parseAuthError(error: unknown): string {
   if (msg.includes('email already')) {
     return '此 Email 已被註冊'
   }
+  if (msg.includes('sign up is not enabled') || msg.includes('signup disabled')) {
+    return '目前不開放自行註冊，請聯絡管理員'
+  }
   return raw
 }
 

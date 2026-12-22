@@ -45,6 +45,7 @@ export const featureModules: FeatureModule[] = [
     envVars: {
       NUXT_PUBLIC_SITE_URL: 'http://localhost:3000',
       BETTER_AUTH_SECRET: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
+      ALLOW_SIGN_UP: '# 正式環境預設不開放自行註冊；要開放就設 true',
       NUXT_OAUTH_GOOGLE_CLIENT_ID: '# Google OAuth Client ID',
       NUXT_OAUTH_GOOGLE_CLIENT_SECRET: '# Google OAuth Client Secret',
       NUXT_OAUTH_GITHUB_CLIENT_ID: '# GitHub OAuth Client ID',

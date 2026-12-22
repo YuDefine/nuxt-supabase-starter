@@ -48,20 +48,26 @@ function getPoolMax(): number {
   return parsed
 }
 
+function connect(max: number): Sql {
+  return postgres(getAdminDatabaseUrl(), {
+    // Supavisor / PgBouncer 的 transaction mode 不支援 prepared statements。
+    // 直連 5432 時關掉它只損失少量效能，但省掉一個依部署形態而異的坑。
+    prepare: false,
+    max,
+    idle_timeout: IDLE_TIMEOUT_SECONDS,
+    connect_timeout: CONNECT_TIMEOUT_SECONDS,
+  })
+}
+
 /**
  * 取得共用的 admin Drizzle instance（首次呼叫時才建立連線池）。
  */
 export function useAdminDrizzle(): AdminDrizzle {
-  if (!db) {
-    client = postgres(getAdminDatabaseUrl(), {
-      // Supavisor / PgBouncer 的 transaction mode 不支援 prepared statements。
-      // 直連 5432 時關掉它只損失少量效能，但省掉一個依部署形態而異的坑。
-      prepare: false,
-      max: getPoolMax(),
-      idle_timeout: IDLE_TIMEOUT_SECONDS,
-      connect_timeout: CONNECT_TIMEOUT_SECONDS,
-    })
+  // Workers 不准跨 request 共用連線：每次呼叫各開一條，隨 request 結束
+  if (globalThis.navigator?.userAgent === 'Cloudflare-Workers') return drizzle(connect(1))
 
+  if (!db) {
+    client = connect(getPoolMax())
     db = drizzle(client)
   }
 

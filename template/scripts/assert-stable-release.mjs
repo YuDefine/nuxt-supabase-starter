@@ -9,11 +9,15 @@ const root = process.argv[2] ?? process.cwd()
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'))
 const pkg = readJson(join(root, 'package.json'))
 
-// 有些專案把框架放在 devDependencies；它們一樣會被打包進正式站
+// 有些專案把框架放在 devDependencies；它們和 nuxt.config 掛上的模組一樣會被打包進正式站
+const configPath = join(root, 'nuxt.config.ts')
+const config = existsSync(configPath) ? readFileSync(configPath, 'utf8') : ''
 const FRAMEWORK = new Set(['nuxt', 'nitro', 'nitropack', 'h3', 'vue', 'vue-router', 'vite'])
 const names = new Set([
   ...Object.keys(pkg.dependencies ?? {}),
-  ...Object.keys(pkg.devDependencies ?? {}).filter((name) => FRAMEWORK.has(name)),
+  ...Object.keys(pkg.devDependencies ?? {}).filter(
+    (name) => FRAMEWORK.has(name) || config.includes(`'${name}'`) || config.includes(`"${name}"`),
+  ),
 ])
 
 const recordPath = join(root, 'docs', 'techstack-confirmation.md')
@@ -21,18 +25,18 @@ const record = existsSync(recordPath) ? readFileSync(recordPath, 'utf8') : ''
 // 欄序：item | decision | version | confirmed_by | confirmed_at | reason；同一項只看最後一列，
 // 而且要是人確認的（規則自動套用的那幾列不能替自己開例外）
 const lastRows = new Map()
-for (const line of record.split('\n')) {
+for (const line of record.replace(/<!--[\s\S]*?-->/g, '').split('\n')) {
   if (!line.trim().startsWith('|')) continue
   const cells = line
     .trim()
     .slice(1, -1)
     .split(/(?<!\\)\|/)
     .map((cell) => cell.trim())
-  lastRows.set(cells[0], cells)
+  lastRows.set(cells[0].toLowerCase(), cells)
 }
 const excused = new Set(
   [...lastRows.values()]
-    .filter((cells) => cells[3] && !/^(?:規則|rule|AI|-+$)/i.test(cells[3]))
+    .filter((cells) => cells[3] && !/^(?:規則|rule|ai|claude|codex|-+)$/i.test(cells[3]))
     .flatMap(
       (cells) => /^例外（正式機）[：:]\s*(\S+)/u.exec(cells[5] ?? '')?.[1].split(/[、,，]/u) ?? [],
     )

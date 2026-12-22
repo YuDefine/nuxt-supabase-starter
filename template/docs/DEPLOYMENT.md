@@ -134,9 +134,7 @@ openssl rand -base64 32
 export default defineOAuthGoogleEventHandler({
   async onSuccess(event, { user }) {
     await setUserSession(event, {
-      user: {
-        /* ... */
-      },
+      user: {/* ... */},
     })
     return sendRedirect(event, '/')
   },
@@ -224,16 +222,17 @@ supabase db push --linked
 
 ### 必要 Secrets
 
-| Secret 名稱             | 說明                      | 取得方式                  |
-| ----------------------- | ------------------------- | ------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | Cloudflare API Token      | Cloudflare Dashboard      |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Account ID     | Cloudflare Dashboard      |
-| `SUPABASE_URL`          | Supabase Project URL      | Supabase Dashboard        |
-| `SUPABASE_KEY`          | Supabase anon key         | Supabase Dashboard        |
-| `SUPABASE_SECRET_KEY`   | Supabase service role key | Supabase Dashboard        |
-| `BETTER_AUTH_SECRET`    | Auth 加密金鑰             | `openssl rand -base64 32` |
-| `DATABASE_URL`          | Postgres 連線（直連或 session 模式，不要用 transaction pooler） | Supabase Dashboard |
-| `NUXT_PUBLIC_SITE_URL`  | Production URL            | 你的網站網址              |
+| Secret 名稱             | 說明                                                            | 取得方式                  |
+| ----------------------- | --------------------------------------------------------------- | ------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | Cloudflare API Token                                            | Cloudflare Dashboard      |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Account ID                                           | Cloudflare Dashboard      |
+| `SUPABASE_URL`          | Supabase Project URL                                            | Supabase Dashboard        |
+| `SUPABASE_KEY`          | Supabase anon key                                               | Supabase Dashboard        |
+| `SUPABASE_SECRET_KEY`   | Supabase service role key                                       | Supabase Dashboard        |
+| `BETTER_AUTH_SECRET`    | Auth 加密金鑰                                                   | `openssl rand -base64 32` |
+| `ALLOW_SIGN_UP`         | 開放自行註冊；正式站預設關                                      | 要開放才設 `true`         |
+| `DATABASE_URL`          | Postgres 連線（直連或 session 模式，不要用 transaction pooler） | Supabase Dashboard        |
+| `NUXT_PUBLIC_SITE_URL`  | Production URL                                                  | 你的網站網址              |
 
 ### 資料庫 CI/CD Secrets
 

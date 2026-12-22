@@ -98,6 +98,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # 測試站用自己的 Worker；跟正式站同名的話，每次合進 main 都會蓋掉正式站
+      - name: Use the staging worker
+        run: |
+          sed -i -E 's/^(  "name": "[^"]+)"/\1-staging"/' wrangler.jsonc
+          grep -q -- '-staging"' wrangler.jsonc
+
       - name: Build
         run: pnpm build
         env:
@@ -112,29 +118,31 @@ jobs:
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
 
+      # 只帶有設定的；少了哪個，用到它的功能才會報錯
+      - name: Collect worker secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          NUXT_APP_SECRET: ${{ secrets.NUXT_APP_SECRET }}
+          # 沒設就送 false：wrangler 不會刪掉以前送過的值
+          ALLOW_SIGN_UP: ${{ secrets.ALLOW_SIGN_UP || 'false' }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NUXT_PUBLIC_SITE_URL: ${{ secrets.NUXT_PUBLIC_SITE_URL }}
+          NUXT_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_ID }}
+          NUXT_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_SECRET }}
+          NUXT_OAUTH_GITHUB_CLIENT_ID: ${{ secrets.NUXT_OAUTH_GITHUB_CLIENT_ID }}
+          NUXT_OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.NUXT_OAUTH_GITHUB_CLIENT_SECRET }}
+        run: |
+          jq -n '$ENV | {SUPABASE_URL, SUPABASE_SECRET_KEY, BETTER_AUTH_SECRET, NUXT_APP_SECRET, ALLOW_SIGN_UP, DATABASE_URL, NUXT_PUBLIC_SITE_URL, NUXT_OAUTH_GOOGLE_CLIENT_ID, NUXT_OAUTH_GOOGLE_CLIENT_SECRET, NUXT_OAUTH_GITHUB_CLIENT_ID, NUXT_OAUTH_GITHUB_CLIENT_SECRET} | with_entries(select((.value // "") != ""))' \
+            > "$RUNNER_TEMP/worker-secrets.json"
+
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: .output/server
-          command: deploy
-          secrets: |
-            SUPABASE_URL
-            SUPABASE_SECRET_KEY
-            BETTER_AUTH_SECRET
-            DATABASE_URL
-            NUXT_PUBLIC_SITE_URL
-            NUXT_OAUTH_GOOGLE_CLIENT_ID
-            NUXT_OAUTH_GOOGLE_CLIENT_SECRET
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          NUXT_PUBLIC_SITE_URL: ${{ secrets.NUXT_PUBLIC_SITE_URL }}
-          NUXT_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_ID }}
-          NUXT_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_SECRET }}
+          command: deploy --secrets-file ${{ runner.temp }}/worker-secrets.json
 
   smoke-test:
     needs: deploy

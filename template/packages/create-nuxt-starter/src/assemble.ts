@@ -1533,13 +1533,7 @@ function copyWorkflows(targetDir: string, feats: string[]): void {
   for (const [srcName, destName] of files) {
     const src = join(srcDir, srcName)
     if (!existsSync(src)) continue
-    const workflow = readFileSync(src, 'utf-8')
-    writeFileSync(
-      join(destDir, destName),
-      has(feats, 'auth-nuxt-utils')
-        ? workflow.replaceAll('BETTER_AUTH_SECRET', 'NUXT_APP_SECRET')
-        : workflow,
-    )
+    writeFileSync(join(destDir, destName), readFileSync(src, 'utf-8'))
   }
 }
 
