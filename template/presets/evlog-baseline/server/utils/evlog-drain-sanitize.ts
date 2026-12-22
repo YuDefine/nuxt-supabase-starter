@@ -109,7 +109,11 @@ const FORBIDDEN_EXTEND_KEY =
 /** 純 URL／path 欄位：去 scheme://user:pass@、?query、#fragment */
 /** 先把輸入截到有界長度再跑 regex（防超長字串拖慢）；截斷處丟掉最後一個不完整的詞，避免留下被切半的 email／token */
 function bound(raw: string, max: number): string {
-  return raw.length > max ? raw.slice(0, max).replace(/\S*$/, '') : raw
+  if (raw.length <= max) return raw
+  // 線性往回找最後一個空白（不用 regex，避免回溯）；整段都沒空白就整個丟（fail-closed）
+  let end = max
+  while (end > 0 && !/\s/.test(raw.charAt(end - 1))) end--
+  return raw.slice(0, end)
 }
 
 function stripUrl(raw: string): string {
