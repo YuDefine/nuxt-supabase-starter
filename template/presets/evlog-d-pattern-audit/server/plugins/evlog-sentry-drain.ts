@@ -36,6 +36,8 @@ import { createSentryDrain } from 'evlog/sentry'
 
 import type { DrainContext } from 'evlog'
 
+import { sanitizedDrain } from '../utils/evlog-drain-sanitize'
+
 const logger = consola.withTag('evlog-sentry-drain')
 
 export default defineNitroPlugin((nitroApp) => {
@@ -45,6 +47,9 @@ export default defineNitroPlugin((nitroApp) => {
     process.env.NUXT_SENTRY_DSN ||
     process.env.SENTRY_DSN ||
     process.env.NUXT_PUBLIC_SENTRY_DSN
+
+  // 固定輸出日誌直送狀態：只印開／關，不印 DSN 等連線設定值
+  logger.info(`日誌直送：${dsn ? '開（Sentry，允許清單清洗）' : '關'}`)
 
   if (!dsn) {
     logger.warn('SENTRY_DSN missing — evlog Sentry drain disabled')
@@ -71,7 +76,9 @@ export default defineNitroPlugin((nitroApp) => {
 
   // createSentryDrain() 零參數呼叫即可：DSN / environment / release 都從 runtime config 自動讀
   // 顯式參數只在需要 override 時用（例：multi-tenant 路由不同 DSN）
-  const drain = pipeline(createSentryDrain({ dsn }))
+  // 外送第三方（Sentry）前先過允許清單清洗：createSentryDrain 不經 Sentry SDK beforeSend，
+  // wide event 的 path 帶完整 query string，redact:true 只遮 email／IP／電話／JWT 等格式。
+  const drain = pipeline(sanitizedDrain(createSentryDrain({ dsn })))
 
   nitroApp.hooks.hook('evlog:drain', drain)
   nitroApp.hooks.hook('close', () => drain.flush())
@@ -106,9 +113,9 @@ export default defineNitroPlugin((nitroApp) => {
  *
  * import { auditOnly } from 'evlog'
  *
- * const mainDrain = pipeline(createSentryDrain({ dsn: process.env.SENTRY_DSN }))
+ * const mainDrain = pipeline(sanitizedDrain(createSentryDrain({ dsn: process.env.SENTRY_DSN })))
  * const auditDrain = auditOnly(
- *   auditPipeline(createSentryDrain({ dsn: process.env.SENTRY_AUDIT_DSN })),
+ *   auditPipeline(sanitizedDrain(createSentryDrain({ dsn: process.env.SENTRY_AUDIT_DSN }))),
  * )
  *
  * nitroApp.hooks.hook('evlog:drain', mainDrain)
