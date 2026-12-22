@@ -1,3 +1,4 @@
+import { OVERLAY_SCHEMA_VERSION, type OverlayManifest } from './overlays'
 import type { FeatureModule } from './types'
 
 export const featureModules: FeatureModule[] = [
@@ -32,7 +33,7 @@ export const featureModules: FeatureModule[] = [
     dependencies: ['database'],
     packages: {
       // @nuxtjs/better-auth 的硬 peer 是 `better-auth >=1.7.1 <2`，降版會裝不起來。
-      'better-auth': '^1.7.1',
+      'better-auth': '^1.7.29',
       '@nuxtjs/better-auth': '^0.1.4',
     },
     nuxtModules: ['@nuxtjs/better-auth'],
@@ -217,10 +218,10 @@ export const featureModules: FeatureModule[] = [
     devPackages: {
       '@nuxt/test-utils': '^4.3.3',
       '@playwright/test': '^1.58.2',
-      '@vitest/coverage-v8': '5.0.1',
+      '@vitest/coverage-v8': '5.1.0',
       '@vue/test-utils': '^2.4.6',
-      'happy-dom': '^20.8.4',
-      vitest: '5.0.1',
+      'happy-dom': '^21.0.4',
+      vitest: '5.1.0',
     },
     packages: {},
     nuxtModules: ['@nuxt/test-utils/module'],
@@ -238,10 +239,10 @@ export const featureModules: FeatureModule[] = [
     dependencies: ['quality'],
     devPackages: {
       '@nuxt/test-utils': '^4.3.3',
-      '@vitest/coverage-v8': '5.0.1',
+      '@vitest/coverage-v8': '5.1.0',
       '@vue/test-utils': '^2.4.6',
-      'happy-dom': '^20.8.4',
-      vitest: '5.0.1',
+      'happy-dom': '^21.0.4',
+      vitest: '5.1.0',
     },
     packages: {},
     nuxtModules: ['@nuxt/test-utils/module'],
@@ -398,4 +399,23 @@ export function resolveFeatureDependencies(selectedIds: string[]): string[] {
   }
 
   return [...resolved]
+}
+
+/**
+ * feature 模組的 overlay manifest（plans/82 S2：與 dbStack／外部 overlay 同一套 schema 與套用器）。
+ * 由本檔的 FeatureModule 合成，不另存 manifest.json——套件、nuxt modules、env 仍由
+ * generatePackageJson／generateNuxtConfig／generateEnvExample 依 featureModules 生成。
+ * `hasTemplateDir` = templates/<templateDir> 存在；不存在（ci-simple／ci-advanced）就不抄目錄。
+ */
+export function featureOverlayManifest(
+  mod: FeatureModule,
+  hasTemplateDir: boolean,
+): OverlayManifest {
+  return {
+    schema_version: OVERLAY_SCHEMA_VERSION,
+    name: mod.id,
+    description: mod.description,
+    conflicts_with: (mod.incompatible ?? []).map((id) => ({ key: 'features', values: [id] })),
+    ...(hasTemplateDir ? { copy_dir: '.' } : {}),
+  }
 }

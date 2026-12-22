@@ -19,9 +19,6 @@ const pad2 = (n) => String(n).padStart(2, '0')
  *     consumer flow when stash pop fails post-write (scripts/propagate.ts)
  *   - `clade-publish: <free-form>` — manual stash from clade-publish skill
  *     when stashing parallel-session WIP before publish
- *   - legacy spectra-apply phase suffixes (`-baseline-drift`, `-p7-wip`,
- *     `-conflict-snapshot-with-markers`, `-shared-files`,
- *     `-perf-eval-tasks-bleed`) — stale once the change is archived
  *
  * Safety contract: this script NEVER pops or auto-commits. `apply` uses
  * `git stash apply` (entry preserved). After apply, user WIP sits in the
@@ -70,8 +67,6 @@ import { createInterface } from 'node:readline/promises'
 
 // Substring patterns used to filter "namespaced" (clade-managed) stashes. Order
 // matters only for parseNamespace classification; filterNamespaced is a flat OR.
-// Suffix patterns ('-baseline-drift', etc.) require end-of-message match in
-// parseNamespace to avoid false-matching e.g. 'feat-shared-files-refactor'.
 const NAMESPACED_PREFIXES = [
   'wt-final-baseline/',
   'wt-merge-block/',
@@ -80,14 +75,6 @@ const NAMESPACED_PREFIXES = [
   'clade-propagate-v',
   'clade-publish:',
   'clade-publish-pre-',
-]
-
-const NAMESPACED_SUFFIXES = [
-  '-baseline-drift',
-  '-p7-wip',
-  '-conflict-snapshot-with-markers',
-  '-shared-files',
-  '-perf-eval-tasks-bleed',
 ]
 
 function gitRaw(args, opts = {}) {
@@ -131,10 +118,7 @@ function listStashes(consumerRoot) {
 }
 
 function filterNamespaced(stashes) {
-  return stashes.filter((s) => {
-    if (NAMESPACED_PREFIXES.some((p) => s.message.includes(p))) return true
-    return NAMESPACED_SUFFIXES.some((suf) => s.message.endsWith(suf))
-  })
+  return stashes.filter((s) => NAMESPACED_PREFIXES.some((p) => s.message.includes(p)))
 }
 
 function filterByStaleDays(stashes, days) {
@@ -202,13 +186,6 @@ function parseNamespace(message) {
   if (publishPre) {
     return { kind: 'clade-publish-pre', slug: publishPre[1], iso: publishPre[1] }
   }
-  // legacy spectra-apply phase suffixes: <slug>-<phase-suffix>
-  for (const suf of NAMESPACED_SUFFIXES) {
-    if (message.endsWith(suf)) {
-      const slug = message.slice(0, -suf.length)
-      return { kind: `legacy-apply${suf}`, slug, iso: null }
-    }
-  }
   return { kind: 'unknown', slug: null, iso: null }
 }
 
@@ -225,16 +202,11 @@ function hasPinnedBaselineRef(consumerRoot, slug, iso) {
   }
 }
 
-// P0-7：stash sidecar 與本 script 的報告落點是 `.clade/stash/`；`.spectra/` 是舊落點。
-//
-// sidecar **兩邊都讀、不搬**：寫入與刪除端是 clade home 的 `scripts/publish.ts`，它改寫到新落點
-// 之前仍往 `.spectra/` 寫，publish 收尾也在那裡刪。讀取端若先把檔搬走，publish 會在舊位置找不到
-// 檔、刪不掉，新位置就留下一份沒有 stash 的孤兒 sidecar。同一個 tag 兩邊都有時新落點優先。
+// stash sidecar 與本 script 的報告落點是 `.clade/stash/`。
 const STASH_DIR_REL = join('.clade', 'stash')
-const LEGACY_STASH_DIR_REL = '.spectra'
 
 function stashSidecarDirs(consumerRoot) {
-  return [join(consumerRoot, STASH_DIR_REL), join(consumerRoot, LEGACY_STASH_DIR_REL)]
+  return [join(consumerRoot, STASH_DIR_REL)]
 }
 
 // 目錄自帶 `.gitignore`（內容 `*`）：不依賴 consumer 端 `.gitignore` 是否已收 `.clade/*`。
@@ -495,7 +467,7 @@ function formatHandoffSection(consumerRoot, entries) {
     `> Generated ${new Date().toISOString()} by stash-reconcile.ts --sweep-orphans --handoff-format`,
   )
   lines.push(
-    `> 這些 stash 沒對應 stash-meta-<tag>.json sidecar（.clade/stash/ 或舊落點 .spectra/），owner 未知。`,
+    `> 這些 stash 沒對應 stash-meta-<tag>.json sidecar（.clade/stash/），owner 未知。`,
     `> 逐筆判斷 → apply / drop（**禁止盲 drop**，先 \`git stash show -p <ref>\` 確認）。`,
     '',
   )

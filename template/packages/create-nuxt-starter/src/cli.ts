@@ -6,13 +6,27 @@ import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { assembleProject } from './assemble'
 import {
+  isGitOverlaySource,
+  redactOverlaySource,
+  redactUrlCredentials,
+  type ResolvedOverlaySource,
+  resolveOverlaySource,
+} from './overlays'
+import {
   type TargetDirState,
   classifyTargetDir,
   describeAdoption,
   describeRejection,
 } from './target-dir'
 import { featureModules, getModuleById, resolveFeatureDependencies } from './features'
-import { confirmScaffold, displaySummary, getDefaultSelections, promptUser } from './prompts'
+import {
+  confirmScaffold,
+  displaySummary,
+  getDefaultSelections,
+  promptTheme,
+  promptUser,
+} from './prompts'
+import { THEME_REQUIRED_FEATURE, listThemeIds, loadTheme } from './themes'
 import {
   adoptExistingProject,
   findCladeRoot,
@@ -783,6 +797,17 @@ const main = defineCommand({
       description: 'scaffold 後執行 pnpm install（--no-install 跳過，CI / e2e 測試用）',
       default: true,
     },
+    'overlay-source': {
+      type: 'string',
+      description:
+        '外部 overlay 來源（plans/82 S2）：本機目錄或 git（git+https://…、git@…、file://…、結尾 .git，可帶 #ref）；根層須有 manifest.json（schema_version 1）。多個以逗號分隔，依序套用',
+      required: false,
+    },
+    theme: {
+      type: 'string',
+      description: `主題檔位（themes/<id>.json）：${listThemeIds().join(' | ')}；寫死進 app.config.ts / main.css（不做執行期切換）`,
+      required: false,
+    },
     'evlog-preset': {
       type: 'string',
       description:
@@ -939,6 +964,25 @@ const main = defineCommand({
     ) {
       failRun('POLICY_INVALID', `--update-policy 只接受 ${UPDATE_POLICIES.join(' | ')}`)
     }
+    const themeArg = args.theme as string | undefined
+    if (themeArg !== undefined) {
+      try {
+        loadTheme(themeArg)
+      } catch (error) {
+        return failRun('INTAKE_INVALID', `--theme：${(error as Error).message}`)
+      }
+    }
+    // --overlay-source：先只解析旗標；git 來源的 clone 延到「確定會 scaffold」之後（managed adopt
+    // 拒絕、--offline 拒絕都不得先連網）。
+    const overlaySourceArg = args['overlay-source'] as string | undefined
+    const overlaySpecs = (overlaySourceArg ?? '')
+      .split(',')
+      .map((spec) => spec.trim())
+      .filter(Boolean)
+    if (overlaySourceArg !== undefined && overlaySpecs.length === 0) {
+      failRun('INTAKE_INVALID', '--overlay-source 不得為空')
+    }
+    const overlaySources: ResolvedOverlaySource[] = []
     const releaseArg = args['release'] as string | undefined
     if (releaseArg !== undefined && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(releaseArg)) {
       failRun('INTAKE_INVALID', '--release 必須是 semver（例如 1.13.16）')
@@ -946,6 +990,15 @@ const main = defineCommand({
     const releaseStoreArg = args['release-store'] as string | undefined
     const registryPathArg = args['registry-path'] as string | undefined
     const offline = args.offline === true
+    if (offline) {
+      const remote = overlaySpecs.find((spec) => isGitOverlaySource(spec))
+      if (remote !== undefined) {
+        failRun(
+          'INTAKE_INVALID',
+          `--offline 禁止外部下載：--overlay-source ${redactOverlaySource(remote)} 是 git 來源（需要 git clone）。請改用本機目錄，或拿掉 --offline。`,
+        )
+      }
+    }
     const noPush = args.push === false
     const answersFileArg = args['answers-file'] as string | undefined
     const hasCustomFlags = Boolean(
@@ -1064,6 +1117,27 @@ const main = defineCommand({
         return failRun(intakeCode(error), (error as Error).message)
       }
 
+      if (themeArg) {
+        // 主題只對 Nuxt UI 生效：沒有 ui feature 的組合（例如 --preset minimal）自動補上；
+        // 明確 --without ui 則與 --theme 互斥。
+        if (!selections.features.includes(THEME_REQUIRED_FEATURE)) {
+          if (parseCsv(args.without as string | undefined).includes(THEME_REQUIRED_FEATURE)) {
+            return failRun(
+              'INTAKE_INVALID',
+              `--theme 需要 ${THEME_REQUIRED_FEATURE} feature（Nuxt UI），不能與 --without ${THEME_REQUIRED_FEATURE} 同時使用`,
+            )
+          }
+          selections = {
+            ...selections,
+            // ui 沒有 dependencies：直接 append，不重跑 resolveFeatureDependencies——那會把
+            // buildSelectionsFromArgs 對 DB_STACKS_WITHOUT_SUPABASE 濾掉的 database 加回來。
+            features: [...selections.features, THEME_REQUIRED_FEATURE],
+          }
+          consola.info(`--theme 需要 Nuxt UI：已加入 ${THEME_REQUIRED_FEATURE} feature`)
+        }
+        selections = { ...selections, theme: themeArg }
+      }
+
       const displayName = basename(resolve(invocationCwd, name))
       if (hasCustomFlags || answersDriven) {
         consola.info(`使用自訂參數配置建立專案：${displayName}`)
@@ -1081,6 +1155,16 @@ const main = defineCommand({
         )
       }
       selections = await promptUser(projectName)
+      const hasUi = selections.features.includes(THEME_REQUIRED_FEATURE)
+      if (themeArg && !hasUi) {
+        return failRun(
+          'INTAKE_INVALID',
+          `--theme 需要 ${THEME_REQUIRED_FEATURE} feature（Nuxt UI），但選單選了不裝 Nuxt UI`,
+        )
+      }
+      // 沒有 Nuxt UI 就不出主題題：主題只寫進 Nuxt UI 會讀的設定。
+      const pickedTheme = themeArg ?? (hasUi ? await promptTheme() : undefined)
+      if (pickedTheme) selections = { ...selections, theme: pickedTheme }
     }
 
     // Resolve target directory and use basename as project name for package.json.
@@ -1094,6 +1178,39 @@ const main = defineCommand({
     if (adoptState.kind === 'occupied' && !managedAdopt) {
       const [headline, ...rest] = describeRejection(pkgName, adoptState)
       failRun('TARGET_OCCUPIED', [headline, ...rest].join('\n'))
+    }
+
+    if (managedAdopt && selections.theme) {
+      // adopt 只交付 managed bootstrap、不動業務檔，主題不會被套用；明確拒絕而不是靜默略過。
+      failRun(
+        'INTAKE_INVALID',
+        '--theme 只在 scaffold 新專案時套用；採用既有業務專案（managed adopt）不改業務檔，請拿掉 --theme',
+      )
+    }
+
+    if (managedAdopt && overlaySpecs.length > 0) {
+      failRun(
+        'INTAKE_INVALID',
+        '--overlay-source 只在 scaffold 新專案時套用；採用既有業務專案（managed adopt）不改業務檔，請拿掉 --overlay-source',
+      )
+    }
+
+    // 解析＋驗 manifest／symlink（git 來源此時才 clone 進暫存目錄）；仍在寫任何專案檔之前。
+    if (overlaySpecs.length > 0) {
+      process.once('exit', () => {
+        for (const resolved of overlaySources) resolved.cleanup()
+      })
+      for (const spec of overlaySpecs) {
+        try {
+          overlaySources.push(resolveOverlaySource(spec, invocationCwd))
+        } catch (error) {
+          for (const resolved of overlaySources) resolved.cleanup()
+          return failRun(
+            'INTAKE_INVALID',
+            `--overlay-source ${redactOverlaySource(spec)}：${redactUrlCredentials((error as Error).message)}`,
+          )
+        }
+      }
     }
 
     // Display summary and confirm
@@ -1314,7 +1431,11 @@ const main = defineCommand({
         selections.agentTargets,
         selections.evlogPreset,
         selections.dbStack,
-        { mergeExistingGitignore: adoptState?.kind === 'adoptable' },
+        {
+          mergeExistingGitignore: adoptState?.kind === 'adoptable',
+          theme: selections.theme,
+          overlaySources: overlaySources.map((resolved) => resolved.dir),
+        },
       )
       consola.success('專案檔案建立完成！')
     } catch (error) {

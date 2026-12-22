@@ -20,7 +20,7 @@
  *
  * CLI:
  *   node scan.mjs [--staged|--all] [--layer pre-commit|ratchet|all] [--ratchet]
- *                 [--write-baseline] [--json] [--help]
+ *                 [--write-baseline] [--prune-managed-baseline] [--json] [--help]
  *
  *   --staged          掃 git diff --cached --name-only --diff-filter=ACM
  *   --all             掃 git ls-files（全 tracked 檔；預設，--staged/--all 未給時走這個）
@@ -34,6 +34,12 @@
  *                     --ratchet／--write-baseline 不計 clade 投影（managed）檔：檔頭有 `🔒 LOCKED — managed
  *                     by clade` banner，或在 `.claude/skills/`／`.agents/skills/` 投影根目錄下；判定只看 checkout 後就有的
  *                     東西（檔頭、路徑），不讀 gitignored 的 projection ledger——本機與 CI 才判得一致；baseline 只管 consumer 自家檔
+ *   --prune-managed-baseline
+ *                     不重掃、不審視 consumer 自家 entry；只把既有 baseline 裡「有證據」是 clade 投影
+ *                     的 entry 移除（檔頭 banner，或 skills 根目錄下且在 `.clade/projections` 所有權清單內；
+ *                     目錄前綴不算證據），rule key 即使清空也保留 `{}`（收斂證據不丟）。
+ *                     baseline 是 symlink 時拒寫（exit 0、skipped=baseline-symlink）。輸出 JSON 一律帶
+ *                     `mode: "prune-managed-baseline"`，caller 靠它辨認這支 scan.ts 真的跑了 prune
  *   --json            機器可讀 JSON 輸出到 stdout；未給則人讀 markdown 輸出到 stderr
  *
  * fileGlob 支援：
@@ -83,10 +89,16 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isRecord } from '../scripts/lib/json-unknown.ts'
+import {
+  createPruneOwnership,
+  isManagedBaselineFile,
+  pruneManagedBaselineEntries,
+  serializeReviewBaseline,
+} from '../scripts/lib/review-rules-managed-baseline.ts'
 import { isLockedProjectionPathFor } from '../scripts/locked-projection.ts'
 
 class UsageError extends Error {}
@@ -170,7 +182,7 @@ function globToRegExp(glob: string) {
       src += escapeRegExpChar(ch)
     }
   }
-  return new RegExp(`^${src}$`)
+  return new RegExp(`^${src}$`, 's')
 }
 
 /**
@@ -180,15 +192,15 @@ function globToRegExp(glob: string) {
  */
 function matchFileGlob(file: string, glob: string) {
   if (glob === LEGACY_VUE_GLOB) return file.endsWith('.vue')
-  if (glob === LEGACY_CONFIG_GLOB) return /(?:^|\/)app\.config\.[^/]+$/.test(file)
+  if (glob === LEGACY_CONFIG_GLOB) return /(?:^|\/)app\.config\.[^/]+$/s.test(file)
 
   const regex = globToRegExp(glob)
   if (regex.test(file)) return true
 
-  const packagesMatch = file.match(/^packages\/[^/]+\/(.*)$/)
+  const packagesMatch = file.match(/^packages\/[^/]+\/(.*)$/s)
   if (packagesMatch?.[1] !== undefined && regex.test(packagesMatch[1])) return true
 
-  const templateMatch = file.match(/^template\/(.*)$/)
+  const templateMatch = file.match(/^template\/(.*)$/s)
   if (templateMatch?.[1] !== undefined && regex.test(templateMatch[1])) return true
 
   return false
@@ -414,24 +426,13 @@ function scan(rules: Rule[], files: string[], readFile: ReadFile): Violation[] {
 // 在 consumer 端改不了（下次 propagate 覆寫），clade 升版後它們的命中數會變動，
 // 計進 baseline 就等於每次升版都擋死 consumer 的 push。
 // 判定來源只取 checkout 後就有的東西，本機與 CI（fresh checkout）才會判出同一個結果：
-//   1. 檔頭 banner：前 3 行內有註解行含 signature（sync-vendor／sync-rules 注入；與
-//      `scripts/lib/vendor-banner.ts` 的 BANNER_HEADER_LINES 同值，改一邊 MUST 同改另一邊）
+//   1. 檔頭 banner：前 3 行內有註解行含 signature（sync-vendor／sync-rules 注入；
+//      判定本體在 `vendor/scripts/lib/review-rules-managed-baseline.ts`）
 //   2. 投影根目錄：`.claude/skills/`、`.agents/skills/`（skill 投影檔不注 banner；consumer 端這兩個
 //      目錄是工具鏈檔，不是業務碼，整個目錄排除）
 // **NEVER 讀 `.clade/projections/*.json` ledger 當第三個來源**：它在 consumer 端 gitignored
 // （scripts/sync-rules.ts），CI 的 fresh checkout 沒有，加進來會讓 baseline（本機寫、不含這些檔）
 // 與 CI 實測不一致 → 本機綠、CI 紅。
-const MANAGED_SIGNATURE = '🔒 LOCKED — managed by clade'
-const MANAGED_PROJECTION_ROOT_RE = /^\.(claude|agents)\/skills\//
-const MANAGED_HEADER_LINES = 3
-const MANAGED_COMMENT_LINE_RE = /^\s*(\/\/|#|<!--|\/\*|\*)/
-
-function hasManagedBanner(text: string) {
-  return text
-    .split('\n', MANAGED_HEADER_LINES)
-    .some((line) => MANAGED_COMMENT_LINE_RE.test(line) && line.includes(MANAGED_SIGNATURE))
-}
-
 /** 把違規裡屬於 managed 檔的剔掉，回傳剩下的與被剔掉的檔數。只在 ratchet／write-baseline 用。 */
 function dropManagedViolations(violations: Violation[], readFile: ReadFile) {
   if (violations.length === 0) return { kept: violations, managedFiles: 0 }
@@ -439,14 +440,7 @@ function dropManagedViolations(violations: Violation[], readFile: ReadFile) {
   const isManaged = (file: string) => {
     const cached = verdict.get(file)
     if (cached !== undefined) return cached
-    let managed = MANAGED_PROJECTION_ROOT_RE.test(file)
-    if (!managed) {
-      try {
-        managed = hasManagedBanner(readFile(file))
-      } catch {
-        managed = false
-      }
-    }
+    const managed = isManagedBaselineFile(file, readFile)
     verdict.set(file, managed)
     return managed
   }
@@ -528,7 +522,8 @@ function printDeadEntries(dead: { ruleId: string; file: string; baseline: number
   process.stderr.write(
     `⚠️  review-rules-baseline.json 有 ${dead.length} 筆指向不存在的檔（rename／刪除後沒跟上的死 entry）：\n`,
   )
-  for (const d of dead) process.stderr.write(`  [${d.ruleId}] ${d.file} — baseline ${d.baseline}\n`)
+  for (const d of dead)
+    process.stderr.write(`  [${d.ruleId}] ${formatLogPath(d.file)} — baseline ${d.baseline}\n`)
   process.stderr.write(
     '  死 entry 永遠不會被消耗；若是 rename，搬過去的存量會在新檔名被判成新增。確認後刪掉這些 entry\n' +
       '  （或修完違規後重跑 --write-baseline），NEVER 只跑 --write-baseline 而不看新增的那幾項。\n',
@@ -649,29 +644,66 @@ function dropCladeProjections(consumerRoot: string, files: string[]): string[] {
 // `git ls-files` 天生就是 cwd 相對 + 限縮到 cwd 以下；`git diff` 不是（預設吐 repo root
 // 相對、且不限縮），所以 staged 那支 **MUST 帶 `--relative`** 才對齊。consumerRoot ==
 // git toplevel 的一般 consumer 上，`--relative` 與不帶完全同義（cwd 就是 root）。
+//
+// 檔名清單會超過 execFileSync 預設的 1 MiB maxBuffer（clade 自己的 `git ls-files` 已過 1 MiB），
+// 超過就丟 ENOBUFS、整支 scan 掃不到任何檔，所以兩支都明給上限（256 MiB；再超仍丟 ENOBUFS，不是靜默略過）。
+// 兩支都用 `-z`（NUL 分隔）：預設 core.quotePath 會把非 ASCII 檔名（例：`表單.vue`）輸出成加引號的
+// 八進位跳脫字串，原樣交給 glob／readFile 會對不到檔、該檔被靜默略過。
+// 輸出以位元組讀（不給 encoding）再逐筆嚴格 UTF-8 解碼：Linux 檔名可以是任意位元組，直接 utf8 解碼會把
+// 無效位元組變成 U+FFFD，讀成另一個（可能真實存在的）檔。無效 UTF-8 的檔名無法無損放進字串路徑與 baseline JSON，
+// fail-closed 拋錯中止掃描，不靜默略過也不誤報零違規。
+const GIT_FILE_LIST_MAX_BUFFER = 256 * 1024 * 1024
+// ignoreBOM: true＝保留開頭的 U+FEFF（預設會剝掉，`\uFEFFa.vue` 會被讀成 `a.vue`，又是讀到另一個檔）。
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+/** 檔名輸出到人讀／CI 日誌前跳脫換行、行分隔符與 GitHub Actions workflow command 標記（`::`、`##[`），防止日誌注入。 */
+function formatLogPath(file: string): string {
+  return file
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/##\[/g, '#\\#[')
+    .replace(/::/g, ':\\:')
+}
+
+function splitNulPaths(out: Buffer): string[] {
+  const paths: string[] = []
+  let start = 0
+  while (start < out.length) {
+    const end = out.indexOf(0, start)
+    const slice = end === -1 ? out.subarray(start) : out.subarray(start, end)
+    start = end === -1 ? out.length : end + 1
+    if (slice.length === 0) continue
+    try {
+      paths.push(STRICT_UTF8.decode(slice))
+    } catch {
+      throw new Error(
+        `review-rules scan 遇到非 UTF-8 檔名（hex: ${slice.toString('hex')}），無法無損表示為路徑，fail-closed 中止掃描`,
+      )
+    }
+  }
+  return paths
+}
+
 function gitStagedFiles(consumerRoot: string, include: string[]) {
   const out = execFileSync(
     'git',
-    ['diff', '--cached', '--name-only', '--diff-filter=ACM', '--relative'],
+    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACM', '--relative'],
     {
       cwd: consumerRoot,
-      encoding: 'utf8',
+      maxBuffer: GIT_FILE_LIST_MAX_BUFFER,
     },
   )
-  return out
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .filter((f) => !excluded(f, include))
+  return splitNulPaths(out).filter((f) => !excluded(f, include))
 }
 
 function gitAllFiles(consumerRoot: string, include: string[]) {
-  const out = execFileSync('git', ['ls-files'], { cwd: consumerRoot, encoding: 'utf8' })
-  return out
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .filter((f) => !excluded(f, include))
+  const out = execFileSync('git', ['ls-files', '-z'], {
+    cwd: consumerRoot,
+    maxBuffer: GIT_FILE_LIST_MAX_BUFFER,
+  })
+  return splitNulPaths(out).filter((f) => !excluded(f, include))
 }
 
 // ---------- output ----------
@@ -693,7 +725,7 @@ function printHuman(violations: Violation[]) {
     const icon = head.severity === 'error' ? '❌' : '⚠️'
     process.stderr.write(`${icon} [${ruleId}] ${head.message}\n`)
     for (const v of vs) {
-      process.stderr.write(`  ${v.file}:${v.line}: ${v.text}\n`)
+      process.stderr.write(`  ${formatLogPath(v.file)}:${v.line}: ${v.text}\n`)
     }
     if (head.fix) process.stderr.write(`  Fix: ${head.fix}\n`)
     process.stderr.write('\n')
@@ -723,7 +755,9 @@ function printRatchetReport(
   }
   process.stderr.write(`❌ ratchet baseline 超標（${overages.length} 項新增違規）：\n`)
   for (const o of overages) {
-    process.stderr.write(`  [${o.ruleId}] ${o.file} — baseline ${o.baseline} → 實際 ${o.actual}\n`)
+    process.stderr.write(
+      `  [${o.ruleId}] ${formatLogPath(o.file)} — baseline ${o.baseline} → 實際 ${o.actual}\n`,
+    )
   }
   process.stderr.write(
     '\n修法：修掉新增違規；若本次調整合理需重新收斂 baseline，跑 --write-baseline（需審視是否真的該放行，不要無腦提高容忍度）。\n',
@@ -736,6 +770,7 @@ function usage() {
 用法：
   node scan.mjs [--staged|--all] [--layer pre-commit|ratchet|all] [--ratchet]
                 [--include <glob>]... [--root <dir>] [--write-baseline] [--json] [--help]
+  node scan.mjs --prune-managed-baseline [--root <dir>] [--json]  # 清 baseline 內 managed 檔 entry
   node scan.mjs --relevant-from <file> [--layer ...]   # 這批 changed paths 值不值得掃（exit 0=值得 / 3=不值得）
 
 範例：
@@ -776,7 +811,16 @@ function main() {
 
   const wantRatchet = argv.includes('--ratchet')
   const wantWriteBaseline = argv.includes('--write-baseline')
+  const wantPruneManagedBaseline = argv.includes('--prune-managed-baseline')
   const wantJson = argv.includes('--json')
+  if (
+    wantPruneManagedBaseline &&
+    (wantRatchet || wantWriteBaseline || wantStaged || wantAll || argv.includes('--relevant-from'))
+  ) {
+    throw new UsageError(
+      '--prune-managed-baseline 不可與 --ratchet／--write-baseline／--staged／--all／--relevant-from 同時指定',
+    )
+  }
 
   const relevantIdx = argv.indexOf('--relevant-from')
   const relevantFrom = relevantIdx >= 0 ? (argv[relevantIdx + 1] ?? '') : ''
@@ -791,6 +835,87 @@ function main() {
   }
 
   const consumerRoot = resolveConsumerRoot(rootArg || undefined)
+
+  if (wantPruneManagedBaseline) {
+    const baselinePath = join(consumerRoot, 'review-rules-baseline.json')
+    if (!existsSync(baselinePath)) {
+      const skipped = {
+        mode: 'prune-managed-baseline',
+        path: baselinePath,
+        changed: false,
+        skipped: 'baseline-missing',
+        removedEntries: 0,
+        removedFiles: [],
+      }
+      if (wantJson) process.stdout.write(`${JSON.stringify(skipped)}\n`)
+      else
+        process.stderr.write(
+          `ℹ️  review-rules-baseline.json 不存在，無 managed entry 可清：${baselinePath}\n`,
+        )
+      process.exitCode = 0
+      return
+    }
+
+    // baseline 是 symlink（常見於多 repo 共用同一份）：就地改寫會落到 checkout 外、consumer 的
+    // git diff 看不到。拒寫，交給 consumer 自己處理。
+    if (lstatSync(baselinePath).isSymbolicLink()) {
+      const skipped = {
+        mode: 'prune-managed-baseline',
+        path: baselinePath,
+        changed: false,
+        skipped: 'baseline-symlink',
+        removedEntries: 0,
+        removedFiles: [],
+      }
+      if (wantJson) process.stdout.write(`${JSON.stringify(skipped)}\n`)
+      else
+        process.stderr.write(
+          `ℹ️  review-rules-baseline.json 是 symlink，拒絕改寫（會落到 checkout 外）：${baselinePath}\n`,
+        )
+      process.exitCode = 0
+      return
+    }
+
+    let baseline: Baseline
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(baselinePath, 'utf8'))
+      if (!isRecord(parsed)) throw new Error('top-level value is not an object')
+      baseline = parsed as Baseline
+    } catch (err) {
+      process.stderr.write(
+        `✘ review-rules-baseline.json 解析失敗，拒絕改寫：${(err as Error).message}\n`,
+      )
+      process.exitCode = 3
+      return
+    }
+
+    const readFile: ReadFile = (f) => readFileSync(join(consumerRoot, f), 'utf8')
+    const { pruned, removed } = pruneManagedBaselineEntries(
+      baseline,
+      createPruneOwnership(consumerRoot, readFile),
+    )
+    if (removed.length > 0) writeFileSync(baselinePath, serializeReviewBaseline(pruned), 'utf8')
+    const removedFiles = [...new Set(removed.map((r) => r.file))].toSorted()
+    const result = {
+      mode: 'prune-managed-baseline',
+      path: baselinePath,
+      changed: removed.length > 0,
+      removedEntries: removed.length,
+      removedFiles,
+    }
+    if (wantJson) {
+      process.stdout.write(`${JSON.stringify(result)}\n`)
+    } else {
+      process.stderr.write(
+        removed.length > 0
+          ? `✅ baseline managed entry 已清：${baselinePath}（移除 ${removed.length} 筆／${removedFiles.length} 檔）\n`
+          : `✅ baseline 無 managed 檔 entry：${baselinePath}\n`,
+      )
+    }
+    process.exitCode = 0
+    return
+  }
+
   const patternsPath = join(consumerRoot, 'vendor', 'review-rules', 'patterns.json')
 
   if (!existsSync(patternsPath)) {
@@ -821,10 +946,24 @@ function main() {
   // 存在的理由：規則的 fileGlob 由 patterns.json 決定，且會改。runner 那邊 NEVER 複製一份
   // matcher —— 那是第二份判定，會與這裡漂開，而漂開的那一刻它給的是「已經判過」的錯覺。
   if (relevantFrom) {
-    const listed = readFileSync(relevantFrom, 'utf8')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean)
+    let listed: string[]
+    try {
+      const raw = readFileSync(relevantFrom)
+      // NUL 分隔清單（git -z）或純文字換行清單皆嚴格 UTF-8 解碼；失敗回 exit 2（非 exit 3），
+      // 避免 pre-push runner 把非 UTF-8 檔名錯誤誤判成「無相關路徑（exit 3）」而略過。
+      listed = raw.includes(0)
+        ? splitNulPaths(raw)
+        : STRICT_UTF8.decode(raw)
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean)
+    } catch (err) {
+      console.error(
+        `[review-rules] --relevant-from 讀取／解碼失敗：${err instanceof Error ? err.message : String(err)}`,
+      )
+      process.exitCode = 2
+      return
+    }
     const hit = listed.some((f) =>
       rules.some((r) => matchFileGlob(f, r.fileGlob || LEGACY_VUE_GLOB)),
     )

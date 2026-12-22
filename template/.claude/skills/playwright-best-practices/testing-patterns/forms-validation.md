@@ -393,7 +393,7 @@ test("validates email format", async ({ page }) => {
     "invalid",
     "missing@",
     "@nodomain.com",
-    "has spaces@mail.com",
+    "has spaces@example.com",
   ];
 
   for (const email of invalidEmails) {
@@ -402,7 +402,7 @@ test("validates email format", async ({ page }) => {
     await expect(page.getByText("Enter a valid email address")).toBeVisible();
   }
 
-  await emailField.fill("correct@domain.com");
+  await emailField.fill("correct@example.com");
   await emailField.blur();
   await expect(page.getByText("Enter a valid email address")).not.toBeVisible();
 });

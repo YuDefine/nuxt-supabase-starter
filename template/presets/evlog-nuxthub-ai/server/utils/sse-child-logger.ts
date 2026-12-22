@@ -126,7 +126,7 @@ async function runChildLogDrain(event: H3Event, emittedEvent: unknown) {
     | undefined
 
   if (!nitroApp) {
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- event.context 缺少 nitroApp 時無法走 evlog hook pipeline，以 console.warn 提示
     console.warn('[evlog] child log drain skipped — no nitroApp in event.context')
     return
   }
@@ -143,7 +143,7 @@ async function runChildLogDrain(event: H3Event, emittedEvent: unknown) {
       response: { status: event.node?.res?.statusCode ?? 200 },
     })
   } catch (error) {
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- evlog:enrich hook 失敗時無法再經 logger 回寫，以 console.error 保底輸出
     console.error('[evlog] enrich failed (child):', error)
   }
 
@@ -154,7 +154,7 @@ async function runChildLogDrain(event: H3Event, emittedEvent: unknown) {
       headers,
     })
   } catch (error) {
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- evlog:drain hook 失敗時無法再經 logger 回寫，以 console.error 保底輸出
     console.error('[evlog] drain failed (child):', error)
   }
 }

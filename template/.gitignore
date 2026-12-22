@@ -129,3 +129,6 @@ yarn-error.log*
 
 .evlog/
 .nostics.log
+
+!.agents/skills/
+!.clade/convention-exceptions.json

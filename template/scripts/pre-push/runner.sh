@@ -15,6 +15,7 @@
 #                        補 pre-commit staged 版的盲區——歷史既有違規）
 #   - data-perf-check   偵測 nuxt.config.* 才跑（全站掃 .vue setup context raw $fetch）
 #   - evlog-map-gate     CI workflow 有 evlog-map-gate 步驟才跑（照 CI 的 mode／cwd，判定與 CI 同一支）
+#   - impeccable-page-review  .github/actions/impeccable-page-review/gate.ts 散播到且 `gate.ts active`（採用標記）才跑；新頁面／新專案收據，判定與 CI 同一支；轉擋時刻見該 gate.ts 的 ENFORCE_FROM
 #   - test-typecheck     opt-in：CLADE_PREPUSH_TEST_TYPECHECK 非空才跑（=1 → typecheck:tests，
 #                        0／false／no／off 報設定錯誤，其他值 = script 名）；docs-only push（*.md / docs/**）跳過，
 #                        refs 算不出 fail-open 照跑；排在平行 checks 之後序列執行
@@ -90,7 +91,10 @@ CHECKS=(
   review-rules-ratchet  # patterns.json 全站掃 + baseline 比對（只擋新增違規；存量走分批清償）
   nuxt-ui-mixed-slot    # 全站掃 UDashboardPanel named template + stray 子元素混用（blocking；fleet 基線 0 hit）
   utable-slots          # 全站掃 UTable 內漏掉 -cell 後綴的 cell slot（blocking；fleet 基線 0 hit）
+  destructive-confirm   # 只擋「新增」的破壞性確認入口（blocking；既有違規不擋，件數比 merge-base 多才失敗）
+  nuxt-ui-menu          # 全站掃 Nuxt UI 選單刪節、缺 locale、寫死英文預設字串（warn-only 回溯型）
   evlog-map-gate        # 與 CI 同一道 evlog map gate（CI workflow 有這一步才跑；判定在 local.ts → run.sh）
+  impeccable-page-review # 新頁面／新專案 critique＋audit 收據（gate.ts 散播到且已啟用才跑；判定與 CI 同一支；轉擋時刻見 gate.ts ENFORCE_FROM）
 )
 
 for name in "${CHECKS[@]}"; do
@@ -132,9 +136,8 @@ compute_changed_paths() {
     # remote_sha 全 0 = remote 尚無該 ref（新 branch 首推）→ 沒有 diff base，fail-open
     [[ -z "${remote_sha:-}" || "$remote_sha" == "$ZERO_SHA" ]] && return 1
     git rev-parse --quiet --verify "${remote_sha}^{commit}" >/dev/null 2>&1 || return 1
-    # `-z | tr`：路徑不被 core.quotePath 跳脫（中文路徑否則帶引號，後面的 glob／docs/ 比對與
-    # review-rules scan 全落空）。CHANGED_FILE 仍是一行一筆。pipefail 下 git 失敗 → 管線失敗 → return 1。
-    git diff -z --name-only "$remote_sha" "$local_sha" | tr '\0' '\n' || return 1
+    # 保留 `-z`（NUL 分隔）原始輸出，避免含換行的合法 UTF-8 檔名被切斷；行分隔版由呼叫端從它轉出。
+    git diff -z --name-only "$remote_sha" "$local_sha" || return 1
   done < "$REFS_FILE"
   # 只推 tag（沒有任何 branch ref）→ 不做 path skip
   [[ "$saw_branch" == 1 ]] || return 1
@@ -150,6 +153,12 @@ relevance_globs() {
     # 五支全站 .vue 掃描。detector 本身被改動時也要跑：新 detector 會在既有存量上有新發現。
     native-picker-ban|data-perf-check|mutation-loading|nuxt-ui-mixed-slot|utable-slots)
       echo '*.vue scripts/checks/* vendor/scripts/checks/*' ;;
+    # 破壞性確認入口：.vue／.ts／.js／.mjs 的新增件數；detector 本身被改動也要跑
+    destructive-confirm)
+      echo '*.vue *.ts *.js *.mjs scripts/checks/* vendor/scripts/checks/*' ;;
+    # 選單寬度覆寫可以只寫在 app.config；locale 判定看 manifest 的 uiLanguage，以及 nuxt.config 與 app 樹 .ts／.js 的 html lang
+    nuxt-ui-menu)
+      echo '*.vue *.ts *.mts *.cts *.js *.mjs *.cjs .clade/manifest.json .claude/hub.json scripts/checks/* vendor/scripts/checks/*' ;;
     # 規則自身異動一律跑；規則的 fileGlob 另外問 scan.ts（見 check_is_relevant）
     review-rules-ratchet) echo 'vendor/review-rules/* review-rules-baseline.json' ;;
     # entry point（Nitro server 四類目錄、pages、Next route/page/middleware）、baseline 與放行單、
@@ -301,7 +310,7 @@ check_is_relevant() {
   # 當場被 cwd 底下的檔名取代，pattern 就不再是 pattern 了。`read -ra` 只做斷詞。
   local -a globs=()
   IFS=' ' read -ra globs <<< "$(relevance_globs "$name")"
-  while read -r p; do
+  while IFS= read -r -d '' p; do
     [[ -n "$p" ]] || continue
     for g in "${globs[@]}"; do
       # shellcheck disable=SC2053  # 右側刻意不加引號：這裡要的就是 glob 比對
@@ -343,7 +352,10 @@ for i in "${!CHECKS[@]}"; do
   SKIP_MSG[$i]=''
 done
 if [[ "$PATH_FILTER_ACTIVE" == '1' ]]; then
-  changed_n="$(grep -c . "$CHANGED_FILE" || true)"
+  changed_n=0
+  while IFS= read -r -d '' _changed_p; do
+    [[ -n "$_changed_p" ]] && changed_n=$((changed_n + 1))
+  done < "$CHANGED_FILE"
   echo "[clade pre-push] path filter: 本次 push 有 ${changed_n} 個 changed path"
   for i in "${!CHECKS[@]}"; do
     name="${CHECKS[$i]}"
@@ -410,7 +422,7 @@ run_test_typecheck() {
 
   if [[ "$PATH_FILTER_ACTIVE" == '1' ]]; then
     local p all_docs=1
-    while read -r p; do
+    while IFS= read -r -d '' p; do
       [[ -n "$p" ]] || continue
       case "$p" in
         *.md | docs/*) ;;

@@ -89,7 +89,7 @@ node vendor/scripts/checks/mutation-loading-detect.ts $(git diff --name-only <ba
 | handler 回傳 payload 未經 response schema `parse()` | `server/api/**` | API handler 出口必須有 response contract drift guard。 |
 | `shared/schemas/**` 與 handler / query / store 匯入漂移 | `server/api/**`、`app/**` | 若仍從 `shared/types/**` 匯入 request / response contract → 違反分層真相。 |
 
-**Reviewer 檢查方式**：`grep -rEn "from.*shared/types.*(Request|Response|Payload)" server/api/ app/`
+**Reviewer 檢查方式**：`rg -n "shared/types" -g "**/server/**" -g "**/app/**"` 找出匯入點（含 monorepo 的 `packages/*/server`、`packages/*/app`），逐條讀整段 import／export 子句（多行 import 要接回 `{` 到 `from`）：匯入名以 `Body`／`Request`／`Response`／`Payload`／`Input`／`Params`／`Query` 結尾、或路徑本身帶 request／response／payload，就是從 `shared/types` 匯入契約（`database.types` 除外）。clade 端的 fleet 掃描是 `audit-review-rules.ts` 的 `schema.importFromTypes`（同一判準，TS parser 讀子句）。
 
 ## Drizzle 邊界
 

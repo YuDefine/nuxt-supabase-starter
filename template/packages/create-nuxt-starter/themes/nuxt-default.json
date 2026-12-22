@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "nuxt-default",
+  "label": "Nuxt UI 預設",
+  "description": "Nuxt UI 官方預設組合：綠色主色、slate 灰階、Public Sans、圓角 0.25rem、跟隨系統明暗",
+  "status": "seed",
+  "statusNote": "起點值，待 presale-visual-direction-20261202 定版替換",
+  "primary": "green",
+  "neutral": "slate",
+  "font": "Public Sans",
+  "icons": "lucide",
+  "radius": 0.25,
+  "dark": "system"
+}

@@ -30,8 +30,10 @@
 // stdout 一行一筆（契約：specs/truth/features/cli/skip-gate/dsl.md）：
 //   `<verdict> <file> > <name> — <code>[ <detail>]`；另有 `info`／`hint` 前綴的輔助行。給人看的說明走 stderr。
 //
-// 辨認 skip 依賴 `typescript`（從 consumer 自己的 node_modules 解析）；找不到 → 判定模式 soft-skip exit 0
-// （非 TS repo，或 CI 還沒 install）；`--report`／`--init-baseline` 沒有 TS 就無從掃描 → exit 2。
+// 辨認 skip 依賴 `typescript`；解析順序與備援由 mutation.ts `resolveTypescriptDetailed` 為準，此處只記本閘的結果：
+//   - 解析不到（沒裝）→ 判定模式 soft-skip exit 0；`--report`／`--init-baseline`／`--shrink-baseline` 無從掃描 → exit 2
+//   - 裝了但沒有 JS API 且無備援（no-api）→ 判定模式只在「已採用且 diff 有測試檔」時 exit 2（不放行）；
+//     尚未採用或 diff 沒有測試檔不需要 TS，照常判定；掃描模式 exit 2
 //
 // 由 ~/clade vendor/scripts/checks/ 散播，請勿直接編輯 consumer 副本。
 
@@ -42,7 +44,7 @@ import { fileURLToPath } from 'node:url'
 
 import { findSkipSites } from '../lib/mutation-probe/revive.ts'
 import type { SkipSite } from '../lib/mutation-probe/revive.ts'
-import { loadTypescript } from '../lib/mutation-probe/mutation.ts'
+import { loadTypescript, loadedTypescriptState } from '../lib/mutation-probe/mutation.ts'
 import {
   BASELINE_REL_PATH,
   BaselineFormatError,
@@ -875,13 +877,24 @@ export async function main(args: string[], io: CliIo): Promise<number> {
     return 2
   }
 
+  // 判定模式（--staged／--against）在 no-api 時要等 collect 之後才定生死：尚未採用、或 diff 沒有測試檔，
+  // 根本不需要 typescript，不能因此擋 commit。掃描模式（--report 等）一開始就需要 TS。
+  let tsNoApi = false
   if (!loadTypescript()) {
+    const noApi = loadedTypescriptState() === 'no-api'
     if (report || init || shrink) {
-      io.stderr('skip-gate: 找不到 typescript（尚未 install？），無法辨認 skip\n')
+      io.stderr(
+        noApi
+          ? 'skip-gate: typescript 已安裝但沒有 JS API（TS 7 原生版），.pnpm 與 clade 自帶的 typescript 也都不可用，無法辨認 skip\n'
+          : 'skip-gate: 找不到 typescript（尚未 install？），無法辨認 skip\n',
+      )
       return 2
     }
-    io.stderr('skip-gate: 找不到 typescript（非 TS repo，或尚未 install）— soft-skip\n')
-    return 0
+    if (!noApi) {
+      io.stderr('skip-gate: 找不到 typescript（非 TS repo，或尚未 install）— soft-skip\n')
+      return 0
+    }
+    tsNoApi = true
   }
 
   const selfPath = process.argv[1] ?? 'skip-gate.ts'
@@ -921,6 +934,16 @@ export async function main(args: string[], io: CliIo): Promise<number> {
     if ('error' in collected) {
       io.stderr(`skip-gate: ${collected.error}\n`)
       return 2
+    }
+    if (tsNoApi) {
+      // 未採用（HEAD 與 index／base 都沒有 baseline）→ evaluate 只印 info 就 exit 0，不需要 TS。
+      const notAdopted = staged && collected.head === null && collected.base === null
+      if (!notAdopted && collected.files.length > 0) {
+        io.stderr(
+          'skip-gate: typescript 已安裝但沒有 JS API（TS 7 原生版），.pnpm 與 clade 自帶的 typescript 也都不可用，無法辨認 diff 內測試檔的 skip — 不放行\n',
+        )
+        return 2
+      }
     }
     const probeScript = join(here, '..', 'mutation-probe.ts')
     const result = evaluate(collected, {

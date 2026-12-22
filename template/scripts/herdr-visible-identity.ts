@@ -1,15 +1,21 @@
 #!/usr/bin/env node
 // 🔒 LOCKED — managed by clade · Source: vendor/scripts/herdr-visible-identity.ts · 改這裡無效，下次 propagate 會覆寫；請改 $CLADE_HOME/vendor/scripts/herdr-visible-identity.ts
 
-import { spawnSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { herdrArgsToRequest, herdrSocketCallSync } from './lib/herdr-socket.ts'
+import {
+  callerBackend,
+  hcAgentListReply,
+  hcRunHerdrCommand,
+  type CallerProofOptions,
+} from './lib/hc-herdr-shim.ts'
 import { isRecord } from './lib/json-unknown.ts'
+import { PANE_IDENTITY_ENV_KEYS } from './lib/pane-identity-env.ts'
 
 /** Daily work uses one server. A caller's pane ID has meaning only on that server. */
 export function defaultHerdrSocket(): string {
@@ -18,13 +24,125 @@ export function defaultHerdrSocket(): string {
 
 function canonical(path: string): string {
   try {
-    return realpathSync(path)
+    // 用 OS realpath(3)（realpathSync.native）：Node 的 JS realpathSync 在 symlink 目標
+    // 再次經過已展開過的 symlink 前綴（如 ~/.agy-homes/agy2/.cache -> ~/.cache）時會漏展第二次，
+    // 導致 defaultHerdrSocket symlink 與 HERDR_SOCKET_PATH 指向同檔卻比對失敗。
+    return realpathSync.native(path)
   } catch {
     return resolve(path)
   }
 }
 
+/**
+ * 在 hc（herdr-core）terminal 內。只有 `HC_TERMINAL_ID` 沒有 `HERDR_PANE_ID` 就是 hc（`HERDR_ENV=1` 可能是過期的：core 若從
+ * herdr pane 起，每個 hc terminal 都帶著起 core 那個 pane 的 `HERDR_ENV`／`HERDR_PANE_ID`）。
+ * 兩個變數都在時兩邊都可能是繼承來的（herdr server 從 hc terminal 起，每個 herdr pane 就繼承 `HC_TERMINAL_ID`），
+ * 身分只有一條證據規則——`callerBackend`（行程祖先鏈證明，證明不了就是 unproven）；這裡與它共用，不另立一套。
+ */
+export function isHcCaller(env: NodeJS.ProcessEnv = process.env): boolean {
+  return callerBackend(env) === 'hc'
+}
+
+/**
+ * 守門站點（改 pane／Tab 名、登記 daemon 身分）的共用判斷：這個環境不能當 herdr 身分用就回原因，否則 null。
+ * hc terminal 帶的 HERDR_ENV／HERDR_PANE_ID 是起 core 的 pane 留下的過期值；兩邊變數並存又證明不了是誰時同樣不動作
+ * （猜錯會動到別的 session 的 pane）。
+ */
+export function herdrIdentityRefusal(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!env.HC_TERMINAL_ID?.trim()) return null
+  const backend = callerBackend(env)
+  if (backend === 'hc')
+    return 'hc terminal（HC_TERMINAL_ID 有設）沒有 herdr 身分：它帶的 HERDR_ENV／HERDR_PANE_ID 是起 core 的 pane 留下的過期值'
+  if (backend === 'unproven')
+    return 'HC_TERMINAL_ID 與 HERDR_PANE_ID 並存、又證明不了這個行程在哪一邊（祖先鏈上沒有 herdr server／herdr-core，前景行程也對不上）：不當成 herdr 身分'
+  return null
+}
+
+/**
+ * 派工登記的主持者位址（brief 的 coordinator、watch 的 holder pane、completion 回到哪）：hc terminal 回 `HC_TERMINAL_ID`，
+ * herdr pane 回 `HERDR_PANE_ID`；兩個變數並存又證明不了在哪一邊回 null（猜錯會把 completion 送進別的 session）。
+ * 主持席改開在 hc terminal 後（沒有 HERDR_PANE_ID），派工與收割仍要認得它（機制 auto-dispatch-headless-after-coordinator-moved-to-hc-20261201）。
+ */
+export function coordinatorPaneId(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.HC_TERMINAL_ID?.trim()) {
+    const backend = callerBackend(env)
+    if (backend === 'hc') return env.HC_TERMINAL_ID.trim()
+    if (backend === 'unproven') return null
+  }
+  return env.HERDR_PANE_ID?.trim() || null
+}
+
+/**
+ * 把已證明的身分釘進這份 env（就地改），讓之後從它生出的子行程不必、也不會重新證明：
+ * `HC_TERMINAL_ID` 與 `HERDR_PANE_ID` 並存時，身分靠行程祖先鏈證明（`callerBackend`），而祖先鏈只在還掛在
+ * terminal 底下時成立——detached 的長跑行程（watch）啟動當下證明得了、結果記到行程結束，它之後生的子行程
+ * （自動加派執行器 → `brief.ts`）祖先鏈已斷，同一份 env 卻判成 unproven、`coordinatorPaneId` 回 null：
+ * 守門（watch 行程內）說有身分、執行器每件都死在 brief「取不到主持者位址」，整輪實派 0 還讓每件進 30 分冷卻。
+ * 證明是 hc → 刪掉 herdr 那組身分變數；證明是 herdr → 刪掉 hc 那組；證明不了或本來就只有一邊 → 不動
+ * （NEVER 用猜的釘：unproven 留著，守門與子行程一致判成沒有身分）。回釘住的那一邊，沒動回 null。
+ */
+export function pinProvenIdentity(
+  env: NodeJS.ProcessEnv = process.env,
+  proof: CallerProofOptions = {},
+): 'hc' | 'herdr' | null {
+  if (!env.HC_TERMINAL_ID?.trim() || !env.HERDR_PANE_ID?.trim()) return null
+  const backend = callerBackend(env, proof)
+  if (backend !== 'hc' && backend !== 'herdr') return null
+  for (const key of PANE_IDENTITY_ENV_KEYS)
+    if (key.startsWith('HC_') === (backend === 'herdr')) delete env[key]
+  return backend
+}
+
+/**
+ * 先釘住再讀位址：一次證明同時決定「env 留哪一邊」與「我是誰」。釘完兩個變數仍並存＝這次沒證明到，回 null——
+ * NEVER 接著另證一次：第二次可能剛好成功（unproven 只快取一小段），那時有位址、env 卻還帶兩邊，子行程判不出。
+ */
+export function pinnedCoordinatorPaneId(
+  env: NodeJS.ProcessEnv = process.env,
+  proof: CallerProofOptions = {},
+): string | null {
+  pinProvenIdentity(env, proof)
+  if (env.HC_TERMINAL_ID?.trim() && env.HERDR_PANE_ID?.trim()) return null
+  return coordinatorPaneId(env)
+}
+
+/**
+ * 有沒有可簽派工的主持者身分：hc terminal，或 `HERDR_ENV=1`＋`HERDR_PANE_ID` 的 herdr pane。
+ * auto-dispatch 的 no-herdr-identity 閘與 watch 的執行閘共用，NEVER 各站點只認 HERDR_ENV。
+ */
+export function hasCoordinatorIdentity(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (isHcCaller(env)) return true
+  return env.HERDR_ENV === '1' && Boolean(coordinatorPaneId(env))
+}
+
+export type CallerIdentity =
+  | { backend: 'herdr'; address: string }
+  | { backend: 'hc'; address: string }
+
+/**
+ * 呼叫者在哪個 multiplexer 的哪個位址：herdr pane 回 `HERDR_PANE_ID`（`wN:pX`），hc terminal 回
+ * `HC_TERMINAL_ID`（`tN`，`HC_MACHINE` 有設時是 `<machine>/tN`）。兩邊都不在回 undefined。
+ */
+export function callerIdentity(env: NodeJS.ProcessEnv = process.env): CallerIdentity | undefined {
+  const backend = callerBackend(env)
+  if (backend === 'unproven') return undefined
+  if (backend === 'hc') {
+    const terminal = env.HC_TERMINAL_ID!.trim()
+    const machine = env.HC_MACHINE?.trim()
+    return {
+      backend: 'hc',
+      address: machine && !terminal.includes('/') ? `${machine}/${terminal}` : terminal,
+    }
+  }
+  const pane = env.HERDR_PANE_ID?.trim()
+  return env.HERDR_ENV === '1' && pane ? { backend: 'herdr', address: pane } : undefined
+}
+
 export function assertDefaultHerdrCaller(env: NodeJS.ProcessEnv = process.env): void {
+  // hc terminal 內：這支檢查守的是 herdr default session 的 pane ID，hc 位址不經它；herdr 命令照送 default session。
+  // 身分證明不了（unproven）不在這裡擋：這支守的只是 socket，每個 herdr 命令與 launcher admission 都走它，而它們多半不用呼叫者身分；
+  // 拒絕只放在真的會綁身分／動別人 pane 的站點（herdrIdentityRefusal）。
+  if (isHcCaller(env)) return
   if (env.HERDR_ENV !== '1') return
   if (
     !env.HERDR_SOCKET_PATH ||
@@ -123,6 +241,22 @@ export function stripStatusPrefix(label: string): string {
     if (label.startsWith(prefix)) return label.slice(prefix.length).replace(/^\s+/u, '')
   }
   return label
+}
+
+const PANE_ID_PREFIX_RE = /^\[[^\]\s]+\]\s*/u
+
+/**
+ * 任務名稱本體：反覆剝掉前導的狀態符號與 `[pane-id]`，直到都沒有為止（不限層數、不限順序）。
+ * pane 顯示名會被 launcher（`[pane-id] `）與 HQ label watcher（狀態符號）反覆包裝，冷續接沿用顯示名時會疊成
+ * `⏳ [w1:p9] ❔ [w1:p5] #842 …`；凡是要從顯示名認回派工標籤的地方都走這裡。
+ */
+export function bareTaskLabel(label: string): string {
+  let current = label
+  for (;;) {
+    const next = stripStatusPrefix(current).replace(PANE_ID_PREFIX_RE, '')
+    if (next === current) return current
+    current = next
+  }
 }
 
 /** Exact match, or a match that differs only by a leading status symbol. */
@@ -281,13 +415,15 @@ export async function verifyVisibleIdentityAsync(
 /**
  * The verbs whose CLI output is the raw socket reply go straight to the default session's socket
  * (no process spawn, and the request leaves right after `connect()` so Herdr's 100 ms read poll is
- * mostly skipped — evidence/herdr-api-poll-100ms.md). Other verbs (`api snapshot`, `agent list`)
- * have CLI-side shaping and still go through the CLI.
+ * mostly skipped — evidence/herdr-api-poll-100ms.md). `api snapshot` verifies the default Herdr
+ * socket is absent/refused before returning an empty snapshot (failing loudly if a live Herdr
+ * server is still listening); other requests (hc addresses, `agent list`) are answered by hc, and
+ * anything else fails.
  */
 export function requestDefaultHerdr(args: string[]): unknown {
   const request = herdrArgsToRequest(args)
   if (request) return requestHerdrSocket(request, args)
-  return requestHerdrCli(args)
+  return requestHc(args)
 }
 
 function requestHerdrSocket(
@@ -308,20 +444,48 @@ function requestHerdrSocket(
   return reply
 }
 
-function requestHerdrCli(args: string[]): unknown {
-  // Herdr runs plugins with a bare system PATH that lacks its own install dir and passes the binary
-  // as HERDR_BIN_PATH instead.
-  const result = spawnSync(
-    process.env.HERDR_BIN_PATH || 'herdr',
-    ['--session', 'default', ...args],
-    {
-      encoding: 'utf8',
-      timeout: 10_000,
-      maxBuffer: 1024 * 1024,
-    },
+/** herdr 退役且 default socket 不在監聽時，`api snapshot` 的稽核對象是空集合。 */
+const RETIRED_EMPTY_SNAPSHOT = { result: { snapshot: { panes: [], tabs: [], layouts: [] } } }
+
+function readDefaultHerdrSnapshot(): { retired: boolean; reply: unknown } {
+  const sock = defaultHerdrSocket()
+  try {
+    lstatSync(sock)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { retired: true, reply: RETIRED_EMPTY_SNAPSHOT }
+    }
+    throw new Error(`無法確認 default Herdr socket（${code ?? 'error'}）：拒絕回報空稽核`, {
+      cause: error,
+    })
+  }
+  const probe = herdrSocketCallSync(sock, { method: 'workspace.list', params: {} }, 2_000)
+  if ('transport' in probe) {
+    if (
+      probe.transport.code === 'ENOENT' ||
+      probe.transport.code === 'ENOTDIR' ||
+      probe.transport.code === 'ECONNREFUSED'
+    ) {
+      return { retired: true, reply: RETIRED_EMPTY_SNAPSHOT }
+    }
+    throw new Error(
+      `Herdr socket workspace.list 失敗：${probe.transport.code} ${probe.transport.message}`,
+    )
+  }
+  // 仍有活著的 default Herdr server 時拒絕偽造缺 layout 的快照或回傳空稽核（避免把未退役的誤導標籤報成 0 問題）。
+  throw new Error(
+    'Herdr default socket 仍在監聽：herdr CLI 已退役，無法讀取含 layout 的完整 api snapshot，拒絕回報空稽核',
   )
-  if (result.error) throw result.error
-  if (result.status !== 0) throw new Error(result.stderr.trim() || 'Herdr 命令失敗')
+}
+
+function requestHc(args: string[]): unknown {
+  if (args.join(' ') === 'api snapshot') return readDefaultHerdrSnapshot().reply
+  const result =
+    hcRunHerdrCommand(args, { timeoutMs: 10_000 }) ??
+    (args.join(' ') === 'agent list' ? hcAgentListReply() : undefined)
+  if (!result) throw new Error(`herdr 已退役：\`herdr ${args.join(' ')}\` 沒有 hc 等價；改用 hc`)
+  if (result.status !== 0) throw new Error(result.stderr.trim() || 'hc 命令失敗')
   return JSON.parse(result.stdout)
 }
 
@@ -580,7 +744,13 @@ export async function main(): Promise<void> {
     strict: true,
   })
   if (values.audit) {
-    const findings = auditVisibleWork(requestDefaultHerdr)
+    const snap = readDefaultHerdrSnapshot()
+    if (snap.retired) {
+      process.stderr.write(
+        'herdr 已退役：沒有 Tab／pane 名稱層可稽核（hc 名稱在 hc run --name 時定），回報空集合\n',
+      )
+    }
+    const findings = auditVisibleWork(() => snap.reply)
     const misleading = findings.filter((finding) => finding.issue === 'misleading')
     const incomplete = findings.filter((finding) => finding.issue === 'incomplete')
     process.stdout.write(
@@ -590,7 +760,18 @@ export async function main(): Promise<void> {
     if (misleading.length) process.exitCode = 1
     return
   }
+  if (isHcCaller() && !values.pane) {
+    // hc 的名稱在 `hc run --name` 時就定了、沒有 Tab 這一層要驗：只確認位址並回報。
+    assertDefaultHerdrCaller()
+    process.stderr.write(`hc → ${callerIdentity()!.address}\n`)
+    return
+  }
   if (process.env.HERDR_ENV !== '1' && !values.pane) return
+  // 兩邊變數並存又證明不了是誰：不命名（猜錯會改到別的 session 的 pane），也不擋 launcher。
+  if (!values.pane && herdrIdentityRefusal()) {
+    process.stderr.write(`${herdrIdentityRefusal()}；略過命名\n`)
+    return
+  }
   assertDefaultHerdrCaller()
   const paneId = values.pane ?? process.env.HERDR_PANE_ID
   if (!paneId) throw new Error('Herdr caller 缺少 pane ID，停止啟動')
@@ -639,7 +820,7 @@ function invokedAsCli() {
   const entry = process.argv[1]
   if (!entry) return false
   try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url))
+    return realpathSync.native(entry) === realpathSync.native(fileURLToPath(import.meta.url))
   } catch {
     return entry === fileURLToPath(import.meta.url)
   }

@@ -52,7 +52,7 @@
  *
  * 繞行場景：session／profile 在前一次 Bash 呼叫 export 或定義 `$AB`（不攔；skill 規定每次 Bash 開頭重新 export，同串的會沿用判定）；
  * `bash -c '<agent-browser …>'`（不攔）；同一個 profile 一次寫名稱、一次寫目錄名（`cc3-yudefine` 與 `Profile 6`）經 Local State 對成同一個，不算換 profile；
- * 開本機網址後在同一個暫存 Chrome 跳外部網站（不攔，本機路線的已知缺口）；
+ * 開本機網址後在同一個暫存 Chrome 跳外部網站（清流 BF0261 起攔：匿名 daemon 的 Chrome 實際 user-data-dir 是 /tmp/agent-browser-chrome-* 且 open 外部網址 → 擋，見 `liveTempChromeDir()`）；
  * 改用 `AGENT_BROWSER_PROFILE=` 前綴（認得，視同 `--profile`）；弄壞判定（E1–E5 放行並告知，降級理由見上）。
  *
  * Locked 面：本 gate 不保護任何檔案，改它自己、它的測試不經過它（判定只看 agent-browser 呼叫）。
@@ -368,6 +368,46 @@ export function liveDaemonProfile(session: string, procRoot = '/proc'): string |
   return undefined
 }
 
+/**
+ * 事後檢查（清流 BF0261）：這個 session 的 Chrome 實際的 `--user-data-dir` 是不是 `/tmp/agent-browser-chrome-*`
+ * 且 daemon 沒綁桌面 profile（匿名 daemon）。回該目錄；沒有就回 undefined（/proc 讀不到也回 undefined → 放行）。
+ * 為什麼要看實際行程：只比對指令字串擋不住「本機路線開出的匿名 Chrome 後來被拿去跳外部網站」，
+ * Charles 看到的就是沒登入過的 /tmp 視窗（10-24 cc3、10-25 cc3 兩次）。
+ */
+export function liveTempChromeDir(session: string, procRoot = '/proc'): string | undefined {
+  let pids: string[]
+  try {
+    pids = readdirSync(procRoot).filter((d) => /^\d+$/.test(d))
+  } catch {
+    return undefined
+  }
+  for (const pid of pids) {
+    let cmdline: string
+    try {
+      cmdline = readFileSync(`${procRoot}/${pid}/cmdline`, 'latin1')
+    } catch {
+      continue
+    }
+    const m = /--user-data-dir=(\/tmp\/agent-browser-chrome-[^\0]*)/.exec(cmdline)
+    if (!m) continue
+    let raw: string
+    try {
+      raw = readFileSync(`${procRoot}/${pid}/environ`, 'latin1')
+    } catch {
+      continue
+    }
+    const vars = new Map<string, string>()
+    for (const kv of raw.split('\0')) {
+      const k = kv.indexOf('=')
+      if (k > 0) vars.set(kv.slice(0, k), kv.slice(k + 1))
+    }
+    if ((vars.get('AGENT_BROWSER_SESSION') ?? 'default') !== session) continue
+    if (vars.get('AGENT_BROWSER_PROFILE')) continue // 帶桌面 profile 的 daemon 複製到 /tmp 是正常流程
+    return m[1]
+  }
+  return undefined
+}
+
 export type FindingKind = 'switch' | 'path-profile' | 'temp-profile'
 
 export interface Finding {
@@ -454,9 +494,22 @@ export function judge(cmd: string, procRoot = '/proc', hookEnv: BaseEnv = proces
 
     // 3. 沒帶 profile、也沒有可沿用的匿名 daemon：會開出 /tmp 暫存 profile 的新 Chrome
     if (call.profile !== undefined || call.attach) continue
-    if (live === '') continue // 匿名 daemon 早就在跑，這個指令不會再開新的
-    if (anonLaunched.has(session)) continue
     const opensUrl = call.sub !== null && OPEN_SUBS.has(call.sub) && call.arg !== null
+    if (live === '') {
+      // 匿名 daemon 早就在跑，這個指令不會再開新的；但它若是 /tmp 暫存 Chrome（本機路線開的）、
+      // 現在要去外部網址，等於在沒登入過的 Chrome 裡跳外部網站——事後檢查擋下
+      if (
+        opensUrl &&
+        !call.allowTemp &&
+        !call.arg!.includes('$') &&
+        !isLocalUrl(call.arg!) &&
+        liveTempChromeDir(session, procRoot)
+      ) {
+        findings.push({ kind: 'temp-profile', session, expected: '', got: undefined })
+      }
+      continue
+    }
+    if (anonLaunched.has(session)) continue
     if (
       call.allowTemp ||
       // 網址是變數：判不出是不是本機，放行

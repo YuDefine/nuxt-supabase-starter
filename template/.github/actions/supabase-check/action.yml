@@ -64,7 +64,7 @@ runs:
 
         # types 路徑偵測、lint 輸出判讀、pgbot 結果解析都靠 node。缺了不能讓它靜默退化：
         # 偵測失敗會變成「types drift 檢查跳過」的 warning，與「沒有 types 檔」長得一樣
-        # （<consumer-a> 2026-09-16 在 CT 102 實測）。
+        # （perno 2026-09-16 在 CT 102 實測）。
         if ! command -v node >/dev/null 2>&1; then
           echo "::error::node not found on PATH. Add a 'uses: actions/setup-node' step before this action."
           echo "See vendor/snippets/supabase-ci/supabase-check.yml.template for the pinned step."
@@ -103,6 +103,8 @@ runs:
 
         if [ -n "$TYPES" ] && [ -f "$TYPES" ]; then
           echo "::group::types drift ($TYPES)"
+          # `--local`：v2.x 必須明確指定目標；v3 起本機是預設、`--local` 無作用只印 warning（仍可跑）。
+          # fleet pin 切到 v3 後才拿掉，見 clade vendor/snippets/supabase-ci/README.md § CLI v3 適配。
           supabase gen types typescript --local > "$TYPES"
           if git diff --ignore-space-at-eol --exit-code --quiet -- "$TYPES"; then
             echo "types match migrations"

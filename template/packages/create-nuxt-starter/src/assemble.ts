@@ -8,11 +8,21 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { dirname, join, resolve } from 'pathe'
+import { join, resolve } from 'pathe'
 import { applyEvlogPreset } from './evlog-preset'
-import { getModuleById } from './features'
-import { applyOverlay } from './overlays'
+import { copyDirectory, copyDirectoryFiltered } from './copy-tree'
+import { featureOverlayManifest, getModuleById } from './features'
+import {
+  applyOverlay,
+  applyOverlayFromDir,
+  applyOverlayManifest,
+  loadOverlayManifest,
+  loadUntrustedOverlayManifest,
+  preflightOverlay,
+  type OverlaySelections,
+} from './overlays'
 import { applyStripManifest, loadStripManifest } from './strip-manifest'
+import { THEME_REQUIRED_FEATURE, applyTheme, loadTheme } from './themes'
 import {
   DB_STACKS_WITHOUT_SUPABASE,
   DEFAULT_DB_STACK,
@@ -20,6 +30,8 @@ import {
   type DbStack,
   type EvlogPreset,
 } from './types'
+
+export { copyDirectory } from './copy-tree'
 
 const TEMPLATES_DIR = resolve(import.meta.dirname, '..', 'templates')
 const STARTER_ROOT = resolve(import.meta.dirname, '..', '..', '..')
@@ -31,6 +43,14 @@ export interface AssembleProjectOptions {
    * 既有的 `.gitignore` 聯集，而不是直接覆蓋掉它。
    */
   mergeExistingGitignore?: boolean
+  /** 主題檔位 id（themes/<id>.json）；寫死進 app.config.ts / main.css / nuxt.config.ts。 */
+  theme?: string
+  /**
+   * 外部 overlay 目錄（plans/82 S2 `--overlay-source`；已解析成本機目錄、內含 manifest.json）。
+   * 依序在 dbStack overlay 之後、placeholder 替換之前套用，所以 overlay 檔內的
+   * `{{projectName}}` 會被換掉，主題／evlog preset 仍疊在最上層。
+   */
+  overlaySources?: string[]
 }
 
 export function assembleProject(
@@ -42,6 +62,73 @@ export function assembleProject(
   dbStack: DbStack = DEFAULT_DB_STACK,
   options: AssembleProjectOptions = {},
 ): void {
+  // 主題只對 Nuxt UI 生效：沒有 ui feature 就在寫第一個檔之前拒絕（CLI 端已自動補 ui）。
+  if (options.theme && !selectedFeatureIds.includes(THEME_REQUIRED_FEATURE)) {
+    throw new Error(
+      `主題檔位 ${options.theme} 需要 ${THEME_REQUIRED_FEATURE} feature（@nuxt/ui），目前 features 沒有它`,
+    )
+  }
+
+  const overlaySelections: OverlaySelections = {
+    auth: inferAuthSelection(selectedFeatureIds),
+    dbStack,
+    features: selectedFeatureIds,
+  }
+  // 就地展開：使用者既有的根層項目（.gitignore 除外，它走合併）不得被外部 overlay 覆寫或刪除。
+  const protectedEntries = new Set<string>(
+    options.mergeExistingGitignore && existsSync(targetDir)
+      ? readdirSync(targetDir).filter((entry) => entry !== '.gitignore')
+      : [],
+  )
+  const existingGitignoreRules =
+    options.mergeExistingGitignore === true && existsSync(join(targetDir, '.gitignore'))
+  const orderedFeatures = orderByDependency(selectedFeatureIds)
+  const dbOverlayDir = join(TEMPLATES_DIR, 'overlays', 'db-nuxthub-d1')
+
+  // 0. 寫任何檔之前先驗完所有 overlay（相容性、symlink、路徑邊界、保留檔）——
+  // 半成品會讓補旗標重跑時撞上 TARGET_OCCUPIED。先把所有外部 overlay manifest 載入，
+  // 組成完整將套用名單，讓 [overlay-a, overlay-b] 任一方宣告 conflicts_with 另一方都在寫檔前被擋。
+  const externalOverlays = (options.overlaySources ?? []).map((dir) => ({
+    dir,
+    manifest: loadUntrustedOverlayManifest(dir),
+  }))
+  const dbManifest = dbStack === 'nuxthub-d1' ? loadOverlayManifest(dbOverlayDir) : undefined
+  const allOverlayNames: string[] = [
+    ...selectedFeatureIds,
+    ...(dbManifest ? [dbManifest.name] : []),
+    ...externalOverlays.map((entry) => entry.manifest.name),
+  ]
+  const dbSlotIndex = dbManifest ? selectedFeatureIds.length : -1
+  const externalSlotOffset = selectedFeatureIds.length + (dbManifest ? 1 : 0)
+  const otherOverlays = (selfSlotIndex: number): string[] =>
+    allOverlayNames.filter((_, index) => index !== selfSlotIndex)
+
+  {
+    for (const featureId of orderedFeatures) {
+      const mod = getModuleById(featureId)
+      if (!mod) continue
+      const overlayDir = join(TEMPLATES_DIR, mod.templateDir)
+      preflightOverlay(featureOverlayManifest(mod, existsSync(overlayDir)), overlayDir, {
+        ...overlaySelections,
+        overlays: otherOverlays(selectedFeatureIds.indexOf(featureId)),
+      })
+    }
+    if (dbManifest) {
+      preflightOverlay(dbManifest, dbOverlayDir, {
+        ...overlaySelections,
+        overlays: otherOverlays(dbSlotIndex),
+      })
+    }
+    for (const [index, { dir: sourceDir, manifest }] of externalOverlays.entries()) {
+      preflightOverlay(
+        manifest,
+        sourceDir,
+        { ...overlaySelections, overlays: otherOverlays(externalSlotOffset + index) },
+        { untrusted: true, protectedEntries, keepGitignore: existingGitignoreRules },
+      )
+    }
+  }
+
   // 1. Copy base template
   const existingGitignore =
     options.mergeExistingGitignore && existsSync(join(targetDir, '.gitignore'))
@@ -52,15 +139,18 @@ export function assembleProject(
     mergeGitignore(join(targetDir, '.gitignore'), existingGitignore)
   }
 
-  // 2. Apply feature overlays in dependency order
-  const orderedFeatures = orderByDependency(selectedFeatureIds)
+  // 2. Apply feature overlays in dependency order —— 與 dbStack／外部 overlay 走同一套
+  // manifest 套用器（plans/82 S2）；feature manifest 由 features.ts 合成，不另存一份。
   for (const featureId of orderedFeatures) {
     const mod = getModuleById(featureId)
     if (!mod) continue
     const overlayDir = join(TEMPLATES_DIR, mod.templateDir)
-    if (existsSync(overlayDir)) {
-      copyDirectory(overlayDir, targetDir)
-    }
+    applyOverlayManifest(
+      targetDir,
+      featureOverlayManifest(mod, existsSync(overlayDir)),
+      overlayDir,
+      overlaySelections,
+    )
   }
 
   // 3. Generate package.json
@@ -101,15 +191,35 @@ export function assembleProject(
   copyGatePlaybookPack(targetDir)
 
   // 9. Apply database stack overlay before evlog preset files are layered on top.
-  if (dbStack === 'nuxthub-d1') {
+  // overlays 含所有將套用對象（排除自身），確保雙向 conflicts_with 一致。
+  if (dbManifest) {
     applyOverlay(targetDir, 'db-nuxthub-d1', {
-      auth: inferAuthSelection(selectedFeatureIds),
-      dbStack,
+      ...overlaySelections,
+      overlays: otherOverlays(dbSlotIndex),
     })
+  }
+
+  // 9b. 外部 overlay（--overlay-source）：同一套 manifest，conflicts_with 看得到所有其他將套用 overlay。
+  for (const [index, { dir: sourceDir }] of externalOverlays.entries()) {
+    applyOverlayFromDir(
+      targetDir,
+      sourceDir,
+      { ...overlaySelections, overlays: otherOverlays(externalSlotOffset + index) },
+      { untrusted: true, protectedEntries, keepGitignore: existingGitignoreRules },
+    )
+    // 外部 overlay 的 add／copy_dir 可能整檔覆蓋 .gitignore：再併一次，使用者既有的規則永遠在最前面。
+    if (existingGitignore !== undefined) {
+      mergeGitignore(join(targetDir, '.gitignore'), existingGitignore)
+    }
   }
 
   // 10. Replace template placeholders
   replacePlaceholders(targetDir, projectName)
+
+  // 10b. 主題檔位（plans/82 S1）：在 nuxt.config.ts 生成之後、strip 之前寫入。
+  if (options.theme) {
+    applyTheme(targetDir, loadTheme(options.theme))
+  }
 
   // 11. Apply evlog preset (overlay file set on top of starter template)
   // baseline 是 default — starter template 自家已含 baseline wiring (M3b.1)，
@@ -176,45 +286,6 @@ function mergeGitignore(gitignorePath: string, existingContent: string): void {
 
   const base = existingContent.endsWith('\n') ? existingContent : `${existingContent}\n`
   writeFileSync(gitignorePath, `${base}\n# --- nuxt-supabase-starter ---\n${added.join('\n')}\n`)
-}
-
-function copyDirectory(src: string, dest: string): void {
-  if (!existsSync(src)) return
-
-  const entries = readdirSync(src, { withFileTypes: true })
-  for (const entry of entries) {
-    const srcPath = join(src, entry.name)
-    const destPath = join(dest, entry.name)
-
-    if (entry.name === '.gitkeep') continue
-
-    if (entry.isDirectory()) {
-      mkdirSync(destPath, { recursive: true })
-      copyDirectory(srcPath, destPath)
-    } else {
-      mkdirSync(dirname(destPath), { recursive: true })
-      cpSync(srcPath, destPath)
-    }
-  }
-}
-
-function copyDirectoryFiltered(src: string, dest: string, exclude: Set<string>): void {
-  if (!existsSync(src)) return
-
-  const entries = readdirSync(src, { withFileTypes: true })
-  for (const entry of entries) {
-    if (entry.name === '.gitkeep' || exclude.has(entry.name)) continue
-    const srcPath = join(src, entry.name)
-    const destPath = join(dest, entry.name)
-
-    if (entry.isDirectory()) {
-      mkdirSync(destPath, { recursive: true })
-      copyDirectoryFiltered(srcPath, destPath, exclude)
-    } else {
-      mkdirSync(dirname(destPath), { recursive: true })
-      cpSync(srcPath, destPath)
-    }
-  }
 }
 
 function copyTemplateClaudeAssets(targetDir: string): void {

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "warm-stone",
+  "label": "Warm 暖調",
+  "description": "橘色主色搭 stone 暖灰階、DM Sans、圓角 0.375rem、預設淺色；偏內容／生活服務類（Notion、Airbnb 一類的溫和感）",
+  "status": "seed",
+  "statusNote": "起點值，待 presale-visual-direction-20261202 定版替換",
+  "primary": "orange",
+  "neutral": "stone",
+  "font": "DM Sans",
+  "icons": "lucide",
+  "radius": 0.375,
+  "dark": "light"
+}

@@ -153,7 +153,9 @@ function diffLint(lint: Dict, base: Dict, locked: string[]): Deviation[] {
       const e = asDict(expected)
       for (const sub of new Set([...Object.keys(a), ...Object.keys(e)])) {
         if (JSON.stringify(a[sub]) !== JSON.stringify(e[sub])) {
-          out.push({ kind: 'lint-option', target: `${key}.${sub}` })
+          // 登記「開 type-aware」只放行值為 true；false、null、整個拿掉都另成「關閉」目標。
+          const off = key === 'options' && sub === 'typeAware' && a[sub] !== true
+          out.push({ kind: 'lint-option', target: off ? `${key}.${sub}=false` : `${key}.${sub}` })
         }
       }
     } else if (JSON.stringify(actual) !== JSON.stringify(expected)) {

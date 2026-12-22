@@ -6,14 +6,18 @@
 // 契約：specs/truth/contracts/mutation-probe-cli.md § 1（輸入、前置判定）、
 //       specs/truth/data/break-receipt.md（`na_reason`、`site_scope`）。
 //
-// `site_scope` 用 `typescript` AST 判突變點是否在函式本體內；`typescript` 從 consumer 自己的
-// node_modules 解析，讀不到時一律 `unknown`（不誤報成 module-level）。
+// `site_scope` 用 `typescript` AST 判突變點是否在函式本體內；`typescript` 先從 consumer 自己的 node_modules 解析，
+// 解析不到可用 API（沒裝，或 TS 7 只匯出版本號）時退到 `.pnpm` 內的 typescript@*、再退到 clade 自帶的
+// （順序與條件唯一定義在 `resolveTypescriptDetailed`）；都沒有時 `site_scope` 一律 `unknown`（不誤報成 module-level），
+// 閘門端依 `loadedTypescriptState()` 區分「沒裝」與「已安裝但沒有 JS API」。
 //
 // 由 ~/clade vendor/scripts/lib/ 散播，請勿直接編輯 consumer 副本。
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { extname, join } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { isTestPath } from '../../checks/source-assert-detect.ts'
 import { findOccurrence } from './mutation-core.mjs'
@@ -150,16 +154,119 @@ export function judgeApplicability(root: string, m: MutationInput): NaReason | n
 type TsApi = typeof import('typescript')
 
 let tsCache: TsApi | null | undefined
+let tsStateCache: TypescriptInstallState | undefined
 
-/** 從呼叫端 repo 的 node_modules 取 `typescript`；取不到回 null。 */
-export function loadTypescript(): TsApi | null {
-  if (tsCache !== undefined) return tsCache
+/** `typescript` 在呼叫端視角的狀態：可用／完全沒裝／已安裝但沒有 JS API（TS 7 原生版）。 */
+export type TypescriptInstallState = 'ok' | 'not-installed' | 'no-api'
+
+/**
+ * 這個模組真的是可解析原始碼的 `typescript` 編譯器 API 嗎？
+ * TS 7（native）的 CJS 入口只匯出 `{ version, versionMajorMinor }`，沒有 `createSourceFile`／`ScriptKind`，
+ * 直接 `ts.ScriptKind.TS` 會丟 TypeError。
+ */
+function isUsableTs(m: unknown): m is TsApi {
+  if (typeof m !== 'object' && typeof m !== 'function') return false
+  if (m === null) return false
+  return (
+    typeof Reflect.get(m, 'createSourceFile') === 'function' &&
+    typeof Reflect.get(m, 'ScriptKind') === 'object' &&
+    typeof Reflect.get(m, 'ScriptTarget') === 'object' &&
+    typeof Reflect.get(m, 'SyntaxKind') === 'object'
+  )
+}
+
+function tryRequire(from: string, id: string): unknown {
   try {
-    tsCache = createRequire(import.meta.url)('typescript') as TsApi
+    return createRequire(from)(id)
   } catch {
-    tsCache = null
+    return null
   }
-  return tsCache
+}
+
+/**
+ * 備援：`typescript` 入口不可用（TS 7）時，沿 `from` 往上找各層 `node_modules/.pnpm/typescript@*`，
+ * 取版本最高且 API 完整者（TS 5／6 仍可列 test case 名稱）。找不到回 null。
+ */
+function findPnpmTypescript(from: string): TsApi | null {
+  let dir = dirname(from)
+  for (;;) {
+    const store = join(dir, 'node_modules', '.pnpm')
+    if (existsSync(store)) {
+      const majors = (name: string): number[] =>
+        name
+          .slice('typescript@'.length)
+          .split(/[.+_-]/)
+          .map((p) => Number.parseInt(p, 10) || 0)
+      const candidates = readdirSync(store)
+        .filter((n) => n.startsWith('typescript@'))
+        .toSorted((a, b) => {
+          const pa = majors(a)
+          const pb = majors(b)
+          for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return (pb[i] ?? 0) - (pa[i] ?? 0)
+          return 0
+        })
+      for (const name of candidates) {
+        const pkgJson = join(store, name, 'node_modules', 'typescript', 'package.json')
+        if (!existsSync(pkgJson)) continue
+        const mod = tryRequire(pkgJson, 'typescript')
+        if (isUsableTs(mod)) return mod
+      }
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+}
+
+/** 最後備援：clade 自己的 typescript（`CLADE_HOME`，預設 `~/offline/clade`）；沒有或 API 不完整回 null。 */
+function findCladeTypescript(): TsApi | null {
+  const home = process.env.CLADE_HOME?.trim() || join(homedir(), 'offline', 'clade')
+  const mod = tryRequire(join(home, 'package.json'), 'typescript')
+  return isUsableTs(mod) ? mod : null
+}
+
+/**
+ * 解析 `from`（檔案絕對路徑）視角的 `typescript`，依序：入口 API 完整 → `.pnpm` 內 `typescript@*` → clade 自帶的。
+ * `state` 區分兩種取不到：完全沒裝（`not-installed`，呼叫端可 soft-skip），與入口存在但沒有 JS API
+ * （`no-api`，TS 7）——後者是閘門永久停用，呼叫端 MUST 擋下，NEVER 當「尚未 install」放行。
+ */
+function resolveTypescriptDetailed(from: string): {
+  ts: TsApi | null
+  state: TypescriptInstallState
+} {
+  const entry = isAbsolute(from) ? from : resolve(from)
+  const direct = tryRequire(entry, 'typescript')
+  if (isUsableTs(direct)) return { ts: direct, state: 'ok' }
+  const fallback = findPnpmTypescript(entry) ?? findCladeTypescript()
+  if (fallback) return { ts: fallback, state: 'ok' }
+  return { ts: null, state: direct === null ? 'not-installed' : 'no-api' }
+}
+
+export function resolveTypescript(from: string): TsApi | null {
+  return resolveTypescriptDetailed(from).ts
+}
+
+export function typescriptInstallState(from: string): TypescriptInstallState {
+  return resolveTypescriptDetailed(from).state
+}
+
+function loadTypescriptDetailed(): void {
+  if (tsCache !== undefined) return
+  const r = resolveTypescriptDetailed(fileURLToPath(import.meta.url))
+  tsCache = r.ts
+  tsStateCache = r.state
+}
+
+/** 從呼叫端 repo 的 node_modules 取 `typescript`；取不到或 API 不完整回 null（原因見 `loadedTypescriptState`）。 */
+export function loadTypescript(): TsApi | null {
+  loadTypescriptDetailed()
+  return tsCache ?? null
+}
+
+/** `loadTypescript()` 為 null 時的原因：沒裝（可 soft-skip）或已安裝但沒有 JS API（MUST 擋下）。 */
+export function loadedTypescriptState(): TypescriptInstallState {
+  loadTypescriptDetailed()
+  return tsStateCache ?? 'not-installed'
 }
 
 /**

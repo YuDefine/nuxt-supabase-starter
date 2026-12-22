@@ -31,6 +31,7 @@ import {
   SCOPE_PLACEMENTS,
   TRUTH_FEATURES_PREFIX,
   parseScopeInventory,
+  isDeltaPathOutsideRepo,
   parseTruthDeltaFile,
   parseWorkKind,
   readPlanDeltas,
@@ -52,6 +53,11 @@ import {
   hashTruth,
   hadCommittedLifecycleFrontmatter,
   resolveLifecycleFile,
+  planDir,
+  selectLifecycle,
+  pathMissing,
+  statUnlessMissing,
+  WipRefusalError,
 } from './plan-paths.ts'
 import { readGitStatus } from '../lib/git-status-z.ts'
 
@@ -87,7 +93,7 @@ export interface ReadinessResult {
   acceptanceCommand: string | null
   /** plan 宣告的工作種類；null＝沒判過（或值域外），照完整要求集。 */
   work_kind: WorkKind | null
-  /** 這次套用的要求集：`full`＝現行完整 readiness，`regression`＝只要迴歸錨點。 */
+  /** 這次套用的要求集：`full`＝現行完整 readiness，`regression`＝只要迴歸錨點，`minimal`＝純量測的 lifecycle 結構檢查。 */
   requirement_set: RequirementSet
   findings: GateFinding[]
 }
@@ -283,19 +289,65 @@ export function checkLifecycleLayout(root: string, workId: string): GateFinding[
   return findings
 }
 
-export function listPlans(root: string): PlanRef[] {
+/** strict 列舉時，plans 目錄或某個 package 的 lifecycle 檔讀不到（權限、I/O、解不開的 symlink）。 */
+export class PlanListUnreadableError extends WipRefusalError {}
+
+function readStrict<T>(rel: string, read: () => T): T {
+  try {
+    return read()
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? String(error)
+    throw new PlanListUnreadableError(
+      `${rel} unreadable (${code}); refusing to count plans without it`,
+      { cause: error },
+    )
+  }
+}
+
+function lifecycleToList(
+  root: string,
+  name: string,
+  strict: boolean,
+): { path: string; text: string } | null {
+  if (!strict) {
+    const path = resolveLifecycleFile(root, name).path
+    return existsSync(path) ? { path, text: readFileSync(path, 'utf8') } : null
+  }
+  const pkg = `${PLAN_ROOT}/${name}`
+  // plans 目錄裡的一般檔案不是 package。
+  if (!readStrict(pkg, () => statUnlessMissing(join(root, pkg)))?.isDirectory()) return null
+  const read = (leaf: string) => {
+    const rel = `${pkg}/${leaf}`
+    return readStrict(rel, () =>
+      statUnlessMissing(join(root, rel)) === null ? null : readFileSync(join(root, rel), 'utf8'),
+    )
+  }
+  const { file, text } = selectLifecycle(read(LIFECYCLE_FILE), read(LEGACY_LIFECYCLE_FILE))
+  return text === null ? null : { path: join(planDir(root, name), file), text }
+}
+
+/**
+ * `strict`：計數會變成上限依據的呼叫端（WIP gate、棘輪）用。只有「plans 目錄不存在」算零份、「這個 entry
+ * 沒有 lifecycle 檔」算略過；其餘讀不到一律 throw，NEVER 當成不存在而少算。strict 路徑 NEVER 用 `existsSync`
+ * （它把權限與 I/O 錯誤一律回 false）。
+ */
+export function listPlans(root: string, opts: { strict?: boolean } = {}): PlanRef[] {
+  const strict = opts.strict === true
   const dir = join(root, PLAN_ROOT)
-  if (!existsSync(dir)) return []
+  const names = strict
+    ? readStrict(PLAN_ROOT, () => (pathMissing(root, PLAN_ROOT) ? [] : readdirSync(dir)))
+    : existsSync(dir)
+      ? readdirSync(dir)
+      : []
   const out: PlanRef[] = []
-  for (const name of readdirSync(dir).toSorted()) {
-    const p = resolveLifecycleFile(root, name).path
-    if (!existsSync(p)) continue
-    const text = readFileSync(p, 'utf8')
-    const workId = readFrontmatterField(text, 'work_id') ?? name
+  for (const name of names.toSorted()) {
+    const found = lifecycleToList(root, name, strict)
+    if (!found) continue
+    const workId = readFrontmatterField(found.text, 'work_id') ?? name
     out.push({
       workId: name,
-      path: toPosix(relative(root, p)),
-      status: readFrontmatterField(text, 'status') ?? 'active',
+      path: toPosix(relative(root, found.path)),
+      status: readFrontmatterField(found.text, 'status') ?? 'active',
       slug: slugOfWorkId(workId) ?? slugOfWorkId(name) ?? name,
     })
   }
@@ -759,6 +811,7 @@ export function checkReadiness(
   const anchors = regressionAnchors(deltas)
   const set = requirementSet(kind, anchors)
   findings.push(...kindDeltaMismatches(root, planRel, kind, deltas))
+  findings.push(...deltaPathFindings(planRel, deltas))
   if (kind === 'acceptance-gap')
     findings.push(...scopeInventoryFindings(planRel, planText, deltas).findings)
 
@@ -795,18 +848,20 @@ export function checkReadiness(
     })
   }
 
-  // 2. full：features/acceptance/**；regression：迴歸錨點代替 plan acceptance 定義「要驗什麼」
+  // 2. full：features/acceptance/**；regression：迴歸錨點代替 plan acceptance 定義「要驗什麼」；
+  //    minimal：兩者皆不要求，但 package 仍提供的 acceptance feature 照查情境數
   const usableAnchors = anchors.filter((a) => a.action === 'NOOP' || a.state === 'applied')
-  if (set === 'full') {
+  if (set === 'full' || set === 'minimal') {
     const featuresRel = `${PLAN_ROOT}/${workId}/features/acceptance`
     const featuresDir = join(planDirOf(root, workId), 'features', 'acceptance')
     const featureFiles = walkFiles(featuresDir, (n) => n.endsWith('.feature'))
     if (featureFiles.length === 0) {
-      findings.push({
-        code: 'acceptance-features-missing',
-        path: `${featuresRel}/**/*.feature`,
-        detail: 'no acceptance feature file; "done" has no observable definition',
-      })
+      if (set === 'full')
+        findings.push({
+          code: 'acceptance-features-missing',
+          path: `${featuresRel}/**/*.feature`,
+          detail: 'no acceptance feature file; "done" has no observable definition',
+        })
     } else {
       const scenarios = featureFiles.flatMap((file) =>
         parseFeatureScenarios(
@@ -822,7 +877,7 @@ export function checkReadiness(
         })
       }
     }
-  } else if (usableAnchors.length === 0) {
+  } else if (set === 'regression' && usableAnchors.length === 0) {
     findings.push({
       code: 'regression-anchor-missing',
       path: lifecycleDeltaRef(root, workId),
@@ -844,7 +899,7 @@ export function checkReadiness(
     })
   }
   const acceptanceCommand = readFrontmatterField(planText, 'acceptance_command')
-  if (!acceptanceCommand) {
+  if (!acceptanceCommand && set !== 'minimal') {
     findings.push({
       code: 'acceptance-command-missing',
       path: `${planRel}:frontmatter.acceptance_command`,
@@ -863,7 +918,8 @@ export function checkReadiness(
       path: `${planRel}:frontmatter.truth_baseline`,
       detail: `plan records no truth baseline; it cannot tell whether ${TRUTH_ROOT} moved under it`,
     })
-  } else {
+  } else if (set !== 'minimal') {
+    // minimal 不判新鮮度，也就不讀 truth：純量測的 readiness NEVER 依賴無關 truth 檔可讀
     const current = hashTruth(root)
     if (current !== baseline) {
       findings.push({
@@ -906,7 +962,8 @@ export function checkReadiness(
             : `${step.status} step: ${step.keyword} ${step.name}`,
         })
       }
-      if (set === 'regression') {
+      // minimal 不要求錨點，但列了錨點又給了 acceptance_command，就照 regression 要求錨點在 run 裡
+      if (set === 'regression' || set === 'minimal') {
         for (const anchor of usableAnchors) {
           if (dry.ran.some((r) => r.uri === anchor.feature && r.title === anchor.title)) continue
           findings.push({
@@ -946,9 +1003,23 @@ const DSL_FILE_RE = /(^|\/)dsl\.(md|yml)$/u
  * - `bug-covered`：沒有 MODIFY／DELETE；ADD 只落在已存在的 truth `.feature`；不碰 DSL（要新句型＝原本沒有 scenario）
  * - `refactor`：truth features／contracts／data 沒有 MODIFY／DELETE（行為要變就是 behavior）
  * - `bug-uncovered`、`acceptance-gap`：至少一列 ADD 到 truth features（正確行為要寫進 truth）
+ * - `other`：見 `specs/truth/work-lifecycle.md` § Work kind
  * - `behavior`、未宣告：不限制
+ *
+ * readiness 與 `checkClose`（`other`）共用。路徑在解析時已正規化（`normalizeDeltaUnit`）。
  */
-function kindDeltaMismatches(
+/** 路徑解析到 repo 外的 delta 列：truth 一律在 repo 內，這種列 NEVER 當成有效紀錄。readiness 與 close 共用。 */
+export function deltaPathFindings(planRel: string, deltas: readonly TruthDelta[]): GateFinding[] {
+  return deltas
+    .filter((d) => d.state !== 'withdrawn' && isDeltaPathOutsideRepo(d.unit))
+    .map((d) => ({
+      code: 'delta-path-outside-repo',
+      path: planRel,
+      detail: `${d.id} ${d.unit} resolves outside the repo; truth paths are repo-relative — fix or withdraw the row`,
+    }))
+}
+
+export function kindDeltaMismatches(
   root: string,
   planRel: string,
   kind: WorkKind | null,
@@ -1004,6 +1075,19 @@ function kindDeltaMismatches(
         mismatch(
           `${d.id} ${d.action}s behavior truth (${path}); a refactor keeps behavior unchanged — if the behavior changes, it is behavior work`,
           'behavior',
+        )
+      }
+    }
+  } else if (kind === 'other') {
+    for (const d of live) {
+      const [path] = splitDeltaUnit(d.unit)
+      if (
+        d.action !== 'NOOP' &&
+        (TRUTH_BEHAVIOR_PREFIXES.some((p) => path.startsWith(p)) || DSL_FILE_RE.test(path))
+      ) {
+        mismatch(
+          `${d.id} ${d.action}s behavior truth (${path}); other is pure measurement and leaves behavior unchanged — re-judge as behavior, bug-uncovered, bug-covered, refactor, or acceptance-gap`,
+          null,
         )
       }
     }
@@ -1201,6 +1285,7 @@ export function checkAcceptanceClose(
  *
  * 先紅後綠不適用 `refactor`：重構的錨點釘住的是**不變**的行為，按定義不會紅。`acceptance-gap` 也不逐錨點
  * 要求：盤點表裡本來就正確的行為不會紅，它的先紅後綠由 `checkAcceptanceGapClose` 對 bug 列與 e2e 錨點要求。
+ * `other` 的豁免範圍見 `specs/truth/work-lifecycle.md` § Work kind。
  * 判決以 report 的 repo-relative uri ＋ 標題為鍵（FR-017），同檔名不同目錄的 feature 不互相冒用。
  */
 /** truth baseline 過期時的處置指令：新格式用 `rebaseline`，legacy 沿用 `apply-delta --recheck`。 */
@@ -1278,6 +1363,7 @@ export function checkRegressionAnchorsClose(
     if (
       kind !== 'refactor' &&
       kind !== 'acceptance-gap' &&
+      !(kind === 'other' && anchor.action === 'NOOP') &&
       !history.some((v) => v.verdict === 'failed' && v.atMs < latest.atMs)
     ) {
       findings.push({

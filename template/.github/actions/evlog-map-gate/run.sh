@@ -51,7 +51,12 @@ fi
 # 路徑 MUST 先 resolve 成絕對路徑再 require：`require('template/package.json')` 會被當成
 # 套件名去 node_modules 找，MODULE_NOT_FOUND 被 2>/dev/null 吞掉 → 判成「沒宣告」，
 # 而「沒宣告」是 exit 2：app 根在子目錄的 repo 會被誤擋。
-FIRST_CWD="$(printf '%s' "$INPUT_CWD" | head -1 | tr -d '[:space:]')"
+#
+# 取第一行 MUST 用參數展開，NEVER 用 `printf | head -1`：head 讀完第一行就關讀取端，printf
+# 還在寫 → "write error: Broken pipe"，pipefail 下整支 exit 1。多行 cwd 就會中：bash 內建 printf
+# 每行 flush 一次，head -1 可能在兩次寫之間提早退出（race，輸入不必大）；輸入大於 pipe buffer 時必中。
+FIRST_CWD="${INPUT_CWD%%$'\n'*}"
+FIRST_CWD="${FIRST_CWD//[[:space:]]/}"
 [ -z "$FIRST_CWD" ] && FIRST_CWD=.
 HAS_CLI=0
 for candidate in "$FIRST_CWD/package.json" "./package.json"; do

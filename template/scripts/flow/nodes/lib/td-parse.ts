@@ -19,6 +19,96 @@ export const SELF_VERIFY_HEADING = /^#{2,6}\s*自驗/
 export const ACCEPTANCE_PREDICATE =
   /\*\*(驗收|Acceptance|Unblock predicate|解凍 predicate)\*\*\s*[:：]/i
 /**
+ * `### Restart brief` 裡的驗收項——`td-open` 登記範本與 Invariant 13 的寫法是
+ * `- **驗收 predicate**：<條件>`，上面的 `ACCEPTANCE_PREDICATE` 認不出（`**驗收 predicate**` ≠
+ * `**驗收**`），照範本登記的 TD 於是全判 `no-brief-source`。
+ */
+export const RESTART_BRIEF_ACCEPTANCE_LINE =
+  /^(?:[-*+]\s+)?\*\*(?:驗收|Acceptance)\s+predicate\*\*\s*[:：](.*)$/i
+
+/**
+ * 範本佔位詞——驗收判準與 `closureReceipt` 共用同一份清單（分兩份就會一邊補了一邊漏）。
+ * 只是詞頭，邊界由各呼叫端決定。
+ */
+export const PLACEHOLDER_WORDS = String.raw`TODO|TBD|pending|待補|待驗|待確認|N\/A`
+
+/**
+ * 一行驗收文字是否只是範本佔位：去掉清單符號、強調、反引號與括號類包裝後為空、以佔位詞開頭
+ * （後接字母／數字才不算，`todoist`；`\b` 不能用：`_` 是 word 字元），或整行是一個 `<…>` 範本槽
+ * （audit 修法提示自己印的 `<可觀察 pass/fail 條件>`、`<條件>`）。
+ */
+function isPlaceholderLine(raw: string): boolean {
+  const line = raw.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+  if (/^<[^<>\n]*>[\s.。:：]*$/.test(line)) return true
+  const value = line.replace(/^[\s*_~\u0060<>[\](){}（）「」『』"'“”]+/u, '')
+  return value === '' || new RegExp(`^(?:${PLACEHOLDER_WORDS})(?![\\p{L}\\p{N}])`, 'iu').test(value)
+}
+
+/** 驗收文字（可多行）是否帶實際條件：至少一行不是佔位。 */
+export function acceptanceTextHasContent(text: string): boolean {
+  return text.split('\n').some((line) => !isPlaceholderLine(line))
+}
+
+const indentOf = (line: string): number => /^\s*/.exec(line)![0].length
+
+/** 值為空的行內驗收：條件寫在縮排更深的子行（空行略過，遇到同級以淺或標題就停）。 */
+function subLines(lines: readonly string[], at: number): string {
+  const base = indentOf(lines[at])
+  const out: string[] = []
+  for (let i = at + 1; i < lines.length; i++) {
+    const line = lines[i]
+    if (line.trim() === '') continue
+    if (/^#{1,6}(?:\s|$)/.test(line) || indentOf(line) <= base) break
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
+/** 標題段本體：下一個同級或更淺標題前的非標題、非 `---` 行（更深的子標題是段內小節，其內容算）。 */
+function sectionBody(lines: readonly string[], from: number, level: number): string {
+  const out: string[] = []
+  for (let i = from; i < lines.length; i++) {
+    const heading = /^(#{1,6})(?:\s|$)/.exec(lines[i])
+    if (heading) {
+      if (heading[1].length <= level) break
+      continue
+    }
+    if (lines[i].trim() !== '---') out.push(lines[i])
+  }
+  return out.join('\n')
+}
+
+/**
+ * 第 `at` 行所開的驗收載體裡的實際驗收文字；不是驗收載體回 `null`。載體：行內
+ * `**驗收**：`／`**Acceptance**:`、Restart brief 的 `**驗收 predicate**：`（值為空時取下方子行）、
+ * `### 驗收`／`### Acceptance` 標題段本體。`lines` 要是 `metadataLines` 的可見行。
+ */
+export function acceptanceTextAt(lines: readonly string[], at: number): string | null {
+  const line = lines[at]
+  const heading = ACCEPTANCE_HEADING.exec(line)
+  if (heading) return sectionBody(lines, at + 1, heading[1].length)
+  let value: string | null = null
+  const brief = RESTART_BRIEF_ACCEPTANCE_LINE.exec(line)
+  if (brief) value = brief[1]
+  else {
+    const inline = ACCEPTANCE_PREDICATE.exec(line)
+    if (inline) value = line.slice(inline.index + inline[0].length)
+  }
+  if (value === null) return null
+  return value.trim() === '' ? subLines(lines, at) : value
+}
+
+/**
+ * 第 `at` 行是否構成驗收證據——watch（`parseTdRegister` 的 `hasEvidence`）與 audit（Invariant 13
+ * 第二級）唯一的判準：`### 自驗` 標題，或任一驗收載體抽出的文字過 `acceptanceTextHasContent`。
+ */
+export function acceptanceEvidenceAt(lines: readonly string[], at: number): boolean {
+  if (SELF_VERIFY_HEADING.test(lines[at])) return true
+  const text = acceptanceTextAt(lines, at)
+  return text !== null && acceptanceTextHasContent(text)
+}
+
+/**
  * `### Acceptance`／`### 驗收` 標題段——fleet register 裡驗收條件更常見的寫法（行內
  * `**Acceptance**:` 是 clade 自己的習慣）。`Acceptance` 帶 word boundary（`Acceptance
  * criteria` 算、`Acceptancecriteria` 不算）；`驗收` 同 `自驗` 走前綴（`驗收條件`／
@@ -122,12 +212,7 @@ export function parseTdRegister(source: string): TdEntry[] {
       if (st) status = st[1]
       const pa = PARENT_LINE.exec(line)
       if (pa) parent = pa[1]
-      if (SELF_VERIFY_HEADING.test(line) || ACCEPTANCE_PREDICATE.test(line)) hasEvidence = true
-      if (!hasEvidence) {
-        const acceptance = ACCEPTANCE_HEADING.exec(line)
-        if (acceptance && sectionHasContent(bodyLines, i + 1, acceptance[1].length))
-          hasEvidence = true
-      }
+      if (!hasEvidence && acceptanceEvidenceAt(bodyLines, i)) hasEvidence = true
       if (LOCATION_LINE.test(line)) {
         location = line
         if (PUBLISH_REQUIRED_PATH.test(line)) needsPublish = true
@@ -228,26 +313,6 @@ export function parseTdIndexRows(
   return entries
 }
 
-/**
- * Whether the `#{level}` heading at `lines[from - 1]` opens a section with real content: at
- * least one non-empty line that is neither a heading nor a `---` separator, before the next
- * heading of the same or a shallower level. Deeper headings are the section's own subsections —
- * skipped, not content. An empty `### Acceptance` is a leftover template slot, not evidence.
- * Scans the metadata-visible copy: fenced examples and comments are already blanked out.
- */
-function sectionHasContent(lines: string[], from: number, level: number): boolean {
-  for (let i = from; i < lines.length; i++) {
-    const heading = /^(#{1,6})(?:\s|$)/.exec(lines[i])
-    if (heading) {
-      if (heading[1].length <= level) return false
-      continue
-    }
-    const text = lines[i].trim()
-    if (text !== '' && text !== '---') return true
-  }
-  return false
-}
-
 /** Highest TD number present, or 0. The `r*-tdmax` family existed only to answer this. */
 /**
  * Class B one-liners (`TD-NNN: …`) are a second ledger. The live block sits inside the
@@ -321,7 +386,7 @@ export function closureReceipt(entry: Pick<TdEntry, 'text'>): {
       /^(?:[-*+]\s+)?\*\*(?:Evidence|Verification|證據|驗證|Acceptance)\*\*:/i.test(cleaned)
     )
       return null
-    return cleaned && !/^(?:TODO|TBD|pending|待補|待驗|待確認|N\/A)(?:[\s.:：-]|$)/i.test(cleaned)
+    return cleaned && !new RegExp(`^(?:${PLACEHOLDER_WORDS})(?:[\\s.:：-]|$)`, 'i').test(cleaned)
       ? cleaned
       : null
   }
