@@ -1,6 +1,8 @@
 import * as Sentry from '@sentry/nuxt'
 import { browserTracingIntegration, replayIntegration } from '@sentry/nuxt'
 
+import { SENTRY_PRIVACY_HOOKS, SENTRY_REPLAY_PRIVACY } from './sentry.privacy'
+
 // 使用 import.meta.env 讀取 DSN（build time 注入）
 // 因為 sentry.client.config.ts 在 Nuxt 初始化前執行，useRuntimeConfig() 此時還沒有正確的值
 // eslint-disable-next-line no-underscore-dangle -- Vite injects this build constant.
@@ -17,11 +19,12 @@ if (!import.meta.dev && sentryDsn) {
     release: sentryRelease,
     integrations: [
       browserTracingIntegration(),
-      replayIntegration({
-        maskAllText: false,
-        blockAllMedia: false,
-      }),
+      // 一律遮罩文字、輸入與媒體：NEVER 改成 false（見 sentry.privacy.ts）
+      replayIntegration({ ...SENTRY_REPLAY_PRIVACY }),
     ],
+    // 不外送使用者資訊，並在送出前清掉 request body／cookie／Authorization／query
+    sendDefaultPii: false,
+    ...SENTRY_PRIVACY_HOOKS,
     // 效能監控
     tracesSampleRate: 0.1,
     // 會話重播
