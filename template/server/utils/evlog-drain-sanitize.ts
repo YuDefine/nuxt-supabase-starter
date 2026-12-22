@@ -107,22 +107,27 @@ const FORBIDDEN_EXTEND_KEY =
   /(^|[._-])(name|email|mail|phone|tel|mobile|ip|addr|address|token|secret|password|cookie|authorization|auth|session|code|query|referr?er|ua|agent)([._-]|$)|displayname|username|fullname/i
 
 /** 純 URL／path 欄位：去 scheme://user:pass@、?query、#fragment */
+/** 先把輸入截到有界長度再跑 regex（防超長字串拖慢）；截斷處丟掉最後一個不完整的詞，避免留下被切半的 email／token */
+function bound(raw: string, max: number): string {
+  return raw.length > max ? raw.slice(0, max).replace(/\S*$/, '') : raw
+}
+
 function stripUrl(raw: string): string {
-  return raw
+  return bound(raw, 2048)
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^/\s@]*@/gi, (m) => m.replace(/\/\/[^/\s@]*@/, '//'))
     .replace(/[?#][^\s"']*/g, '')
 }
 
 /** 自由文字：只動 URL 形狀的片段（?key=value、URL 的 #fragment、userinfo），不吃一般的 # 與 ? */
 function stripUrlInText(raw: string): string {
-  return raw
+  return bound(raw, MAX_STACK * 2)
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^/\s@]*@/gi, (m) => m.replace(/\/\/[^/\s@]*@/, '//'))
     .replace(/\?[^\s"'?]*=[^\s"']*/g, '')
     .replace(/(https?:\/\/[^\s"'#]*)#[^\s"']*/gi, '$1')
 }
 
 function scrubText(raw: string, max: number): string {
-  let s = stripUrlInText(raw)
+  let s = stripUrlInText(bound(raw, max * 4))
   s = s
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]')
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[jwt]')
@@ -136,10 +141,10 @@ function scrubText(raw: string, max: number): string {
 
 function scrubStack(raw: string): string {
   // 第一行是 "Name: message"，message 以外只留 frame（at ...）；frame 內的 URL 也去 query
-  const frames = raw
-    .split('\n')
+  const frames = bound(raw, MAX_STACK * 4)
+    .split('\n', 200)
     .filter((l) => /^\s+at\s/.test(l))
-    .map((l) => stripUrlInText(l))
+    .map((l) => stripUrlInText(bound(l, 1000)))
     .join('\n')
   return frames.length > MAX_STACK ? frames.slice(0, MAX_STACK) : frames
 }
@@ -184,7 +189,7 @@ function buildSchema(extend?: Record<string, Rule>): Record<string, Rule> {
       throw new Error(`evlog-drain-sanitize: extend 欄位 "${path}" 屬個資／憑證類，不可放行`)
     }
     if (typeof rule === 'object') throw new Error('evlog-drain-sanitize: extend 只能加葉節點規則')
-    let cursor = schema as Record<string, Rule>
+    let cursor: Record<string, Rule> = schema
     for (const k of keys.slice(0, -1)) {
       const next = cursor[k]
       if (typeof next === 'object') cursor = next
@@ -223,8 +228,8 @@ export function sanitizeWideEvent(event: unknown, options: SanitizeOptions = {})
  * 包住任何外送 drain：先清洗再送，只轉交 { event }（丟棄 ctx.headers／ctx.request）。
  * 單筆清洗失敗只丟該筆；不原樣送出。
  */
-export function sanitizedDrain<T extends DrainFn>(
-  drain: T,
+export function sanitizedDrain(
+  drain: DrainFn,
   options: SanitizeOptions = {},
 ): (ctx: DrainInput | DrainInput[]) => Promise<void> {
   const schema = buildSchema(options.extend) // extend 不合法 → 啟動期就丟錯，不是執行期才發現

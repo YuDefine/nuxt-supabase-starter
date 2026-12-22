@@ -10,6 +10,8 @@ import type { AddressInfo } from 'node:net'
 
 import { createRequestLogger } from 'evlog'
 import { createSentryDrain } from 'evlog/sentry'
+// 注意：createSentryDrain 在 @nuxt/test-utils 環境下若沒給 environment／release，會去探測 Nuxt client runtime config 而丟 "window is not defined"，
+// 假接收端就收 0 筆（測試空轉）；所以下面一律明給 environment／release。
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
 
 import { sanitizedDrain } from '../../../../server/utils/evlog-drain-sanitize'
@@ -67,7 +69,9 @@ function fakeContext() {
 describe('evlog drain 外送清洗', () => {
   it('對照組：沒清洗時假資料真的會送到接收端（證明測試抓得到）', async () => {
     received = []
-    await createSentryDrain({ dsn, retries: 0 })([fakeContext()] as never)
+    await createSentryDrain({ dsn, environment: 'test', release: 'test', retries: 0 })([
+      fakeContext(),
+    ] as never)
     const all = received.join('\n')
     expect(received.length).toBeGreaterThan(0)
     expect(all).toContain(FAKE.code)
@@ -76,7 +80,9 @@ describe('evlog drain 外送清洗', () => {
 
   it('sanitizedDrain：收到事件，且姓名／code／cookie／IP／email／UA 皆 0，追溯欄位保留', async () => {
     received = []
-    await sanitizedDrain(createSentryDrain({ dsn, retries: 0 }))([fakeContext()] as never)
+    await sanitizedDrain(
+      createSentryDrain({ dsn, environment: 'test', release: 'test', retries: 0 }),
+    )([fakeContext()] as never)
     const all = received.join('\n')
     expect(received.length).toBeGreaterThan(0)
     for (const value of Object.values(FAKE)) expect(all).not.toContain(value)
@@ -87,10 +93,9 @@ describe('evlog drain 外送清洗', () => {
 
   it('清洗不出事件（非物件／缺 timestamp）時不送', async () => {
     received = []
-    await sanitizedDrain(createSentryDrain({ dsn, retries: 0 }))([
-      { event: 'oops' },
-      { event: null },
-    ] as never)
+    await sanitizedDrain(
+      createSentryDrain({ dsn, environment: 'test', release: 'test', retries: 0 }),
+    )([{ event: 'oops' }, { event: null }] as never)
     expect(received.length).toBe(0)
   })
 })
