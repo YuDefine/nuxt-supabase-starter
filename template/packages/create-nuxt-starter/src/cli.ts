@@ -1271,16 +1271,20 @@ const main = defineCommand({
       consola.warn('tech stack 確認已豁免（playground-exempt）：這不是真專案，不得登記進 fleet。')
       techstackStatus = 'playground-exempt'
     } else if (
-      // S4-d：clade rescaffold-playground 經 env 傳 target 絕對路徑；只在 --yes、沒帶紀錄、
-      // 不是採用既有專案、不登記 fleet（同 --techstack-playground-exempt）時，且 realpath 相等才放行。有紀錄時 env 無效（走下方驗紀錄）。
+      // S4-d：clade rescaffold-playground 經 env 傳 target 絕對路徑，並以登記（managed）路徑呼叫本 CLI，
+      // 所以這條分支允許登記 fleet（報告標 playground-exempt）；--techstack-playground-exempt 旗標
+      // （上一分支）仍不得登記。放行條件全部成立才算：--yes、沒帶紀錄、不是採用既有專案、
+      // target 不存在或為空（rescaffold 先刪 target；已有內容的目錄不是重建）、env 為絕對路徑且
+      // realpath 等於 target。有紀錄時 env 無效（走下方驗紀錄）。
       effectiveYes &&
       !managedAdopt &&
-      !registerConsumer &&
+      (adoptState.kind === 'absent' || adoptState.kind === 'empty') &&
       techstackRecordArg === undefined &&
       playgroundExemptEnvMatches(targetDir)
     ) {
       consola.warn(
-        `tech stack 確認已豁免（playground-exempt；${PLAYGROUND_EXEMPT_ENV} 等於 target，只給 rescaffold-playground）。`,
+        `tech stack 確認已豁免（playground-exempt；${PLAYGROUND_EXEMPT_ENV} 等於 target，只給 rescaffold-playground` +
+          `${registerConsumer ? '；登記為 playground，不是真專案' : ''}）。`,
       )
       techstackStatus = 'playground-exempt'
     } else if (techstackRequired || techstackRecordArg !== undefined) {
