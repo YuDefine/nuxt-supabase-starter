@@ -590,7 +590,6 @@ export function generateNuxtConfig(
     runtimeLines.push(`    },`)
     runtimeLines.push(`    session: {`)
     runtimeLines.push(`      maxAge: 60 * 60 * 24 * 7,`)
-    runtimeLines.push(`      password: process.env.NUXT_SESSION_PASSWORD || '',`)
     runtimeLines.push(`    },`)
   }
   if (selectedFeatureIds.includes('auth-better-auth')) {
@@ -653,8 +652,12 @@ export function generateNuxtConfig(
   if (selectedFeatureIds.includes('security')) {
     if (selectedFeatureIds.includes('auth-better-auth')) {
       // Better Auth handles CSRF on its own API; keep nuxt-csurf on every other route.
+      // Nuxt 5（Nitro 3）把 `csurf: false` 讀成「清掉這條規則」，會退回全站預設，所以要寫 enabled: false。
       configBlocks.push(`  routeRules: {`)
-      configBlocks.push(`    '/api/auth/**': { csurf: false },`)
+      configBlocks.push(
+        `    // @ts-expect-error nuxt-csurf 的路由型別還沒接上 Nuxt 5；它支援後這行會報錯，刪掉即可`,
+      )
+      configBlocks.push(`    '/api/auth/**': { csurf: { enabled: false } },`)
       configBlocks.push(`  },`)
     }
     configBlocks.push(`  security: {`)
@@ -705,6 +708,31 @@ export function generateNuxtConfig(
   if (usesNuxthubD1) {
     configBlocks.push(`  hub: {`)
     configBlocks.push(`    database: true,`)
+    configBlocks.push(`  },`)
+  }
+
+  if (selectedFeatureIds.includes('pinia')) {
+    // 對應 templates/features/pinia 的 plugin：@pinia/colada-nuxt 原本會做的自動 import
+    configBlocks.push(`  imports: {`)
+    configBlocks.push(`    presets: [`)
+    configBlocks.push(`      {`)
+    configBlocks.push(`        from: '@pinia/colada',`)
+    configBlocks.push(`        imports: [`)
+    for (const name of [
+      'useQuery',
+      'useInfiniteQuery',
+      'useQueryState',
+      'defineQueryOptions',
+      'defineQuery',
+      'useQueryCache',
+      'useMutation',
+      'useMutationCache',
+      'defineMutation',
+    ])
+      configBlocks.push(`          '${name}',`)
+    configBlocks.push(`        ],`)
+    configBlocks.push(`      },`)
+    configBlocks.push(`    ],`)
     configBlocks.push(`  },`)
   }
 

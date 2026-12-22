@@ -7,7 +7,8 @@ CLI_DIST="$CLI_DIR/dist/cli.mjs"
 CLI_SRC="$CLI_DIR/src/cli.ts"
 
 TARGET_PATH=""
-AUTH_MODE="nuxt-auth-utils"
+# 沒帶 --auth 就用 CLI 自己的預設，這裡不再存第二份
+AUTH_MODE=""
 EXTRA_ARGS=()
 PLAYGROUND=0
 
@@ -15,7 +16,8 @@ PLAYGROUND=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --auth)
-      AUTH_MODE="${2:-nuxt-auth-utils}"
+      AUTH_MODE="${2:-}"
+      [[ -n "$AUTH_MODE" ]] || { echo "[ERROR] --auth needs a value: better-auth | nuxt-auth-utils | none"; exit 1; }
       shift 2
       ;;
     --with|--without|--minimal|--preset)
@@ -58,7 +60,7 @@ if [[ -z "$TARGET_PATH" ]]; then
   echo "Usage: bash scripts/create-fast-project.sh <target-path> [options]"
   echo ""
   echo "Options:"
-  echo "  --auth <mode>           nuxt-auth-utils (default) | better-auth | none"
+  echo "  --auth <mode>           better-auth | nuxt-auth-utils | none (default: the preset's own)"
   echo "  --with <features>       Add features (comma-separated)"
   echo "  --without <features>    Remove features (comma-separated)"
   echo "  --minimal               Start with empty feature set"
@@ -67,14 +69,13 @@ if [[ -z "$TARGET_PATH" ]]; then
   echo ""
   echo "Examples:"
   echo "  bash scripts/create-fast-project.sh temp/my-app"
-  echo "  bash scripts/create-fast-project.sh temp/my-app --auth better-auth"
   echo "  bash scripts/create-fast-project.sh temp/my-app --auth better-auth --with ssr,seo,monitoring"
   echo "  bash scripts/create-fast-project.sh temp/my-app --without charts,security --with monitoring"
   exit 1
 fi
 
 case "$AUTH_MODE" in
-  nuxt-auth-utils|better-auth|none)
+  ""|nuxt-auth-utils|better-auth|none)
     ;;
   *)
     echo "[ERROR] invalid auth mode: $AUTH_MODE"
@@ -92,6 +93,10 @@ fi
 # tech stack 確認閘門：預設走 --techstack-record（缺了由 CLI 以 TECHSTACK_RECORD_MISSING 拒絕）；
 # 只有明確帶 --playground 才豁免，絕不預設豁免。
 GATE_ARGS=()
+AUTH_ARGS=()
+if [[ -n "$AUTH_MODE" ]]; then
+  AUTH_ARGS=(--auth "$AUTH_MODE")
+fi
 if [[ "$PLAYGROUND" -eq 1 ]]; then
   GATE_ARGS=(--techstack-playground-exempt)
 fi
@@ -123,7 +128,7 @@ if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
     --no-register-consumer \
     ${GATE_ARGS[@]+"${GATE_ARGS[@]}"} \
     --without testing-full,testing-vitest \
-    --auth "$AUTH_MODE" \
+    ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"} \
     "${EXTRA_ARGS[@]}"
 else
   node "$CLI_DIST" \
@@ -133,7 +138,7 @@ else
     --no-register-consumer \
     ${GATE_ARGS[@]+"${GATE_ARGS[@]}"} \
     --without testing-full,testing-vitest \
-    --auth "$AUTH_MODE"
+    ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"}
 fi
 
 echo "[3/3] keyword scan (should be empty)"

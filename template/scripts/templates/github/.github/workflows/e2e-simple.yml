@@ -24,7 +24,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
 
       - run: vp install

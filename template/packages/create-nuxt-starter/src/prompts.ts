@@ -55,11 +55,11 @@ interface WizardOption {
 }
 
 const AUTH_OPTION_NUXT_UTILS: WizardOption = {
-  label: 'nuxt-auth-utils — Cookie session，適用所有部署環境',
+  label: 'nuxt-auth-utils — Cookie session，不需要 DB',
   value: 'auth-nuxt-utils',
 }
 const AUTH_OPTION_BETTER_AUTH: WizardOption = {
-  label: 'Better Auth — 需要 DB 連線，Workers + 自架 DB 需 Hyperdrive',
+  label: 'Better Auth（推薦）— 需要 DB 連線，Workers + 自架 DB 需 Hyperdrive',
   value: 'auth-better-auth',
 }
 const AUTH_OPTION_NONE: WizardOption = { label: '不需要', value: 'none' }
@@ -331,12 +331,12 @@ async function promptUserCustom(defaultProjectName?: string): Promise<UserSelect
     type: 'select',
     options: [
       {
-        label: 'nuxt-auth-utils（推薦）— Cookie session，適用所有部署環境',
-        value: 'auth-nuxt-utils',
+        label: 'Better Auth（推薦）— 需要 DB 連線，Workers + 自架 DB 需 Hyperdrive',
+        value: 'auth-better-auth',
       },
       {
-        label: 'Better Auth — 需要 DB 連線，Workers + 自架 DB 需 Hyperdrive',
-        value: 'auth-better-auth',
+        label: 'nuxt-auth-utils — Cookie session，不需要 DB',
+        value: 'auth-nuxt-utils',
       },
       { label: '不需要', value: 'none' },
     ],

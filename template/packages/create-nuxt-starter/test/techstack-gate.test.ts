@@ -593,6 +593,11 @@ describe('create-fast-project.sh wrapper', () => {
     expect(script).toMatch(/PLAYGROUND.*-eq 1[\s\S]*GATE_ARGS=\(--techstack-playground-exempt\)/)
   })
 
+  it('不自帶 auth 預設：沒給 --auth 就讓 CLI 決定，避免這裡留著舊的一份', () => {
+    expect(script).toMatch(/^AUTH_MODE=""$/m)
+    expect(script).toContain('${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"}')
+  })
+
   it('--techstack-record 透傳給 CLI', () => {
     expect(script).toMatch(/--techstack-record\)[\s\S]*EXTRA_ARGS\+=/)
   })

@@ -32,7 +32,8 @@ describe('CLI dbStack selection', () => {
 
     expect(selections.dbStack).toBe('supabase')
     expect(selections.features).toContain('database')
-    expect(selections.features).toContain('auth-nuxt-utils')
+    expect(selections.features).toContain('auth-better-auth')
+    expect(selections.features).not.toContain('auth-nuxt-utils')
   })
 
   it('supports explicit NuxtHub D1 with compatible implicit auth default', () => {

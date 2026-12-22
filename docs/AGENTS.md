@@ -61,8 +61,8 @@ scaffold CLI（`create-nuxt-starter`）已盡量機械化，AI 可全自動完�
 |---|---|
 | 「面向用戶」「需要 SEO」「SSR」「行銷站」 | `--with ssr,seo` |
 | 「Dashboard」「內部工具」「後台」 | （預設 SPA，無需 flag） |
-| 「Better Auth」「DB session」「多裝置管理」 | `--auth better-auth` |
-| 「輕量 auth」「Cookie session」「Edge」 | `--auth nuxt-auth-utils`（預設） |
+| 「Better Auth」「DB session」「多裝置管理」 | `--auth better-auth`（預設） |
+| 「沒有資料庫」「只要 Cookie session」 | `--auth nuxt-auth-utils` |
 | 「不需要登入」「純靜態」 | `--auth none` |
 | 「Cloudflare」「Workers」「Edge 部署」 | `--with deploy-cloudflare`（預設） |
 | 「Vercel」 | `--without deploy-cloudflare --with deploy-vercel` |

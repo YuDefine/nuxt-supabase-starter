@@ -7,6 +7,12 @@
   },
   "conflicts_with": ["db-supabase"],
   "add": [
+    {
+      "path": "server/auth.config.ts",
+      "when": {
+        "auth": ["better-auth"]
+      }
+    },
     "server/database/schema/index.ts",
     {
       "path": "server/database/migrations/0001_better_auth_d1.sql",
@@ -47,12 +53,12 @@
       "hub:db:migrations:create": "nuxt db generate",
       "hub:db:studio": "nuxt db sql"
     },
-    "remove_dependencies": ["@nuxtjs/supabase", "@supabase/supabase-js", "postgres"],
+    "remove_dependencies": ["@nuxtjs/supabase", "@supabase/supabase-js", "pg", "postgres"],
     "add_dependencies": {
       "@evlog/nuxthub": "^2.16.0",
-      "@nuxthub/core": "^0.10.7",
-      "drizzle-orm": "^0.45.2"
+      "@nuxthub/core": "^0.10.17",
+      "drizzle-orm": "^0.45.4"
     },
-    "remove_dev_dependencies": ["drizzle-kit"]
+    "remove_dev_dependencies": ["@types/pg", "drizzle-kit"]
   }
 }

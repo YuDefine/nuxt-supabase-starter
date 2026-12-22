@@ -20,7 +20,7 @@
  * Source of truth: clade rules/modules/auth/better-auth/dev-login.md
  */
 import { z } from 'zod'
-import type { H3Event } from 'h3'
+import type { RequestEvent } from 'nuxt/server'
 
 const bodySchema = z.object({
   email: z.string().email(),
@@ -109,7 +109,7 @@ function resolveDevLoginRole(input: {
 }
 
 async function syncDevLoginRole(
-  event: H3Event,
+  event: RequestEvent,
   input: { userId: string; role: DevLoginRole; email: string },
 ): Promise<void> {
   void event
@@ -121,7 +121,7 @@ async function syncDevLoginRole(
 }
 
 async function finishAuthResponse(
-  event: H3Event,
+  event: RequestEvent,
   response: Response,
   input: { role: DevLoginRole; email: string; action: 'signed_in' | 'created_and_signed_in' },
 ) {
@@ -137,7 +137,7 @@ async function finishAuthResponse(
 
   const setCookie = response.headers.get('set-cookie')
   if (setCookie) {
-    appendResponseHeader(event, 'set-cookie', setCookie)
+    event.res.headers.append('set-cookie', setCookie)
   }
 
   // Structured log — canonical fields:
@@ -221,13 +221,12 @@ export default defineEventHandler(async (event) => {
     allowedDomains.length > 0 ? allowedDomains : DEFAULT_DEV_LOGIN_DOMAINS,
   )
 
-  const displayName = body.name ?? body.email.split('@')[0]
+  const displayName = body.name ?? body.email.split('@')[0] ?? body.email
   const signUpResponse = await auth.api.signUpEmail({
     body: {
       email: body.email,
       password,
       name: displayName,
-      displayName,
     },
     asResponse: true,
   })

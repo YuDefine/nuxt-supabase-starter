@@ -12,7 +12,7 @@ next-doc: ./AGENTS.md
 
 從零開始建立一個包含完整 Tech Stack 和 AI 開發工具的專案。
 
-**照著這份指南做，你會得到完整的開發環境——包含 Nuxt 4 + Supabase + AI 開發工具的最佳實踐配置。**
+**照著這份指南做，你會得到完整的開發環境——包含 Nuxt 5 + Supabase + AI 開發工具的最佳實踐配置。**
 
 ---
 
@@ -74,7 +74,7 @@ bash scripts/create-fast-project.sh temp/my-product \
 說明：
 
 - 自動安裝 scaffold 依賴 + 建立 + 關鍵字掃描
-- 不帶參數時使用 `cloudflare-supabase` preset 預設值（auth=nuxt-auth-utils、SPA、Cloudflare）
+- 不帶參數時使用 `cloudflare-supabase` preset 預設值（auth=better-auth、SPA、Cloudflare）
 - 支援 `--auth`、`--with`、`--without`、`--minimal`、`--preset <stack>` 等所有 CLI 參數
 - wrapper 內部已套 fast profile（`--without testing-full,testing-vitest`），等同舊版 `--fast` 行為
 
@@ -124,10 +124,9 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-product \
 
 | Preset id                | Deploy     | DB stack    | Evlog preset | Auth 預設           | CI            |
 | ------------------------ | ---------- | ----------- | ------------ | ------------------- | ------------- |
-| `cloudflare-supabase`    | Cloudflare | Supabase    | baseline     | nuxt-auth-utils     | ci-simple     |
+| `cloudflare-supabase`    | Cloudflare | Supabase    | baseline     | better-auth         | ci-simple     |
 | `cloudflare-nuxthub-ai`  | Cloudflare | NuxtHub D1  | nuxthub-ai   | better-auth（強制） | ci-simple     |
-| `vercel-supabase`        | Vercel     | Supabase    | baseline     | nuxt-auth-utils     | ci-simple     |
-| `self-hosted-node`       | Node       | Supabase    | baseline     | nuxt-auth-utils     | ci-advanced   |
+| `self-hosted-node`       | Node       | Supabase    | baseline     | better-auth         | ci-advanced   |
 | `minimal`                | Cloudflare | Supabase    | none         | none                | ci-simple     |
 
 - 預設 preset：`cloudflare-supabase`（不帶 `--preset` 等於這個）
@@ -143,8 +142,8 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-product \
 
 | 決策點         | 選項                | 預設 | 適合場景                    | 取捨與限制                                 |
 | -------------- | ------------------- | :--: | --------------------------- | ------------------------------------------ |
-| **Auth**       | `nuxt-auth-utils`   |  ✅  | 所有平台、Edge/Workers      | Cookie-based session，輕量                 |
-|                | `better-auth`       |      | 需要 DB session、多裝置管理 | 自動啟用 `database`；Workers 需 Hyperdrive |
+| **Auth**       | `better-auth`       |  ✅  | 有資料庫的專案都用這個      | 自動啟用 `database`；Workers 需 Hyperdrive |
+|                | `nuxt-auth-utils`   |      | 沒有資料庫、void 軌         | Cookie session，停用帳號不會立刻生效       |
 |                | `none`              |      | 純靜態、不需認證            | —                                          |
 | **Rendering**  | SPA（預設）         |  ✅  | Dashboard、內部工具         | 無 SEO、首屏較慢                           |
 |                | `ssr`               |      | 面向用戶產品、需要 SEO      | 解鎖 `seo` 功能；伺服器成本較高            |
@@ -182,9 +181,9 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-product \
 
 ```
 需要認證嗎？
-├─ 是 → 需要 DB session 管理？
-│       ├─ 是 → --auth better-auth
-│       └─ 否 → --auth nuxt-auth-utils（預設）
+├─ 是 → 有資料庫？
+│       ├─ 是 → --auth better-auth（預設）
+│       └─ 否 → --auth nuxt-auth-utils
 └─ 否 → --auth none
 
 面向誰？

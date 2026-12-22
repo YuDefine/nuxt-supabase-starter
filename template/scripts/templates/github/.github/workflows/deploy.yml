@@ -44,8 +44,12 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
+
+      - name: Production needs a stable Nuxt
+        run: |
+          node -e "const v = require('./package.json').dependencies.nuxt; if (/\d-|nightly/.test(v)) { console.log('::error::nuxt ' + v + ' 還是預覽版，換成正式版再部署正式站'); process.exit(1) }"
 
       - run: vp install
 
@@ -109,7 +113,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
 
       - run: vp install

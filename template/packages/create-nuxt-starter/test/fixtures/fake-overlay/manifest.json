@@ -12,7 +12,7 @@
     {
       "path": "server/api/fake-overlay-auth.get.ts",
       "when": {
-        "auth": ["nuxt-auth-utils"]
+        "auth": ["better-auth"]
       }
     }
   ],
