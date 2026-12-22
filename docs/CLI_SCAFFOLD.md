@@ -67,7 +67,8 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-app \
 - `scripts/create-fast-project.sh` 同樣遵守：真專案帶 `--techstack-record <path>`（透傳給 CLI）；只有明確加 `--playground` 才會傳 `--techstack-playground-exempt`，不預設豁免。
 - `TECHSTACK_CHECK_FAILED` 也涵蓋 clade check 腳本本身崩潰（exit 1 但沒有 `FAIL techstack-confirmation` 判定行），此時要修 clade，不是改紀錄。
 - 互動模式沒帶 `--techstack-record` 時，wizard 開始前會先提醒：選擇登記 fleet 必須帶紀錄。
-- 唯一例外：`--techstack-playground-exempt`，給 starter 自測與 playground 重建（不是真專案）。只能搭配 `--no-register-consumer`，與 `--techstack-record` 互斥，輸出與 `--json` 報告標示 `playground-exempt`。**NEVER** 用於真專案。
+- 例外一：`--techstack-playground-exempt`，給 starter 自測與不登記的 playground（不是真專案）。只能搭配 `--no-register-consumer`，與 `--techstack-record` 互斥，輸出與 `--json` 報告標示 `playground-exempt`。**NEVER** 用於真專案。
+- 例外二：env `CLADE_TECHSTACK_PLAYGROUND_EXEMPT=<target 絕對路徑>`，只給 clade `rescaffold-playground`（它以登記路徑呼叫本 CLI）。全部成立才放行：`--yes`、沒帶 `--techstack-record`、不是採用既有專案、target 不存在或為空、env 是絕對路徑且 realpath 等於 target。這條可以登記 fleet，報告同樣標示 `playground-exempt`；任一條不成立就照常要紀錄。**NEVER** 手動設這個 env 建真專案。
 
 ### 非互動參數
 

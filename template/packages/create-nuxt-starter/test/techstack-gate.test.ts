@@ -389,35 +389,119 @@ describe('S4-d：env 具名放行 CLADE_TECHSTACK_PLAYGROUND_EXEMPT（rescaffold
     expect(out(r)).toContain('framework: 缺 confirmed_by')
   })
 
+  // rescaffold-playground 以登記（managed）路徑呼叫本 CLI：SCAFFOLD_ONLY 拿掉 --no-register-consumer。
+  const registering = (project: string): string[] => [
+    project,
+    ...SCAFFOLD_ONLY.filter((a) => a !== '--no-register-consumer'),
+    '--register-consumer',
+    '--repo-id',
+    'fixture/project',
+    '--workflow-model',
+    'trunk-based',
+    '--business-activity',
+    'pre-production',
+    '--dev-port',
+    'auto',
+    '--deploy-track',
+    'none',
+    '--no-push',
+    '--offline',
+  ]
+  const spyCalls = (run: Run): string[] =>
+    existsSync(run.spyLog) ? readFileSync(run.spyLog, 'utf-8').trim().split('\n') : []
+
+  for (const [label, prepare] of [
+    ['target 不存在', (_target: string) => {}],
+    ['target 為空目錄', (target: string) => mkdirSync(target)],
+  ] as const) {
+    it(
+      `env 等於 target、登記 fleet（${label}）：放行並標 playground-exempt，走到 clade 登記`,
+      { timeout: 120_000 },
+      () => {
+        const run = freshRun('env-register')
+        const target = join(run.cwd, 'env-register')
+        prepare(target)
+        const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: target }
+        const r = runCli([...registering('env-register'), '--json'], run, env)
+        expect(r.status, out(r)).toBe(0)
+        expect(JSON.parse(r.stdout)).toMatchObject({
+          registration: 'completed',
+          techstack: 'playground-exempt',
+        })
+        expect(out(r)).toContain(PLAYGROUND_EXEMPT_ENV)
+        expect(existsSync(join(target, 'package.json')), '閘門放行後要真的 scaffold').toBe(true)
+        expect(existsSync(join(target, TECHSTACK_RECORD_RELATIVE))).toBe(false)
+        expect(existsSync(run.checkLog)).toBe(false)
+        expect(spyCalls(run), '登記路徑要走到 clade 寫入面').toContain('bootstrap-project.ts')
+      },
+    )
+  }
+
+  for (const [label, args] of [
+    ['登記 fleet', (project: string) => registering(project)],
+    ['不登記', (project: string) => [project, ...SCAFFOLD_ONLY]],
+  ] as const) {
+    it(
+      `env 等於 target 但 target 已有起手檔（${label}）：照拒，不動既有檔`,
+      { timeout: 60_000 },
+      () => {
+        const run = freshRun('env-seeded')
+        const target = join(run.cwd, 'env-seeded')
+        mkdirSync(target)
+        writeFileSync(join(target, 'README.md'), '# mine\n')
+        const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: target }
+        const r = runCli(args('env-seeded'), run, env)
+        expect(r.status, out(r)).not.toBe(0)
+        expect(out(r)).toContain('--techstack-record')
+        expect(readdirSync(target)).toEqual(['README.md'])
+        expect(spyCalls(run)).toEqual([])
+      },
+    )
+  }
+
+  it('env 是相對路徑、登記 fleet：照拒，零檔案', { timeout: 60_000 }, () => {
+    const run = freshRun('env-relative')
+    const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: 'env-relative' }
+    const r = runCli(registering('env-relative'), run, env)
+    expectNothingHappened(r, run, 'env-relative')
+    expect(out(r)).toContain('--techstack-record')
+  })
+
+  it('env 指向別的 target、登記 fleet：照拒，零檔案', { timeout: 60_000 }, () => {
+    const run = freshRun('env-other-register')
+    const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: join(run.cwd, 'someone-else') }
+    const r = runCli(registering('env-other-register'), run, env)
+    expectNothingHappened(r, run, 'env-other-register')
+    expect(out(r)).toContain('--techstack-record')
+  })
+
   it(
-    'env 等於 target 但 --register-consumer：照拒（與 --techstack-playground-exempt 同規則，零檔案）',
+    '--techstack-playground-exempt 旗標仍不得登記：env 同時等於 target 也照拒，零檔案',
     { timeout: 60_000 },
     () => {
-      const run = freshRun('env-register')
-      const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: join(run.cwd, 'env-register') }
-      const r = runCli(
-        [
-          'env-register',
-          ...SCAFFOLD_ONLY.filter((a) => a !== '--no-register-consumer'),
-          '--register-consumer',
-          '--repo-id',
-          'fixture/project',
-          '--workflow-model',
-          'trunk-based',
-          '--business-activity',
-          'pre-production',
-          '--dev-port',
-          'auto',
-          '--deploy-track',
-          'none',
-          '--no-push',
-          '--offline',
-        ],
-        run,
-        env,
-      )
-      expectNothingHappened(r, run, 'env-register')
+      const run = freshRun('env-and-flag')
+      const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: join(run.cwd, 'env-and-flag') }
+      const r = runCli([...registering('env-and-flag'), '--techstack-playground-exempt'], run, env)
+      expectNothingHappened(r, run, 'env-and-flag')
+      expect(out(r)).toContain('--techstack-playground-exempt 只能用於不登記')
+    },
+  )
+
+  it(
+    'env 等於 target 但採用既有專案（managed adopt）：照拒，業務檔原封不動',
+    { timeout: 60_000 },
+    () => {
+      const run = freshRun('env-adopt')
+      const target = join(run.cwd, 'env-adopt')
+      mkdirSync(join(target, '.git'), { recursive: true })
+      mkdirSync(join(target, 'src'))
+      writeFileSync(join(target, 'src', 'app.ts'), 'export {}\n')
+      const env = { ...run.env, [PLAYGROUND_EXEMPT_ENV]: target }
+      const r = runCli(registering('env-adopt'), run, env)
+      expect(r.status, out(r)).not.toBe(0)
       expect(out(r)).toContain('--techstack-record')
+      expect(readdirSync(target).toSorted()).toEqual(['.git', 'src'])
+      expect(spyCalls(run)).toEqual([])
     },
   )
 

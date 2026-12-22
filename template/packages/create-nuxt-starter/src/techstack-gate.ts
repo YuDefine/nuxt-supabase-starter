@@ -20,7 +20,9 @@ export const TECHSTACK_RECORD_RELATIVE = 'docs/techstack-confirmation.md'
  * S4-d：clade `rescaffold-playground` 對 starter 子行程傳的具名放行（env，不是 argv）。
  * 值是**單一 target 的絕對路徑**（與 clade `scripts/lib/techstack-gate.ts` 的
  * `PLAYGROUND_EXEMPT_ENV` 同名同義）：只豁免那個 target，shell 殘留的 env 不會放行別的專案。
- * 只在 `--yes` 且沒帶 `--techstack-record` 時看；有紀錄時 env 無效（照驗紀錄）。
+ * 只在 `--yes`、沒帶 `--techstack-record`、不是採用既有專案、target 不存在或為空時看；
+ * 這條放行允許登記 fleet（rescaffold-playground 走 managed 路徑），`--techstack-playground-exempt`
+ * 旗標則不行。有紀錄時 env 無效（照驗紀錄）。
  */
 export const PLAYGROUND_EXEMPT_ENV = 'CLADE_TECHSTACK_PLAYGROUND_EXEMPT'
 
