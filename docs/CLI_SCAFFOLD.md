@@ -73,7 +73,7 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-app \
 ### 非互動參數
 
 - `--preset`：`cloudflare-supabase`（預設）| `cloudflare-nuxthub-ai` | `vercel-supabase` | `self-hosted-node` | `minimal`
-- `--auth`：`nuxt-auth-utils` | `better-auth` | `none`（覆蓋 preset 的 auth 預設）
+- `--auth`：`better-auth` | `nuxt-auth-utils` | `none`（覆蓋 preset 的 auth 預設）
 - `--ci`：`simple` | `advanced`（覆蓋 preset 的 ci 預設）
 - `--db`：`supabase` | `nuxthub-d1` | `void-d1`（覆蓋 preset 的 dbStack）
 - `--db-host`：`this-machine` | `existing-server`（Supabase 軌必填；`--yes` 不可省略）
@@ -134,7 +134,7 @@ CLI 傳入舊值時會 fail 並提示等價寫法。
 選 `custom` 時走完整 15-prompt 路徑：
 
 1. 專案名稱
-2. 認證系統（nuxt-auth-utils / Better Auth / 不需要）
+2. 認證系統（Better Auth / nuxt-auth-utils / 不需要）
 3. 資料庫（Supabase / 不需要）
 4. UI 框架（Nuxt UI / 不需要）
 5. 渲染模式（SPA / SSR）
@@ -211,8 +211,8 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/x --yes --preset minim
 
 | 模組 ID           | 名稱                | 說明                                | 預設 | 依賴     |
 | ----------------- | ------------------- | ----------------------------------- | ---- | -------- |
-| auth-nuxt-utils   | nuxt-auth-utils     | Cookie session 認證                 | ✓    | —        |
-| auth-better-auth  | Better Auth         | 認證系統（Email/Password + OAuth）  | —    | database |
+| auth-nuxt-utils   | nuxt-auth-utils     | Cookie session 認證                 | —    | —        |
+| auth-better-auth  | Better Auth         | 認證系統（Email/Password + OAuth）  | ✓    | database |
 | database          | Supabase            | Supabase PostgreSQL 資料庫整合      | ✓    | —        |
 | ui                | Nuxt UI             | Nuxt UI 元件庫 + Tailwind CSS       | ✓    | —        |
 | charts            | 圖表                | Nuxt Charts（Unovis）圖表元件       | —    | —        |
@@ -248,7 +248,7 @@ packages/create-nuxt-starter/
 │   ├── assemble.ts     # Template 組裝引擎
 │   └── post-scaffold.ts # 後置處理
 ├── templates/
-│   ├── base/           # 基礎 Nuxt 4 模板
+│   ├── base/           # 基礎 Nuxt 5 模板
 │   └── features/       # 功能 overlay 模板
 └── test/
     └── scaffold.test.ts # Integration tests

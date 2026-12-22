@@ -19,7 +19,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -90,13 +90,28 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # 測試站用自己的 Worker；跟正式站同名的話，每次合進 main 都會蓋掉正式站。
+      # wrangler.jsonc 綁了網域、資料庫或儲存空間時，測試站要有自己的 wrangler.staging.jsonc
+      - name: Use the staging worker
+        run: |
+          if [ -f wrangler.staging.jsonc ]; then
+            cp wrangler.staging.jsonc wrangler.jsonc
+            exit 0
+          fi
+          if grep -qE '"(routes?|d1_databases|r2_buckets|kv_namespaces|hyperdrive|queues|durable_objects|services|vectorize)"[[:space:]]*:' wrangler.jsonc; then
+            echo "::error::wrangler.jsonc 綁了正式站的資源；另寫一份 wrangler.staging.jsonc（自己的 name、網域、資料庫），測試站才不會動到正式站"
+            exit 1
+          fi
+          sed -i -E 's/^(  "name": "[^"]+)"/\1-staging"/' wrangler.jsonc
+          grep -q -- '-staging"' wrangler.jsonc
 
       - name: Build
         run: pnpm build
@@ -112,25 +127,31 @@ jobs:
           SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
 
+      # 只帶有設定的；少了哪個，用到它的功能才會報錯
+      - name: Collect worker secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          NUXT_APP_SECRET: ${{ secrets.NUXT_APP_SECRET }}
+          # 沒設就送 false：wrangler 不會刪掉以前送過的值
+          ALLOW_SIGN_UP: ${{ secrets.ALLOW_SIGN_UP || 'false' }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NUXT_PUBLIC_SITE_URL: ${{ secrets.NUXT_PUBLIC_SITE_URL }}
+          NUXT_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_ID }}
+          NUXT_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_SECRET }}
+          NUXT_OAUTH_GITHUB_CLIENT_ID: ${{ secrets.NUXT_OAUTH_GITHUB_CLIENT_ID }}
+          NUXT_OAUTH_GITHUB_CLIENT_SECRET: ${{ secrets.NUXT_OAUTH_GITHUB_CLIENT_SECRET }}
+        run: |
+          jq -n '$ENV | {SUPABASE_URL, SUPABASE_SECRET_KEY, BETTER_AUTH_SECRET, NUXT_APP_SECRET, ALLOW_SIGN_UP, DATABASE_URL, NUXT_PUBLIC_SITE_URL, NUXT_OAUTH_GOOGLE_CLIENT_ID, NUXT_OAUTH_GOOGLE_CLIENT_SECRET, NUXT_OAUTH_GITHUB_CLIENT_ID, NUXT_OAUTH_GITHUB_CLIENT_SECRET} | with_entries(select((.value // "") != ""))' \
+            > "$RUNNER_TEMP/worker-secrets.json"
+
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: .output/server
-          command: deploy
-          secrets: |
-            SUPABASE_URL
-            SUPABASE_SECRET_KEY
-            NUXT_SESSION_PASSWORD
-            NUXT_OAUTH_GOOGLE_CLIENT_ID
-            NUXT_OAUTH_GOOGLE_CLIENT_SECRET
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          NUXT_SESSION_PASSWORD: ${{ secrets.NUXT_SESSION_PASSWORD }}
-          NUXT_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_ID }}
-          NUXT_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.NUXT_OAUTH_GOOGLE_CLIENT_SECRET }}
+          command: deploy --secrets-file ${{ runner.temp }}/worker-secrets.json
 
   smoke-test:
     needs: deploy

@@ -263,6 +263,16 @@ export function validateDeployDbStackCompatibility(
     )
   }
 
+  // 反向也要擋：void 託管的 D1 是 void 平台在 provision 的，換一個部署目標就沒有那個
+  // binding，專案會 build 得起來但 runtime 找不到資料庫。
+  if (!deploysToVoid && dbStack === 'void-d1') {
+    failValidation(
+      '--db void-d1 只能搭配 void.cloud 部署：那個 D1 是 void 平台 provision 的，' +
+        '換別的部署目標就沒有對應 binding。\n' +
+        '請加 --preset void-cloud（或 --with deploy-void），或改用 --db supabase / nuxthub-d1。',
+    )
+  }
+
   // void-d1 + Better Auth：`auth-better-auth` 宣告 `dependencies: ['database']`（Supabase），
   // 但 void-d1 會把 `database` 從 feature 集合裡濾掉（見 buildSelectionsFromArgs 的
   // DB_STACKS_WITHOUT_SUPABASE 過濾）。於是 better-auth 被 scaffold 出來、它要的 DB 卻不在，
@@ -276,16 +286,6 @@ export function validateDeployDbStackCompatibility(
         'void 內建的 Better Auth 目前也只支援 Void apps，尚未支援 Nuxt 這類 meta-framework。\n' +
         '請改用 --auth nuxt-auth-utils（cookie session、不需要 DB），' +
         '或改用 --db supabase / nuxthub-d1。',
-    )
-  }
-
-  // 反向也要擋：void 託管的 D1 是 void 平台在 provision 的，換一個部署目標就沒有那個
-  // binding，專案會 build 得起來但 runtime 找不到資料庫。
-  if (!deploysToVoid && dbStack === 'void-d1') {
-    failValidation(
-      '--db void-d1 只能搭配 void.cloud 部署：那個 D1 是 void 平台 provision 的，' +
-        '換別的部署目標就沒有對應 binding。\n' +
-        '請加 --preset void-cloud（或 --with deploy-void），或改用 --db supabase / nuxthub-d1。',
     )
   }
 }
@@ -571,6 +571,17 @@ export function buildSelectionsFromArgs(args: {
 
   for (const featureId of fromWithout) {
     selected.delete(featureId)
+  }
+
+  // Better Auth 的帳號存在 Postgres。沒指定 auth 又確定沒有 Postgres 時，預設改用不需要資料庫的那個，
+  // 不然會悄悄把使用者拿掉的 database 加回來，或撞上 void 軌的不相容檢查。
+  // nuxthub-d1 有自己的 D1，不算。
+  const withoutPostgres =
+    dbStack !== 'nuxthub-d1' &&
+    (dbStack === 'void-d1' || selected.has('deploy-void') || fromWithout.includes('database'))
+  const authChosen = Boolean(authArg) || fromWith.some((id) => id.startsWith('auth-'))
+  if (!authChosen && withoutPostgres && selected.has('auth-better-auth')) {
+    setAuthFeature(selected, 'nuxt-auth-utils')
   }
 
   const resolvedFeatures = resolveFeatureDependencies([...selected])

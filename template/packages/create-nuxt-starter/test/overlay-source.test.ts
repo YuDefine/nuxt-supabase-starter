@@ -159,7 +159,7 @@ describe('外部 overlay（假 overlay）', () => {
     expect(readFileSync(join(targetDir, 'shared/fake-overlay.ts'), 'utf8')).toContain(
       'fake overlay module',
     )
-    // cloudflare-supabase preset 用 nuxt-auth-utils → when 條件成立
+    // cloudflare-supabase preset 用 Better Auth → when 條件成立
     expect(existsSync(join(targetDir, 'server/api/fake-overlay-auth.get.ts'))).toBe(true)
     expect(readFileSync(join(targetDir, 'layers/fake-overlay/nuxt.config.ts'), 'utf8')).toContain(
       'fake-overlay layer for fake-overlay-app',

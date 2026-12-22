@@ -24,7 +24,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
 
       - run: vp install
@@ -45,9 +45,12 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
 
       - name: Run E2E tests
-        run: vp run test:e2e
+        run: |
+          DATABASE_URL="$(supabase status -o env | grep '^DB_URL=' | cut -d= -f2- | tr -d '"')" vp run test:e2e
         env:
           SUPABASE_URL: http://127.0.0.1:54321
+          BETTER_AUTH_SECRET: e2e-ci-only-secret-at-least-32-characters
+          NUXT_PUBLIC_SITE_URL: http://localhost:3000
 
       - name: Upload test report
         if: always()

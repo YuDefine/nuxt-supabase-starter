@@ -590,7 +590,6 @@ export function generateNuxtConfig(
     runtimeLines.push(`    },`)
     runtimeLines.push(`    session: {`)
     runtimeLines.push(`      maxAge: 60 * 60 * 24 * 7,`)
-    runtimeLines.push(`      password: process.env.NUXT_SESSION_PASSWORD || '',`)
     runtimeLines.push(`    },`)
   }
   if (selectedFeatureIds.includes('auth-better-auth')) {
@@ -606,7 +605,6 @@ export function generateNuxtConfig(
     runtimeLines.push(`    },`)
     runtimeLines.push(`    session: {`)
     runtimeLines.push(`      maxAge: 60 * 60 * 24 * 7,`)
-    runtimeLines.push(`      password: process.env.NUXT_SESSION_PASSWORD || '',`)
     runtimeLines.push(`    },`)
   }
   if (selectedFeatureIds.includes('monitoring')) {
@@ -653,8 +651,12 @@ export function generateNuxtConfig(
   if (selectedFeatureIds.includes('security')) {
     if (selectedFeatureIds.includes('auth-better-auth')) {
       // Better Auth handles CSRF on its own API; keep nuxt-csurf on every other route.
+      // Nuxt 5（Nitro 3）把 `csurf: false` 讀成「清掉這條規則」，會退回全站預設，所以要寫 enabled: false。
       configBlocks.push(`  routeRules: {`)
-      configBlocks.push(`    '/api/auth/**': { csurf: false },`)
+      configBlocks.push(
+        `    // @ts-expect-error nuxt-csurf 的路由型別還沒接上 Nuxt 5；它支援後這行會報錯，刪掉即可`,
+      )
+      configBlocks.push(`    '/api/auth/**': { csurf: { enabled: false } },`)
       configBlocks.push(`  },`)
     }
     configBlocks.push(`  security: {`)
@@ -705,6 +707,31 @@ export function generateNuxtConfig(
   if (usesNuxthubD1) {
     configBlocks.push(`  hub: {`)
     configBlocks.push(`    database: true,`)
+    configBlocks.push(`  },`)
+  }
+
+  if (selectedFeatureIds.includes('pinia')) {
+    // 對應 templates/features/pinia 的 plugin：@pinia/colada-nuxt 原本會做的自動 import
+    configBlocks.push(`  imports: {`)
+    configBlocks.push(`    presets: [`)
+    configBlocks.push(`      {`)
+    configBlocks.push(`        from: '@pinia/colada',`)
+    configBlocks.push(`        imports: [`)
+    for (const name of [
+      'useQuery',
+      'useInfiniteQuery',
+      'useQueryState',
+      'defineQueryOptions',
+      'defineQuery',
+      'useQueryCache',
+      'useMutation',
+      'useMutationCache',
+      'defineMutation',
+    ])
+      configBlocks.push(`          '${name}',`)
+    configBlocks.push(`        ],`)
+    configBlocks.push(`      },`)
+    configBlocks.push(`    ],`)
     configBlocks.push(`  },`)
   }
 
@@ -779,9 +806,6 @@ export function generateEnvExample(
   ]
 
   const generatedValues: Record<string, string> = {}
-  const shouldGenerateSessionPassword =
-    selectedFeatureIds.includes('auth-nuxt-utils') ||
-    selectedFeatureIds.includes('auth-better-auth')
 
   // Supabase CLI 標準 local dev 預設值（公開 demo JWT，非 secret）
   if (selectedFeatureIds.includes('database') && !DB_STACKS_WITHOUT_SUPABASE.has(dbStack)) {
@@ -796,8 +820,8 @@ export function generateEnvExample(
     generatedValues.BETTER_AUTH_SECRET = randomBytes(32).toString('base64url')
   }
 
-  if (shouldGenerateSessionPassword) {
-    generatedValues.NUXT_SESSION_PASSWORD = randomBytes(32).toString('base64url')
+  if (selectedFeatureIds.includes('auth-nuxt-utils')) {
+    generatedValues.NUXT_APP_SECRET = randomBytes(32).toString('base64url')
   }
 
   const seenKeys = new Set<string>()
@@ -1494,6 +1518,11 @@ function copyWorkflows(targetDir: string, feats: string[]): void {
     files.push(['deploy-void-production.yml', 'deploy-production.yml'])
   }
 
+  // 自架 Node 沒有固定的部署方式，只發正式版關卡；部署 job 由專案接在 gate 後面
+  if (has(feats, 'deploy-node')) {
+    files.push(['release-gate.yml', 'release-gate.yml'])
+  }
+
   if (has(feats, 'testing-full')) {
     files.push([`e2e-${ciMode}.yml`, 'e2e.yml'])
   }
@@ -1503,9 +1532,8 @@ function copyWorkflows(targetDir: string, feats: string[]): void {
   mkdirSync(destDir, { recursive: true })
   for (const [srcName, destName] of files) {
     const src = join(srcDir, srcName)
-    if (existsSync(src)) {
-      cpSync(src, join(destDir, destName))
-    }
+    if (!existsSync(src)) continue
+    writeFileSync(join(destDir, destName), readFileSync(src, 'utf-8'))
   }
 }
 

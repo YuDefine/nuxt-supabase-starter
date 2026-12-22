@@ -7,7 +7,9 @@
 #   SUPABASE_SECRET_KEY     - Service role key
 #   NUXT_PUBLIC_SUPABASE_URL - Public Supabase URL (baked into client bundle)
 #   NUXT_PUBLIC_SUPABASE_KEY - Public anon key (baked into client bundle)
-#   NUXT_SESSION_PASSWORD   - Session encryption key
+#   BETTER_AUTH_SECRET      - Better Auth secret (openssl rand -base64 32)
+#   DATABASE_URL            - Postgres direct or session-mode connection (not the transaction pooler)
+#   NUXT_PUBLIC_SITE_URL    - Public site URL, used for auth callbacks
 #   NUXT_PUBLIC_SENTRY_DSN  - Sentry DSN (optional)
 #   SENTRY_AUTH_TOKEN       - Sentry auth token (optional)
 #   SENTRY_ORG              - Sentry organization (optional)
@@ -44,10 +46,13 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
 
       - run: vp install
+
+      - name: Production needs stable packages
+        run: node scripts/assert-stable-release.mjs
 
       - name: Format check
         run: vp run format:check
@@ -109,7 +114,7 @@ jobs:
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@v1
         with:
-          node-version: '24'
+          node-version: '26'
           cache: true
 
       - run: vp install
@@ -141,11 +146,15 @@ jobs:
           secrets: |
             SUPABASE_URL
             SUPABASE_SECRET_KEY
-            NUXT_SESSION_PASSWORD
+            BETTER_AUTH_SECRET
+            DATABASE_URL
+            NUXT_PUBLIC_SITE_URL
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          NUXT_SESSION_PASSWORD: ${{ secrets.NUXT_SESSION_PASSWORD }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          NUXT_PUBLIC_SITE_URL: ${{ secrets.NUXT_PUBLIC_SITE_URL }}
 
   notify:
     if: always()

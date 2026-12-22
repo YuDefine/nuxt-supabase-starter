@@ -83,9 +83,9 @@ Then use the Hyperdrive connection string in your Better Auth config.
 
 Open port 5432 (or a custom port) on your host with proper firewall rules and `pg_hba.conf` restrictions. This removes the Tunnel limitation but increases your attack surface.
 
-#### Option C: Switch to nuxt-auth-utils (recommended for most projects)
+#### Option C: Switch to nuxt-auth-utils (only when there is no Postgres)
 
-If your project only needs OAuth login + session management (no 2FA, team management, rate limiting, etc.), `nuxt-auth-utils` is a simpler and more compatible alternative. See the migration guide below.
+New projects use Better Auth, because disabling an account revokes its sessions immediately. `nuxt-auth-utils` keeps the session in a cookie, so choose it only when the project has no Postgres to reach. See the migration guide below.
 
 ### Better Auth vs nuxt-auth-utils Comparison
 
@@ -118,7 +118,7 @@ export default defineNuxtConfig({
 
 #### 2. Set session secret
 
-Add `NUXT_SESSION_PASSWORD` to your environment (minimum 32 characters):
+Add `NUXT_APP_SECRET` (named `NUXT_SESSION_PASSWORD` before nuxt-auth-utils 0.6) to your environment (minimum 32 characters):
 
 ```bash
 openssl rand -base64 32
@@ -134,9 +134,7 @@ openssl rand -base64 32
 export default defineOAuthGoogleEventHandler({
   async onSuccess(event, { user }) {
     await setUserSession(event, {
-      user: {
-        /* ... */
-      },
+      user: {/* ... */},
     })
     return sendRedirect(event, '/')
   },
@@ -169,7 +167,7 @@ Remove Better Auth database tables (`user`, `session`, `account`, `verification`
 
 - Remove `BETTER_AUTH_SECRET` from environment variables
 - Remove Better Auth config files (`auth.ts`, `auth.client.ts`, etc.)
-- Update `NUXT_SESSION_PASSWORD` in your GitHub Secrets
+- Update `NUXT_APP_SECRET` in your GitHub Secrets
 
 ### Self-hosted Supabase: Additional Pitfalls
 
@@ -224,16 +222,17 @@ supabase db push --linked
 
 ### 必要 Secrets
 
-| Secret 名稱             | 說明                      | 取得方式                  |
-| ----------------------- | ------------------------- | ------------------------- |
-| `CLOUDFLARE_API_TOKEN`  | Cloudflare API Token      | Cloudflare Dashboard      |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Account ID     | Cloudflare Dashboard      |
-| `SUPABASE_URL`          | Supabase Project URL      | Supabase Dashboard        |
-| `SUPABASE_KEY`          | Supabase anon key         | Supabase Dashboard        |
-| `SUPABASE_SECRET_KEY`   | Supabase service role key | Supabase Dashboard        |
-| `BETTER_AUTH_SECRET`    | Auth 加密金鑰             | `openssl rand -base64 32` |
-| `NUXT_SESSION_PASSWORD` | Session 加密金鑰          | `openssl rand -base64 32` |
-| `NUXT_PUBLIC_SITE_URL`  | Production URL            | 你的網站網址              |
+| Secret 名稱             | 說明                                                            | 取得方式                  |
+| ----------------------- | --------------------------------------------------------------- | ------------------------- |
+| `CLOUDFLARE_API_TOKEN`  | Cloudflare API Token                                            | Cloudflare Dashboard      |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Account ID                                           | Cloudflare Dashboard      |
+| `SUPABASE_URL`          | Supabase Project URL                                            | Supabase Dashboard        |
+| `SUPABASE_KEY`          | Supabase anon key                                               | Supabase Dashboard        |
+| `SUPABASE_SECRET_KEY`   | Supabase service role key                                       | Supabase Dashboard        |
+| `BETTER_AUTH_SECRET`    | Auth 加密金鑰                                                   | `openssl rand -base64 32` |
+| `ALLOW_SIGN_UP`         | 開放自行註冊，預設關；正式站另設 `PROD_ALLOW_SIGN_UP`           | 要開放才設 `true`         |
+| `DATABASE_URL`          | Postgres 連線（直連或 session 模式，不要用 transaction pooler） | Supabase Dashboard        |
+| `NUXT_PUBLIC_SITE_URL`  | Production URL                                                  | 你的網站網址              |
 
 ### 資料庫 CI/CD Secrets
 

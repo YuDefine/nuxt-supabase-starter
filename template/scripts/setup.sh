@@ -365,6 +365,13 @@ if [ -f .env ]; then
     echo "  ✅ NUXT_SESSION_PASSWORD 已自動產生"
   fi
 
+  # nuxt-auth-utils 0.6 起讀 NUXT_APP_SECRET
+  if grep -q '^NUXT_APP_SECRET=$' .env 2>/dev/null; then
+    APP_SECRET=$(openssl rand -base64 32)
+    sed -i.bak "s|^NUXT_APP_SECRET=$|NUXT_APP_SECRET=${APP_SECRET}|" .env && rm -f .env.bak
+    echo "  ✅ NUXT_APP_SECRET 已自動產生"
+  fi
+
   # 自動產生 Better Auth secret（從 .env 偵測，不依賴互動變數）
   if grep -q '^BETTER_AUTH_SECRET=$' .env 2>/dev/null; then
     AUTH_SECRET=$(openssl rand -base64 32)
@@ -417,7 +424,12 @@ check_env "SUPABASE_SECRET_KEY" "Supabase service role key"
 if grep -q '^BETTER_AUTH_SECRET=' .env 2>/dev/null; then
   check_env "BETTER_AUTH_SECRET" "Auth 加密金鑰（openssl rand -base64 32）"
 fi
-check_env "NUXT_SESSION_PASSWORD" "Session 加密金鑰（openssl rand -base64 32）"
+if grep -q '^NUXT_APP_SECRET=' .env 2>/dev/null; then
+  check_env "NUXT_APP_SECRET" "Session 加密金鑰（openssl rand -base64 32）"
+fi
+if grep -q '^NUXT_SESSION_PASSWORD=' .env 2>/dev/null; then
+  check_env "NUXT_SESSION_PASSWORD" "Session 加密金鑰（openssl rand -base64 32）"
+fi
 
 if [ ${#ENV_WARNINGS[@]} -gt 0 ]; then
   echo ""

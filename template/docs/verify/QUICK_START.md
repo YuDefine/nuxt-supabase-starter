@@ -29,7 +29,7 @@ cp .env.example .env
 
 必要值：
 
-- `NUXT_SESSION_PASSWORD` — 至少 32 字元（`openssl rand -base64 32`）
+- `BETTER_AUTH_SECRET` — 至少 32 字元（`openssl rand -base64 32`）
 - `SUPABASE_URL` / `SUPABASE_KEY` — 本地預設 `http://127.0.0.1:54321`
 
 ### 3. 啟動 Supabase
