@@ -59,7 +59,7 @@ const AUTH_OPTION_NUXT_UTILS: WizardOption = {
   value: 'auth-nuxt-utils',
 }
 const AUTH_OPTION_BETTER_AUTH: WizardOption = {
-  label: 'Better Auth（推薦）— 需要 DB 連線，Workers + 自架 DB 需 Hyperdrive',
+  label: 'Better Auth（推薦）— 需要 DB 連線（DATABASE_URL）',
   value: 'auth-better-auth',
 }
 const AUTH_OPTION_NONE: WizardOption = { label: '不需要', value: 'none' }
@@ -331,7 +331,7 @@ async function promptUserCustom(defaultProjectName?: string): Promise<UserSelect
     type: 'select',
     options: [
       {
-        label: 'Better Auth（推薦）— 需要 DB 連線，Workers + 自架 DB 需 Hyperdrive',
+        label: 'Better Auth（推薦）— 需要 DB 連線（DATABASE_URL）',
         value: 'auth-better-auth',
       },
       {

@@ -74,7 +74,7 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 
 衍生：
 
-- 需要 DB session（Better Auth）→ `--auth better-auth`，但需 Hyperdrive 配置
+- 需要 DB session（Better Auth）→ `--auth better-auth`，Workers 上要給 `DATABASE_URL`（直連或 session 模式的連線池）
 - Vercel 改：`--without deploy-cloudflare --with deploy-vercel`
 - 自架 Node：`--without deploy-cloudflare --with deploy-node`
 

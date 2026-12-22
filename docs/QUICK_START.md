@@ -143,12 +143,12 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-product \
 
 | 決策點         | 選項                | 預設 | 適合場景                    | 取捨與限制                                 |
 | -------------- | ------------------- | :--: | --------------------------- | ------------------------------------------ |
-| **Auth**       | `better-auth`       |  ✅  | 有資料庫的專案都用這個      | 自動啟用 `database`；Workers 需 Hyperdrive |
+| **Auth**       | `better-auth`       |  ✅  | 有資料庫的專案都用這個      | 自動啟用 `database`；Workers 需給 `DATABASE_URL` |
 |                | `nuxt-auth-utils`   |      | 沒有資料庫、void 軌         | Cookie session，停用帳號不會立刻生效       |
 |                | `none`              |      | 純靜態、不需認證            | —                                          |
 | **Rendering**  | SPA（預設）         |  ✅  | Dashboard、內部工具         | 無 SEO、首屏較慢                           |
 |                | `ssr`               |      | 面向用戶產品、需要 SEO      | 解鎖 `seo` 功能；伺服器成本較高            |
-| **Deploy**     | `deploy-cloudflare` |  ✅  | Edge 部署、低延遲           | 需 Wrangler；better-auth 需加 Hyperdrive   |
+| **Deploy**     | `deploy-cloudflare` |  ✅  | Edge 部署、低延遲           | 需 Wrangler；better-auth 需給 `DATABASE_URL` |
 |                | `deploy-vercel`     |      | 已有 Vercel 團隊            | Serverless，冷啟動                         |
 |                | `deploy-node`       |      | 自建主機、Docker            | 需自行管理伺服器                           |
 | **Testing**    | `testing-full`      |  ✅  | 正式專案、CI/CD             | Vitest + Playwright（E2E），安裝較慢       |

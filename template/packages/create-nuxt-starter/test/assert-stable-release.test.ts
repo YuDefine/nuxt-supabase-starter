@@ -49,17 +49,29 @@ describe('正式站版本檢查', () => {
     expect(check({ dependencies: { nuxt: '^5.0.0' } }, { nuxt: '5.0.1' }).status).toBe(0)
   })
 
-  it('例外只放行寫明的那個套件', () => {
-    const pkg = { dependencies: { nuxt: '*', nitro: '*' } }
-    const installed = { nuxt: '5.0.0-alpha.0', nitro: '3.0.0-rc.1' }
-    const run = check(
-      pkg,
-      installed,
-      '例外（正式機）：nitro 只有 rc 版\n例外：nuxt 開發期先用 alpha',
-    )
+  const row = (reason: string, by = 'Alice') =>
+    `| framework | Nuxt | 5.0.0-alpha.0 | ${by} | 2026-12-23 | ${reason} |`
+  const preview = {
+    pkg: { dependencies: { nuxt: '*', nitro: '*' } },
+    installed: { nuxt: '5.0.0-alpha.0', nitro: '3.0.0-rc.1' },
+  }
+  const withRecord = (record: string) => check(preview.pkg, preview.installed, record)
+
+  it('例外只放行寫明的套件', () => {
+    const run = withRecord(row('例外（正式機）：nitro 只有 rc 版'))
     expect(run.status).toBe(1)
-    expect(run.stderr).toContain('nuxt')
+    expect(run.stderr).toContain('nuxt 5')
     expect(run.stderr).not.toContain('nitro')
+    expect(withRecord(row('例外（正式機）：`nuxt`、`nitro` 還沒有正式版')).status).toBe(0)
+  })
+
+  it.each([
+    ['寫在表格外', '例外（正式機）：nuxt、nitro 還沒有正式版'],
+    ['規則自動套用的列', row('例外（正式機）：nuxt、nitro 還沒有正式版', '規則')],
+    ['一般例外', row('例外：nuxt、nitro 開發期先用')],
+    ['後面又有新的一列', `${row('例外（正式機）：nuxt、nitro 先上')}\n${row('改用正式版')}`],
+  ])('不算例外：%s', (_label, record) => {
+    expect(withRecord(record).status).toBe(1)
   })
 })
 

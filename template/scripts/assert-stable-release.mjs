@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 正式站不能跑預覽版套件（alpha／beta／rc／nightly）。看實際裝進 node_modules 的版本，
 // 所以 `latest`、`catalog:`、`npm:` 別名都逃不掉；要先 pnpm install。
-// 例外：在 docs/techstack-confirmation.md 寫一行「例外（正式機）：<套件名> <理由>」。
+// 例外：docs/techstack-confirmation.md 該項最後一列由人確認，reason 寫「例外（正式機）：<套件>、<套件> <理由>」。
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -18,10 +18,25 @@ const names = new Set([
 
 const recordPath = join(root, 'docs', 'techstack-confirmation.md')
 const record = existsSync(recordPath) ? readFileSync(recordPath, 'utf8') : ''
+// 欄序：item | decision | version | confirmed_by | confirmed_at | reason；同一項只看最後一列，
+// 而且要是人確認的（規則自動套用的那幾列不能替自己開例外）
+const lastRows = new Map()
+for (const line of record.split('\n')) {
+  if (!line.trim().startsWith('|')) continue
+  const cells = line
+    .trim()
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim())
+  lastRows.set(cells[0], cells)
+}
 const excused = new Set(
-  [...record.matchAll(/例外（正式機）[：:]\s*`?((?:@[\w.-]+\/)?[\w.-]+)/g)].map(
-    (match) => match[1],
-  ),
+  [...lastRows.values()]
+    .filter((cells) => cells[3] && !/^(?:規則|rule|AI|-+$)/i.test(cells[3]))
+    .flatMap(
+      (cells) => /^例外（正式機）[：:]\s*(\S+)/u.exec(cells[5] ?? '')?.[1].split(/[、,，]/u) ?? [],
+    )
+    .map((name) => name.replaceAll('`', '').toLowerCase()),
 )
 
 const problems = []
@@ -33,7 +48,7 @@ for (const name of names) {
   }
   const { version } = readJson(manifest)
   const isPreview = /^\d+\.\d+\.\d+-/.test(version)
-  if (isPreview && !excused.has(name)) problems.push(`${name} ${version} 還是預覽版`)
+  if (isPreview && !excused.has(name.toLowerCase())) problems.push(`${name} ${version} 還是預覽版`)
 }
 
 if (problems.length > 0) {
