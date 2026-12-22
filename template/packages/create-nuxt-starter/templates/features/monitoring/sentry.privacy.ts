@@ -7,7 +7,7 @@
  * 在 `beforeSend` 與 `beforeSendTransaction` 兩處對事件本體刪一次，不依賴 SDK 版本。
  *
  * 純函式、不 import 任何 SDK，client 與 server 共用。NEVER 因為「debug 需要」放寬：
- * 要上下文用 evlog wide event。clade 稽核（audit-sentry-privacy）會檢查每個 Sentry.init 都套用本檔。
+ * 要上下文用 evlog wide event。clade 稽核（audit-consumer-readiness 的 D6）會檢查每個 Sentry 初始化都有資料收集限制與清洗 hook。
  */
 
 type Json = Record<string, unknown>
