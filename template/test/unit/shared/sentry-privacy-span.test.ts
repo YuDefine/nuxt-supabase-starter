@@ -84,3 +84,60 @@ describe('兩份 client 設定交給 init 的選項', () => {
     expect(init.mock.calls[0]?.[0]).toMatchObject({ beforeSendSpan: expect.any(Function) })
   })
 })
+
+describe('任何字串裡夾帶的網址都清掉參數、片段與帳密', () => {
+  const link = (tag: string) => `https://app.invalid/p?k=ZZQ_${tag}`
+  const data = {
+    wrapped: { value: link('obj') },
+    wrappedText: { value: `load ${link('objtext')} failed` },
+    text: `load ${link('text')} failed`,
+    creds: 'via https://usr:ZZQ_creds@app.invalid/p x',
+    relative: 'load /p?k=ZZQ_rel failed',
+    bare: 'search?k=ZZQ_bare',
+    fragment: 'see https://app.invalid/p#ZZQ_frag now',
+    spaced: '/p?q=a ZZQ_spaced',
+  }
+
+  it('錯誤事件的訊息、例外、tag、extra、header、breadcrumb 與 trace data', () => {
+    const out = hooks.beforeSend!({
+      message: `m ${link('msg')}`,
+      exception: { values: [{ type: 'Error', value: `e ${link('exc')}` }] },
+      tags: { page: link('tag') },
+      extra: { hash: `n ${link('extra')}` },
+      contexts: { trace: { data } },
+      breadcrumbs: [{ category: 'fetch', data: { method: `GET ${link('crumb')}` } }],
+      request: { headers: { 'user-agent': `ua ${link('ua')}` } },
+    })
+    expect(JSON.stringify(out)).not.toContain('ZZQ_')
+  })
+
+  it('transaction 名稱、子 span 與單一 span', () => {
+    const tx = hooks.beforeSendTransaction!({
+      type: 'transaction',
+      transaction: `job ${link('txname')}`,
+      contexts: { trace: { op: 'pageload', data } },
+      spans: [{ op: 'http.client', description: `GET ${link('desc')}`, data }],
+    })
+    const span = hooks.beforeSendSpan!({ op: 'http.client', origin: `o ${link('origin')}`, data })
+    expect(JSON.stringify([tx, span])).not.toContain('ZZQ_')
+  })
+
+  it('引號內的網址只清到引號為止，前後的診斷文字保留', () => {
+    const out = hooks.beforeSend!({
+      message: '[GET] "/api/x?q=ZZQ_quoted": 404 Not Found\nat line #12',
+    })
+    expect(out.message).toBe('[GET] "/api/x": 404 Not Found\nat line #12')
+  })
+
+  it('不改動輸入，非純物件原樣保留', () => {
+    const scope = new Map([['k', 'v']])
+    const input = Object.freeze({
+      message: link('frozen'),
+      sdkProcessingMetadata: Object.freeze({ capturedSpanScope: scope }),
+    })
+    const out = hooks.beforeSend!(input)
+    expect(out.message).toBe('https://app.invalid/p')
+    expect(out.sdkProcessingMetadata.capturedSpanScope).toBe(scope)
+    expect(input.message).toContain('ZZQ_frozen')
+  })
+})

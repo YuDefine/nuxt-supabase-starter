@@ -65,6 +65,67 @@ const stripQuery = (url: unknown): unknown => {
   return url.replace(/[?#].*$/s, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1')
 }
 
+/** `?word=` 形狀：沒有斜線的相對網址（`search?q=…`）也當網址參數。 */
+const QUERY_SHAPE = /^[\w.%[\]-]{1,64}=/
+
+/** token 裡網址參數／片段的起點；不是網址回 -1。 */
+function queryStart(token: string): number {
+  let slash = false
+  for (let i = 0; i < token.length; i++) {
+    const c = token[i]
+    if (c === '/') slash = true
+    else if (c === '?' || c === '#') {
+      if (slash || (c === '?' && QUERY_SHAPE.test(token.slice(i + 1, i + 70)))) return i
+    }
+  }
+  return -1
+}
+
+/**
+ * 任意文字裡夾帶的網址：去帳密、`?` 與 `#` 之後的內容。網址在引號內清到對應引號為止，
+ * 否則清到行尾（參數值解碼後可能含空白）。以分隔字元切段逐段掃，線性時間。
+ */
+function scrubText(text: string): string {
+  const parts = text.replace(/\/\/[^/\s"'<>]*@/g, '//').split(/([\s"'<>])/)
+  let out = ''
+  let skipUntil: string | undefined
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!
+    if (skipUntil !== undefined) {
+      if (part !== skipUntil) continue
+      skipUntil = undefined
+    }
+    const cut = queryStart(part)
+    if (cut < 0) out += part
+    else {
+      out += part.slice(0, cut)
+      const before = parts[i - 1]
+      skipUntil = before === '"' || before === "'" ? before : '\n'
+    }
+  }
+  return out
+}
+
+const isPlainObject = (v: unknown): v is Json => {
+  if (!isObj(v)) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
+const MAX_DEPTH = 20
+
+/**
+ * 最後一道：不看鍵名，把整筆輸出裡每個字串（含 `{ value }` 物件與陣列內層）過 `scrubText`。
+ * 回傳複本；非純物件（SDK 放在 `sdkProcessingMetadata` 的 scope 等）原樣保留。
+ */
+function scrubStrings(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return scrubText(value)
+  if (depth >= MAX_DEPTH) return Array.isArray(value) || isPlainObject(value) ? undefined : value
+  if (Array.isArray(value)) return value.map((v) => scrubStrings(v, depth + 1))
+  if (!isPlainObject(value)) return value
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubStrings(v, depth + 1)]))
+}
+
 function cleanHeaders(headers: unknown): unknown {
   if (Array.isArray(headers))
     return headers.filter((h) => Array.isArray(h) && isAllowedHeader(h[0])).map((h) => [...h])
@@ -252,7 +313,7 @@ function cleanData(data: unknown): Json | undefined {
       )
         continue
     } else if (IP_ATTRIBUTE.test(k)) continue
-    if (isUrlAttribute(k, v)) {
+    if (isUrlAttribute(k, isObj(v) && 'value' in v ? v.value : v)) {
       out[k] = isObj(v) && 'value' in v ? { ...v, value: stripQuery(v.value) } : stripQuery(v)
     } else {
       out[k] = v
@@ -453,7 +514,7 @@ export function scrubSentryEvent<E>(event: E, options?: SentryScrubOptions): E |
     if (typeof e.transaction === 'string') out.transaction = stripQuery(e.transaction)
 
     if (failed.length > 0) console.warn(`[sentry-privacy] 清洗段落失敗已清空：${failed.join(',')}`)
-    return out as E
+    return scrubStrings(out) as E
   } catch (err) {
     console.warn(
       `[sentry-privacy] 整筆事件清洗失敗，改送最小事件：${err instanceof Error ? err.name : 'unknown'}`,
@@ -494,7 +555,7 @@ export function scrubStreamedSpan<S>(span: S): S {
         .replace(/[?#].*$/s, '')
         .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1')
     }
-    return out as S
+    return scrubStrings(out) as S
   } catch {
     return { ...span, attributes: {}, data: {}, name: undefined, description: undefined } as S
   }
