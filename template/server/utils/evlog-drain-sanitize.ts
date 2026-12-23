@@ -106,7 +106,6 @@ export function getSanitizeStats(): { dropped: number } {
 const FORBIDDEN_EXTEND_KEY =
   /(^|[._-])(name|email|mail|phone|tel|mobile|ip|addr|address|token|secret|password|cookie|authorization|auth|session|code|query|referr?er|ua|agent)([._-]|$)|displayname|username|fullname/i
 
-/** 純 URL／path 欄位：去 scheme://user:pass@、?query、#fragment */
 /** 先把輸入截到有界長度再跑 regex（防超長字串拖慢）；截斷處丟掉最後一個不完整的詞，避免留下被切半的 email／token */
 function bound(raw: string, max: number): string {
   if (raw.length <= max) return raw
@@ -116,18 +115,52 @@ function bound(raw: string, max: number): string {
   return raw.slice(0, end)
 }
 
-function stripUrl(raw: string): string {
-  return bound(raw, 2048)
-    .replace(/[a-z][a-z0-9+.-]*:\/\/[^/\s@]*@/gi, (m) => m.replace(/\/\/[^/\s@]*@/, '//'))
-    .replace(/[?#][^\s"']*/g, '')
+/** `?word=` 形狀：沒有斜線的相對網址（`search?q=…`）也當網址參數。 */
+const QUERY_SHAPE = /^[\w.%[\]-]{1,64}=/
+
+/** token 裡網址參數／片段的起點；不是網址回 -1。 */
+function queryStart(token: string): number {
+  let slash = false
+  for (let i = 0; i < token.length; i++) {
+    const c = token[i]
+    if (c === '/') slash = true
+    else if (c === '?' || c === '#') {
+      if (slash || (c === '?' && QUERY_SHAPE.test(token.slice(i + 1, i + 70)))) return i
+    }
+  }
+  return -1
 }
 
-/** 自由文字：只動 URL 形狀的片段（?key=value、URL 的 #fragment、userinfo），不吃一般的 # 與 ? */
+/**
+ * 任意文字裡夾帶的網址：去帳密、`?` 與 `#` 之後的內容，不吃一般的 `#` 與 `?`。網址在引號內清到
+ * 對應引號為止，否則清到行尾（參數值解碼後可能含空白）。以分隔字元切段逐段掃，線性時間。
+ */
 function stripUrlInText(raw: string): string {
-  return bound(raw, MAX_STACK * 2)
-    .replace(/[a-z][a-z0-9+.-]*:\/\/[^/\s@]*@/gi, (m) => m.replace(/\/\/[^/\s@]*@/, '//'))
-    .replace(/\?[^\s"'?]*=[^\s"']*/g, '')
-    .replace(/(https?:\/\/[^\s"'#]*)#[^\s"']*/gi, '$1')
+  const parts = bound(raw, MAX_STACK * 2)
+    .replace(/\/\/[^/\s"'<>]*@/g, '//')
+    .split(/([\s"'<>])/)
+  let out = ''
+  let skipUntil: string | undefined
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as string
+    if (skipUntil !== undefined) {
+      if (part !== skipUntil) continue
+      skipUntil = undefined
+    }
+    const cut = queryStart(part)
+    if (cut < 0) out += part
+    else {
+      out += part.slice(0, cut)
+      const before = parts[i - 1]
+      skipUntil = before === '"' || before === "'" ? before : '\n'
+    }
+  }
+  return out
+}
+
+/** path／URL 欄位：整個值就是網址，第一個 `?` 或 `#` 起全部去掉 */
+function stripUrl(raw: string): string {
+  return stripUrlInText(bound(raw, 2048).split(/[?#]/, 1)[0] as string)
 }
 
 function scrubText(raw: string, max: number): string {
@@ -228,16 +261,24 @@ export function sanitizeWideEvent(event: unknown, options: SanitizeOptions = {})
   }
 }
 
+type SanitizedDrain = {
+  (ctx: DrainInput | DrainInput[]): Promise<void>
+  raw: (ctx: DrainInput | DrainInput[]) => Promise<void>
+}
+
 /**
  * 包住任何外送 drain：先清洗再送，只轉交 { event }（丟棄 ctx.headers／ctx.request）。
  * 單筆清洗失敗只丟該筆；不原樣送出。
+ *
+ * `createDrainPipeline` 取 `drain.raw ?? drain` 送出：evlog 的 adapter 本身會吞掉送出錯誤，
+ * 只有 `.raw` 會丟出來。包裝後 MUST 同樣帶 `.raw`，否則 pipeline 的重試與 onDropped 失效。
  */
 export function sanitizedDrain(
-  drain: DrainFn,
+  drain: DrainFn & { raw?: DrainFn },
   options: SanitizeOptions = {},
-): (ctx: DrainInput | DrainInput[]) => Promise<void> {
+): SanitizedDrain {
   const schema = buildSchema(options.extend) // extend 不合法 → 啟動期就丟錯，不是執行期才發現
-  return async (ctx) => {
+  const forward = async (send: DrainFn, ctx: DrainInput | DrainInput[]): Promise<void> => {
     const list = Array.isArray(ctx) ? ctx : [ctx]
     const out: Array<{ event: Json }> = []
     for (const item of list) {
@@ -255,7 +296,13 @@ export function sanitizedDrain(
       if (clean) out.push({ event: clean })
       else sanitizeStats.dropped++
     }
+    // 清洗不出的事件重試也不會成功，不丟錯；只印筆數，不印內容
+    if (out.length < list.length)
+      console.warn(`[evlog-drain-sanitize] 清洗不出、未送出 ${list.length - out.length} 筆`)
     if (out.length === 0) return
-    await drain(out)
+    await send(out)
   }
+  const wrapped = ((ctx) => forward(drain, ctx)) as SanitizedDrain
+  wrapped.raw = (ctx) => forward(drain.raw ?? drain, ctx)
+  return wrapped
 }
