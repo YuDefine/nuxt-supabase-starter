@@ -3,6 +3,7 @@ import { defineNitroPlugin } from 'nitropack/runtime'
 import { useRuntimeConfig } from 'nitropack/runtime/config'
 
 import pkg from '../../package.json'
+import { SENTRY_PRIVACY_HOOKS } from '../../sentry.privacy'
 
 // Cloudflare Workers 專用的 Sentry Nitro plugin
 // 參考：https://docs.sentry.io/platforms/javascript/guides/cloudflare/frameworks/nuxt/
@@ -36,6 +37,9 @@ export default defineNitroPlugin(
       release: process.env.SENTRY_RELEASE || pkg.version,
       // Server 端的 transaction 取樣率
       tracesSampleRate: 0.2,
+      // 不外送使用者資訊，並在送出前清掉 request body／cookie／Authorization／query（見 sentry.privacy.ts）
+      sendDefaultPii: false,
+      ...SENTRY_PRIVACY_HOOKS,
     }
   }),
 )
