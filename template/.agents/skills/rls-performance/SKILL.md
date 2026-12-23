@@ -1,7 +1,12 @@
 ---
 name: rls-performance
 description: >-
-  RLS 效能診斷：EXPLAIN ANALYZE、PGRST003 pool timeout、connection pool 耗盡、API 變慢。NOT for RLS policy 的正確性設計（走 supabase-rls）。
+  RLS 效能診斷：EXPLAIN ANALYZE、PGRST003 pool timeout、connection pool 耗盡、API 變慢。NOT
+  for RLS policy 的正確性設計（走 supabase-rls）。
+metadata:
+  clade:
+    invocation: explicit
+disable-model-invocation: true
 ---
 
 

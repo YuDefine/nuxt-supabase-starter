@@ -19,7 +19,7 @@
 
 import { extname } from 'node:path'
 
-import { hasParseDiagnostics, loadTypescript } from './mutation.ts'
+import { hasParseDiagnostics, loadTypescript, loadedTypescriptState } from './mutation.ts'
 
 export interface IndeterminateSite {
   /** 1 起算；整檔判不出（解析失敗等）為 0。 */
@@ -66,7 +66,11 @@ export function listTestCases(source: string, fileName: string): TestCaseListing
     indeterminate: true,
     sites: [{ line: 0, reason }],
   })
-  if (!ts) return fail('typescript-unavailable')
+  // 沒裝（typescript-unavailable）閘門可 soft-skip；已安裝但沒有 JS API（TS 7）是永久停用，走整檔 indeterminate 擋下。
+  if (!ts)
+    return fail(
+      loadedTypescriptState() === 'no-api' ? 'typescript-no-api' : 'typescript-unavailable',
+    )
   const kind = scriptKind(ts, fileName)
   if (kind === null) return fail('unsupported-extension')
 

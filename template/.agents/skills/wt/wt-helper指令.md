@@ -47,6 +47,8 @@ helper 的行為：
 - worktree 建在 `<consumer-parent>/<consumer-name>-wt/<slug>/`；能 fast-forward 到 `origin/main`（或 `origin/integration/<work-id>`）就前進，不能時只警告 `could not fast-forward merge …` 並停在 fork 點。
 - 成功時印出 `Path: <path>`、`Branch: <branch>` 與 `Handoff: {"cwd":…,"branch":…}`，由此取得樹的絕對路徑與 branch；並在 stderr 印出 `export CLADE_WORK_ID=<work-id>`。
 - 已有同名路徑但沒有 `WORKTREE-BRIEF.md` 時，`add` 以「already exists」失敗。
+- 樹建好但 runtime bootstrap（env／dev DB／sidecar）失敗時，樹與 claim 保留、不拆：`add` 印 `Worktree created, runtime bootstrap FAILED (not ready).`、照常印 `Path:`／`Handoff:`，並多印 `Bootstrap: {"status":"failed","error":"…"}` 與 `補建：<ensure 指令>`（存在合法 shim 時），以 **exit 4** 收（`--bridge` init 同時失敗時仍以 4 為準，bridge 細節看 `bridge-init.json`）；為避免白花 120s 跳過 `pnpm install`，但仍跑 `ensureWorktreeGitHooks`（prepare 需要 `node_modules` 而建不出 hooks 目錄時會大聲印 `hooks: ⚠️`）與 `verifyDepsBeforeRun → install` 翻轉。exit 4 的樹**還不能用**：env 檔仍是從主 checkout 複製的那份、指向主 checkout 的 dev DB，NEVER 派 worker 進去；沒有 `backing-service:` 行在這種情況也**不**代表「沒有 per-worktree service」——以 `Bootstrap:` 行與 exit 4 為準。要補建並沿用前，MUST 先跑 `補建：` 行、再補跑 `pnpm install --prefer-offline --frozen-lockfile`（若有 `hooks: ⚠️` 確認 hooks 目錄已生成或手動 `pnpm run prepare`）。exit 1／2（stdout 沒有 `Path:`）才是沒建成。
+- `--checkout <既有 branch>` 的 branch 名不是 `session/` 格式（例：`clade-sync`）而 shim 認不得時，bootstrap 退回以 basename 當 slug（補建指令會帶 `--slug <basename>`），不因分支名拒絕；畸形 branch 仍 fail-closed。
 - 帶 `--bridge` 時成功印 `Bridge: init ok → <path>`；init 失敗時樹照樣保留、失敗內容寫進同一個 `bridge-init.json`，但 `add` **exit 1**——這棵樹還不能跑 Bridge。
 
 ### backing service 狀態行

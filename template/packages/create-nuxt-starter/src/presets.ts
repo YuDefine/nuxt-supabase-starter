@@ -34,7 +34,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     deploy: 'cloudflare',
     dbStack: 'supabase',
     evlogPreset: 'baseline',
-    authDefault: 'auth-nuxt-utils',
+    authDefault: 'auth-better-auth',
     ci: 'ci-simple',
   },
   {
@@ -79,7 +79,7 @@ export const PRESETS: readonly PresetDefinition[] = [
     deploy: 'node',
     dbStack: 'supabase',
     evlogPreset: 'baseline',
-    authDefault: 'auth-nuxt-utils',
+    authDefault: 'auth-better-auth',
     ci: 'ci-advanced',
   },
   {

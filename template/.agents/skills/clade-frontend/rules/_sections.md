@@ -26,6 +26,12 @@ data-table.md — Nuxt 專案寫伺服器端分頁的資料表格（列表頁的
 42-46 CSV 匯入
 48-52 批次刪除
 
+destructive-confirm.md — 破壞性確認框全 fleet 標準——標題動詞＋對象問句、內文點名對象、主鈕同動詞危險色、取消在左、預設焦點取消、alertdialog、大範圍不可逆輸入名稱解鎖；一律用共用 ConfirmDestructive，新增入口由 pre-push lint 擋
+5-10 前導 — Destructive Confirm
+12-20 MUST
+22-27 機械擋點
+29-31 例外
+
 development.md — 開發規範（測試落點, coding style, UI reuse, server 模組不靠頂層副作用）
 5-6 前導
 8-10 UI Reuse
@@ -128,10 +134,11 @@ nuxt-ui-conventions.md — 實作 Nuxt UI component 前強制 grep 既有同語�
 12-37 選元件看表、props 看多數
 39-45 Hard rule
 47-50 不一致時
-52-56 Dashboard 外殼與主題
-58-80 選單不刪節、預設字串中文化
-82-85 禁止事項
-87-93 靜默失效偵測（mechanical）
+52-60 預設狀態為基準，客製化走標準自訂元件（Charles 2026-12-20「具體的 UI 應該搭配 Nuxt UI 預設狀況，看是否要做客製化，標準化要求的自定義 component 修改」）
+62-66 Dashboard 外殼與主題
+68-90 選單不刪節、預設字串中文化
+92-95 禁止事項
+97-103 靜默失效偵測（mechanical）
 
 nuxt-ui-mcp.md — Nuxt UI v3/v4 component / composable / theming / icon 必走 nuxt-ui-remote MCP；ban prescriptive synthesis
 5-10 前導 — Nuxt UI MCP（強制走 nuxt-ui-remote）

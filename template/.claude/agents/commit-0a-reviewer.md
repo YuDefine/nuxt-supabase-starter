@@ -21,6 +21,7 @@ prompt 只有一個指標：brief 檔的路徑。brief 才是完整指示（受�
 ## 檢查清單
 
 - 依 CI env 分支的輸出（`CI`、`GITHUB_ACTIONS`、`::warning::`／`::error::` 前綴、只在 CI 走的路徑）：測試要兩種環境都對。本機綠、CI 紅（或反過來）的測試算 finding。
+- shell 腳本裡**拿來做算術**的設定值，若驗證是 `^[0-9]+$` 一類（含 `case "$x" in *[!0-9]*)` 這種只擋非數字的寫法），會放過前導 0。**會把前導 0 當八進位的是算術求值語境，不分方言**：所有 POSIX shell（`#!/bin/sh`、dash、bash、ksh）的 `$(( ))` 都照 C 常數規則讀（`010` 悄悄變 8；`08` 在 bash 報 `value too great for base`、在 dash 報 `Illegal number` 並中止非互動 shell），bash 另有 `[[ $x -eq N ]]`／`[[ $x -lt N ]]` 等 `[[ ]]` 的數值比較、`(( ))`、`let`、陣列下標。**`[ ]`／`test` 的 `-eq` 與 GNU `expr` 是十進位解析，`[ 08 -eq 8 ]` 為真、`expr 010 + 0` 印 10，NEVER 對這兩種寫法開 finding。** 修法看 shell 方言：bash 腳本在算術處用 `10#$x`（POSIX `sh`／dash 沒有 `10#`，會報 `arithmetic expression: expecting EOF`，改在驗證階段擋，例如 `case` 多加一支 `0?*)`）；驗證改 `^(0|[1-9][0-9]*)$`，且只用在 ERE（`[[ =~ ]]`、`grep -E`；放進 BRE 的 `grep -q` 會擋掉所有值）。ops/ 與其他 shell 檔（不論 shebang 是 sh 或 bash）的 diff 看到「寬鬆驗證＋上列算術語境」的組合算 finding。
 
 ## 你交出的東西
 

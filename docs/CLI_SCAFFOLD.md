@@ -67,12 +67,13 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-app \
 - `scripts/create-fast-project.sh` 同樣遵守：真專案帶 `--techstack-record <path>`（透傳給 CLI）；只有明確加 `--playground` 才會傳 `--techstack-playground-exempt`，不預設豁免。
 - `TECHSTACK_CHECK_FAILED` 也涵蓋 clade check 腳本本身崩潰（exit 1 但沒有 `FAIL techstack-confirmation` 判定行），此時要修 clade，不是改紀錄。
 - 互動模式沒帶 `--techstack-record` 時，wizard 開始前會先提醒：選擇登記 fleet 必須帶紀錄。
-- 唯一例外：`--techstack-playground-exempt`，給 starter 自測與 playground 重建（不是真專案）。只能搭配 `--no-register-consumer`，與 `--techstack-record` 互斥，輸出與 `--json` 報告標示 `playground-exempt`。**NEVER** 用於真專案。
+- 例外一：`--techstack-playground-exempt`，給 starter 自測與不登記的 playground（不是真專案）。只能搭配 `--no-register-consumer`，與 `--techstack-record` 互斥，輸出與 `--json` 報告標示 `playground-exempt`。**NEVER** 用於真專案。
+- 例外二：env `CLADE_TECHSTACK_PLAYGROUND_EXEMPT=<target 絕對路徑>`，只給 clade `rescaffold-playground`（它以登記路徑呼叫本 CLI）。全部成立才放行：`--yes`、沒帶 `--techstack-record`、不是採用既有專案、target 不存在或為空、env 是絕對路徑且 realpath 等於 target。這條可以登記 fleet，報告同樣標示 `playground-exempt`；任一條不成立就照常要紀錄。**NEVER** 手動設這個 env 建真專案。
 
 ### 非互動參數
 
 - `--preset`：`cloudflare-supabase`（預設）| `cloudflare-nuxthub-ai` | `vercel-supabase` | `self-hosted-node` | `minimal`
-- `--auth`：`nuxt-auth-utils` | `better-auth` | `none`（覆蓋 preset 的 auth 預設）
+- `--auth`：`better-auth` | `nuxt-auth-utils` | `none`（覆蓋 preset 的 auth 預設）
 - `--ci`：`simple` | `advanced`（覆蓋 preset 的 ci 預設）
 - `--db`：`supabase` | `nuxthub-d1` | `void-d1`（覆蓋 preset 的 dbStack）
 - `--db-host`：`this-machine` | `existing-server`（Supabase 軌必填；`--yes` 不可省略）
@@ -81,6 +82,7 @@ pnpm --dir template/packages/create-nuxt-starter dev temp/my-app \
 - `--without`：逗號分隔 feature id，移除功能（含跳過 testing：`--without testing-full,testing-vitest`）
 - `--minimal`：從空白功能集開始（新版改用 `--preset minimal` 更明確）
 - `--theme`：主題檔位 id（`template/packages/create-nuxt-starter/themes/<id>.json`；見下方「主題檔位」）；不帶 = 不寫 `ui.colors`，維持 Nuxt UI 預設；需要 `ui` feature，沒有時自動加入（與 `--without ui` 互斥）
+- `--overlay-source`：外部 overlay 來源，本機目錄或 git（`git+https://…`、`git@…`、`file://…`、結尾 `.git`，可帶 `#<ref>`）；多個以逗號分隔依序套用；見下方「Overlay manifest 與外部來源」
 - `--dev-port`：Clade 配號；可 `auto`
 - `--deploy-track`：`wrangler-action` | `void-cloud` | `node-server` | `none`（self-hosted 無公網 HTTPS prod DB 時必須 `none`）
 
@@ -132,7 +134,7 @@ CLI 傳入舊值時會 fail 並提示等價寫法。
 選 `custom` 時走完整 15-prompt 路徑：
 
 1. 專案名稱
-2. 認證系統（nuxt-auth-utils / Better Auth / 不需要）
+2. 認證系統（Better Auth / nuxt-auth-utils / 不需要）
 3. 資料庫（Supabase / 不需要）
 4. UI 框架（Nuxt UI / 不需要）
 5. 渲染模式（SPA / SSR）
@@ -172,12 +174,45 @@ CLI 傳入舊值時會 fail 並提示等價寫法。
 pnpm --dir template/packages/create-nuxt-starter dev temp/x --yes --preset minimal --no-register-consumer --techstack-playground-exempt --theme indigo-clean
 ```
 
+## Overlay manifest 與外部來源（`--overlay-source`）
+
+feature 模組、dbStack overlay（`templates/overlays/db-nuxthub-d1`）與外部 overlay 共用同一套 manifest 與套用器（`src/overlays.ts` 的 `applyOverlayManifest`）：
+
+- feature 模組的 manifest 由 `src/features.ts` 合成（`featureOverlayManifest`，`copy_dir: '.'` 抄 `templates/features/<id>/`、`incompatible` 轉 `conflicts_with`），不另存 manifest.json；套件、nuxt modules、env 仍由 `featureModules` 生成。
+- dbStack 與外部 overlay 讀目錄根層的 `manifest.json`。
+
+| 欄位 | 說明 |
+| --- | --- |
+| `schema_version` | 必填，目前 `1`；缺或不符直接報錯 |
+| `name` / `description` | 名稱（`conflicts_with` 用它比對已套用的 overlay） |
+| `requires` | `{ <key>: [允許值] }`，key 為 `auth`、`dbStack`、`features`；不符在寫檔前拒絕 |
+| `conflicts_with` | overlay 名稱字串，或 `{ key, values }` |
+| `remove` | 先刪的專案路徑（可帶 `when`） |
+| `copy_dir` | 整個子目錄抄到專案根（`.` = overlay 目錄本身，manifest.json 不抄） |
+| `add` | 從 `add/<path>` 抄到專案 `<path>`（可帶 `when`） |
+| `package_json` | scripts／dependencies／devDependencies 增刪 |
+| `nuxt_extends` | 追加進 `nuxt.config.ts` 的 `extends`（Nuxt layer） |
+
+套用順序：base → feature 模組 → 生成 package.json／nuxt.config／.env.example → dbStack overlay → 外部 overlay（依 `--overlay-source` 順序）→ `{{projectName}}` 替換 → 主題 → evlog preset → strip。
+
+- git 來源以 `git clone --depth 1` 抓進暫存目錄（相對的本機 `.git` 路徑以呼叫端目錄解析），用完即刪；來源不合法或 manifest 不合 schema 時在寫任何專案檔之前失敗。`--offline` 與 git 來源互斥（需要連網 clone），本機目錄來源不受限；managed adopt 先拒絕、不 clone。
+- 外部 overlay 不受信任，`assembleProject` 在寫第一個檔之前就對所有 overlay（feature／dbStack／外部）驗完相容性（`conflicts_with` 名稱含已選 feature、dbStack overlay 與先前外部 overlay）、symlink、路徑邊界與來源檔存在；失敗時目標目錄不留半成品。
+- symlink 規則：實際目標須在 overlay 目錄內（不含目錄本身）、不得斷鏈、**不得指向目錄**；檔案 symlink 複製成實體檔。`remove`／`add` 路徑不得解析成根（`.`、`./`、`a/..`），不得碰 `.git`；`copy_dir`／`add` 不帶來源的 `.git`（任何深度），新專案有自己獨立的 Git 歷史。
+- 就地展開既有 repo（adoptable）時，外部 overlay 不得覆寫或刪除使用者既有的根層起手檔（README 等）。
+- `nuxt_extends` 合併既有 `extends: [...]` 時保留原項目（含識別字）；`extends` 不是陣列字面值時報錯，不插第二個。
+- 採用既有業務專案（managed adopt）不改業務檔，帶 `--overlay-source` 直接拒絕。
+- 本 repo 是公開 repo：測試只用 `test/fixtures/fake-overlay` 假 overlay，**NEVER** 放私有 overlay 內容。
+
+```bash
+pnpm --dir template/packages/create-nuxt-starter dev temp/x --yes --preset minimal --with ui --no-register-consumer --techstack-playground-exempt --overlay-source ./template/packages/create-nuxt-starter/test/fixtures/fake-overlay
+```
+
 ## 功能模組一覽
 
 | 模組 ID           | 名稱                | 說明                                | 預設 | 依賴     |
 | ----------------- | ------------------- | ----------------------------------- | ---- | -------- |
-| auth-nuxt-utils   | nuxt-auth-utils     | Cookie session 認證                 | ✓    | —        |
-| auth-better-auth  | Better Auth         | 認證系統（Email/Password + OAuth）  | —    | database |
+| auth-nuxt-utils   | nuxt-auth-utils     | Cookie session 認證                 | —    | —        |
+| auth-better-auth  | Better Auth         | 認證系統（Email/Password + OAuth）  | ✓    | database |
 | database          | Supabase            | Supabase PostgreSQL 資料庫整合      | ✓    | —        |
 | ui                | Nuxt UI             | Nuxt UI 元件庫 + Tailwind CSS       | ✓    | —        |
 | charts            | 圖表                | Nuxt Charts（Unovis）圖表元件       | —    | —        |
@@ -213,7 +248,7 @@ packages/create-nuxt-starter/
 │   ├── assemble.ts     # Template 組裝引擎
 │   └── post-scaffold.ts # 後置處理
 ├── templates/
-│   ├── base/           # 基礎 Nuxt 4 模板
+│   ├── base/           # 基礎 Nuxt 5 模板
 │   └── features/       # 功能 overlay 模板
 └── test/
     └── scaffold.test.ts # Integration tests

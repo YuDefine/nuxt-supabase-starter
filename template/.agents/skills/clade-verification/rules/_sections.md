@@ -140,8 +140,8 @@ review-tiers.md — Review tiers 規則——依變更規模與風險決定規�
 19-25 最低要求
 27-32 額外規則
 34-53 Reviewer 紀律（適用**每一次** review dispatch：subagent reviewer、code-review agent）
-55-85 裁決端（主線處置 0-A 以外的 review finding）
-87-93 禁止事項
+55-86 裁決端（主線處置 0-A 以外的 review finding）
+88-94 禁止事項
 
 runtime/agent-self-verification.md — Claude native evidence carrier
 1-8 全文 — Claude native evidence carrier

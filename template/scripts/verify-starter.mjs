@@ -298,6 +298,11 @@ function envVarHints() {
       url: '本機產生',
       note: 'openssl rand -base64 32',
     },
+    NUXT_APP_SECRET: {
+      provider: 'self-generated',
+      url: '本機產生',
+      note: 'openssl rand -base64 32（≥32 字元）',
+    },
     NUXT_SESSION_PASSWORD: {
       provider: 'self-generated',
       url: '本機產生',

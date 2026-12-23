@@ -60,13 +60,16 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Production needs stable packages
+        run: node scripts/assert-stable-release.mjs
 
       - name: Format check
         run: pnpm format:check
@@ -101,7 +104,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4

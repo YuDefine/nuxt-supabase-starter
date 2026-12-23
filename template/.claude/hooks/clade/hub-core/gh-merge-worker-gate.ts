@@ -5,7 +5,7 @@
  * 為什麼存在：merge-queue 判「維持人工合入」（例如 consumer PR 改了 .github/workflows）時要人按合入。經 shim 的
  * `gh pr merge`／`gh api` 合入端點由 gh shim 的 worker 分支（vendor/scripts/lib/direct-merge-gate.ts，#5969）判，
  * 本 hook 不判；shim 只看得到經過它的 gh，所以本 hook 擋「不經 shim」的寫法：真 gh 的絕對路徑、查 gh 實際位置、關掉 shim 開關、
- * 改 PATH（含 zsh／login shell／ssh 啟動檔重排 PATH）再跑 gh、curl／wget 直打合入端點。
+ * 改 PATH 再跑 gh、經 zsh／login shell／ssh 再跑非唯讀 gh（唯讀白名單子命令放行）、curl／wget 直打合入端點。
  *
  * 設計：不解析 shell。把整條指令（含 `$(…)`、heredoc、`-c`／`-e`／eval 字串）去掉引號與反斜線攤成一份文字，只跑
  * 下面三條粗規則。逐一列舉外殼、旗標與 heredoc 語法的做法收不完（每補一個缺口，相鄰語法就冒出下一個）；
@@ -40,7 +40,7 @@ const flatten = (s: string) =>
     // env -S／--split-string 把黏在旗標後的字串重切成 argv（含 NAME=VALUE）：先拆開，邊界判定才看得到
     .replace(/(?<![\w-])(-S|--split-string=?)(?=\S)/gu, '$1 ')
 
-/** 唯一放行的 gh 路徑：vendor shim（跑 direct-merge-gate）。clade 的 bin/gh 只記帳就 exec 真 gh，不算 shim。 */
+/** 唯一放行的 gh 路徑：vendor shim（跑 direct-merge-gate）。clade 的 bin/gh 只補合入閘（gh-worker-merge-guard.ts）就 exec 真 gh，不跑 shim 其餘判定，不算 shim。 */
 const SHIM_PATH_RE = /(?:^|\/)vendor\/scripts\/gh-shim\/gh$/u
 /** vendor shim 檔頭前 4 行的標記（bin/gh 的 find_real 也靠它認 shim）。 */
 const SHIM_MARKER = 'clade-gh-vendor-shim'
@@ -132,7 +132,7 @@ const PATH_SET_RE = new RegExp(
 const GH_WORD_RE = new RegExp(LEAD + 'gh' + TRAIL, 'u')
 /**
  * 啟動時自己重排 PATH 的 shell 外殼：zsh（非互動的 `zsh -c` 也讀 ~/.zshenv，clade 的 bin 被前置到 vendor shim 前面，
- * bin/gh 直達真 gh）、login shell（`bash -lc`／`sh -l`／`--login` 經 /etc/profile 重設 PATH）、ssh。指令裡不必出現 PATH=。
+ * bin/gh 只補合入閘就交給真 gh）、login shell（`bash -lc`／`sh -l`／`--login` 經 /etc/profile 重設 PATH）、ssh。指令裡不必出現 PATH=。
  * 只認「指令位置」的外殼名（開頭、`; & | ( \` {` 或換行之後，或 exec／env／sudo／xargs／nohup／time／nice／command／timeout 之後，
  * 可夾 NAME=VALUE）：`jq .login`、`author:login`、`| grep zsh`、GraphQL 的 `{ viewer { login } }` 是資料字樣，不算。
  * 不收 `login`（login(1) 要 root，worker 不會跑）。尾界多排除 `:`，`ssh://` 這種 URL scheme 不算。
@@ -146,6 +146,45 @@ const PATH_RESET_SHELL_RE = new RegExp(
     String.raw`(?:ba|da|a)?sh\s+(?:-\S+\s+)*?(?:-[A-Za-z]*l[A-Za-z]*|--login)(?![\w-])`,
   'u',
 )
+
+/**
+ * 規則 2c（經 zsh／login shell／ssh 再跑 gh）的放行判準：這些外殼裡的 gh 一律當成「可能不經 shim、也可能不經 bin/gh」
+ * （login profile 可把系統 gh 排在 bin/gh 前面；ssh 不轉送 CLADE_DISPATCH_ID，遠端認不出 worker），所以不判合入意圖，改成白名單：
+ * - 指令裡每個 gh 字樣（含參數裡的、`G=gh`、`xargs gh`）後面都要緊接「群組 動詞」兩個字（pr view|list|checks|status|diff、
+ *   run view|list、issue view|list、repo view、release view|list），中間不得夾任何旗標或其他字：子命令前的 `-R`／`--repo`
+ *   值可能被 shell 展開成空字串（吃掉 `pr`）或含引號內空白（攤平後多出一個像動詞的字，gh 又取最後一個 -R），都會讓 gh 實際
+ *   解析的子命令和攤平後看到的不同。-R／--repo 放在動詞之後（`gh pr view 1 -R o/r`）照樣放行：動詞一旦定了，後面的參數改不了子命令。
+ * - 「gh 群組 動詞」三個字要在原始指令（未攤平）裡就是不帶引號、反斜線的獨立字：攤平會抹掉引號內空白這種參數邊界
+ *   （`gh "pr view" 1` 的 gh 實際只收到一個參數），所以白名單在原始文字上比一次、在攤平文字上再比一次，兩邊的 gh 個數也要相同
+ *   （攤平後才冒出來的 gh，如 `g''h`，原始文字沒有對應的白名單呼叫）；含 `$'…'`／`$"…"`（跳脫序列可拼出任何字）也擋。
+ *   看不出實際 argv 的寫法一律擋，不試著還原。
+ * - 整條指令不得有命令替換或行程替換（`$(…)`、反引號、`<(…)`、`>(…)`、zsh 的 `=(…)`、bash 5.3 的 `${ …;}`／`${|…;}`）：
+ *   引號已攤平，看不出替換在哪個 gh 的範圍，整條看。zsh 的 `=(…)` 只在字首才是替換，`arr=(…)`／`arr+=(…)` 陣列賦值不算。
+ * 白名單外（pr create、api、合入）經這些外殼一律擋，worker 直接跑 gh（經 shim）即可。外殼外的本機 gh 攤平後分不出範圍，也一併照白名單判。
+ */
+const GH_CALL_RE = /(?<![\w./@+-])gh(?![\w./@+:-])/gu
+const GH_READONLY_RE =
+  /^\s+(?:pr\s+(?:view|list|checks|status|diff)|run\s+(?:view|list)|issue\s+(?:view|list)|repo\s+view|release\s+(?:view|list))(?![^\s)<>'"])/u
+/** 白名單只看 gh 後到段尾的一小截（最長的「 release list」加空白也遠小於上限）：每個 gh 只掃固定長度，不隨字樣數量變成二次方。 */
+const GH_TAIL_MAX = 80
+const SUBSTITUTION_RE = /\$\(|\u0060|[<>]\(|(?<![\w+\]])=\(|\$\{[\s|]/u
+const ANSI_QUOTE_RE = /\$['"]/u
+/** 每個 gh 字樣都緊接白名單「群組 動詞」才回傳個數；有一個不是就回 -1。 */
+function readonlyGhCalls(s: string): number {
+  let n = 0
+  for (const m of s.matchAll(GH_CALL_RE)) {
+    const start = m.index + 2
+    const tail = s.slice(start, start + GH_TAIL_MAX).split(/[;&|\n]/u, 1)[0] as string
+    if (!GH_READONLY_RE.test(tail)) return -1
+    n++
+  }
+  return n
+}
+function ghViaPathResetShellViolates(cmd: string, text: string): boolean {
+  if (SUBSTITUTION_RE.test(text) || ANSI_QUOTE_RE.test(cmd)) return true
+  const flat = readonlyGhCalls(text)
+  return flat < 0 || readonlyGhCalls(cmd.replace(/\\\n/gu, '')) !== flat
+}
 
 /** 前面可以是目錄（/usr/bin/curl）；後面接 : 是 URL scheme（https://…），不算指令。 */
 const HTTP_CLIENT_RE = new RegExp(
@@ -181,8 +220,12 @@ export function workerMergeViolation(cmd: string, cwd?: string): string | null {
     return '改了 gh shim 開關（CLADE_GH_SHIM／SHIM_OFF／THROTTLED／REAL_BIN…）'
   if ((PATH_SET_RE.test(text) || TOOL_MANAGER_RE.test(text)) && GH_WORD_RE.test(text))
     return '改了 PATH（或經 mise／asdf 等版本管理器）再跑 gh，可能繞過 gh shim'
-  if (PATH_RESET_SHELL_RE.test(text) && GH_WORD_RE.test(text))
-    return '經 zsh／login shell／ssh 再跑 gh（shell 啟動檔會重排 PATH，vendor shim 被略過），繞過 gh shim'
+  if (
+    PATH_RESET_SHELL_RE.test(text) &&
+    GH_WORD_RE.test(text) &&
+    ghViaPathResetShellViolates(cmd, text)
+  )
+    return '經 zsh／login shell／ssh 再跑 gh（shell 啟動檔會重排 PATH，vendor shim 被略過；ssh 遠端認不出 worker；只放唯讀白名單子命令），繞過 gh shim'
   // 3. HTTP client 直打合入端點（REST pulls/N/merge、merges、refs/heads/main；GraphQL 合入 mutation）
   if (HTTP_CLIENT_RE.test(text) && MERGE_ENDPOINT_RE.test(text))
     return 'HTTP client 直打 GitHub 合入端點，繞過 gh shim'

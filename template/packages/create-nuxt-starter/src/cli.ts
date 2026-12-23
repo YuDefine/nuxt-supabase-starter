@@ -6,6 +6,13 @@ import { defineCommand, runMain } from 'citty'
 import { consola } from 'consola'
 import { assembleProject } from './assemble'
 import {
+  isGitOverlaySource,
+  redactOverlaySource,
+  redactUrlCredentials,
+  type ResolvedOverlaySource,
+  resolveOverlaySource,
+} from './overlays'
+import {
   type TargetDirState,
   classifyTargetDir,
   describeAdoption,
@@ -35,8 +42,10 @@ import {
   type CatalogArgValues,
 } from './answers-file'
 import {
+  PLAYGROUND_EXEMPT_ENV,
   checkTechstackRecord,
   installTechstackRecord,
+  playgroundExemptEnvMatches,
   techstackRecordConflict,
 } from './techstack-gate'
 import {
@@ -254,6 +263,16 @@ export function validateDeployDbStackCompatibility(
     )
   }
 
+  // 反向也要擋：void 託管的 D1 是 void 平台在 provision 的，換一個部署目標就沒有那個
+  // binding，專案會 build 得起來但 runtime 找不到資料庫。
+  if (!deploysToVoid && dbStack === 'void-d1') {
+    failValidation(
+      '--db void-d1 只能搭配 void.cloud 部署：那個 D1 是 void 平台 provision 的，' +
+        '換別的部署目標就沒有對應 binding。\n' +
+        '請加 --preset void-cloud（或 --with deploy-void），或改用 --db supabase / nuxthub-d1。',
+    )
+  }
+
   // void-d1 + Better Auth：`auth-better-auth` 宣告 `dependencies: ['database']`（Supabase），
   // 但 void-d1 會把 `database` 從 feature 集合裡濾掉（見 buildSelectionsFromArgs 的
   // DB_STACKS_WITHOUT_SUPABASE 過濾）。於是 better-auth 被 scaffold 出來、它要的 DB 卻不在，
@@ -267,16 +286,6 @@ export function validateDeployDbStackCompatibility(
         'void 內建的 Better Auth 目前也只支援 Void apps，尚未支援 Nuxt 這類 meta-framework。\n' +
         '請改用 --auth nuxt-auth-utils（cookie session、不需要 DB），' +
         '或改用 --db supabase / nuxthub-d1。',
-    )
-  }
-
-  // 反向也要擋：void 託管的 D1 是 void 平台在 provision 的，換一個部署目標就沒有那個
-  // binding，專案會 build 得起來但 runtime 找不到資料庫。
-  if (!deploysToVoid && dbStack === 'void-d1') {
-    failValidation(
-      '--db void-d1 只能搭配 void.cloud 部署：那個 D1 是 void 平台 provision 的，' +
-        '換別的部署目標就沒有對應 binding。\n' +
-        '請加 --preset void-cloud（或 --with deploy-void），或改用 --db supabase / nuxthub-d1。',
     )
   }
 }
@@ -564,6 +573,17 @@ export function buildSelectionsFromArgs(args: {
     selected.delete(featureId)
   }
 
+  // Better Auth 的帳號存在 Postgres。沒指定 auth 又確定沒有 Postgres 時，預設改用不需要資料庫的那個，
+  // 不然會悄悄把使用者拿掉的 database 加回來，或撞上 void 軌的不相容檢查。
+  // nuxthub-d1 有自己的 D1，不算。
+  const withoutPostgres =
+    dbStack !== 'nuxthub-d1' &&
+    (dbStack === 'void-d1' || selected.has('deploy-void') || fromWithout.includes('database'))
+  const authChosen = Boolean(authArg) || fromWith.some((id) => id.startsWith('auth-'))
+  if (!authChosen && withoutPostgres && selected.has('auth-better-auth')) {
+    setAuthFeature(selected, 'nuxt-auth-utils')
+  }
+
   const resolvedFeatures = resolveFeatureDependencies([...selected])
   const features = DB_STACKS_WITHOUT_SUPABASE.has(dbStack)
     ? resolvedFeatures.filter((featureId) => featureId !== 'database')
@@ -788,6 +808,12 @@ const main = defineCommand({
       description: 'scaffold 後執行 pnpm install（--no-install 跳過，CI / e2e 測試用）',
       default: true,
     },
+    'overlay-source': {
+      type: 'string',
+      description:
+        '外部 overlay 來源（plans/82 S2）：本機目錄或 git（git+https://…、git@…、file://…、結尾 .git，可帶 #ref）；根層須有 manifest.json（schema_version 1）。多個以逗號分隔，依序套用',
+      required: false,
+    },
     theme: {
       type: 'string',
       description: `主題檔位（themes/<id>.json）：${listThemeIds().join(' | ')}；寫死進 app.config.ts / main.css（不做執行期切換）`,
@@ -957,6 +983,17 @@ const main = defineCommand({
         return failRun('INTAKE_INVALID', `--theme：${(error as Error).message}`)
       }
     }
+    // --overlay-source：先只解析旗標；git 來源的 clone 延到「確定會 scaffold」之後（managed adopt
+    // 拒絕、--offline 拒絕都不得先連網）。
+    const overlaySourceArg = args['overlay-source'] as string | undefined
+    const overlaySpecs = (overlaySourceArg ?? '')
+      .split(',')
+      .map((spec) => spec.trim())
+      .filter(Boolean)
+    if (overlaySourceArg !== undefined && overlaySpecs.length === 0) {
+      failRun('INTAKE_INVALID', '--overlay-source 不得為空')
+    }
+    const overlaySources: ResolvedOverlaySource[] = []
     const releaseArg = args['release'] as string | undefined
     if (releaseArg !== undefined && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)*$/.test(releaseArg)) {
       failRun('INTAKE_INVALID', '--release 必須是 semver（例如 1.13.16）')
@@ -964,6 +1001,15 @@ const main = defineCommand({
     const releaseStoreArg = args['release-store'] as string | undefined
     const registryPathArg = args['registry-path'] as string | undefined
     const offline = args.offline === true
+    if (offline) {
+      const remote = overlaySpecs.find((spec) => isGitOverlaySource(spec))
+      if (remote !== undefined) {
+        failRun(
+          'INTAKE_INVALID',
+          `--offline 禁止外部下載：--overlay-source ${redactOverlaySource(remote)} 是 git 來源（需要 git clone）。請改用本機目錄，或拿掉 --offline。`,
+        )
+      }
+    }
     const noPush = args.push === false
     const answersFileArg = args['answers-file'] as string | undefined
     const hasCustomFlags = Boolean(
@@ -1153,6 +1199,31 @@ const main = defineCommand({
       )
     }
 
+    if (managedAdopt && overlaySpecs.length > 0) {
+      failRun(
+        'INTAKE_INVALID',
+        '--overlay-source 只在 scaffold 新專案時套用；採用既有業務專案（managed adopt）不改業務檔，請拿掉 --overlay-source',
+      )
+    }
+
+    // 解析＋驗 manifest／symlink（git 來源此時才 clone 進暫存目錄）；仍在寫任何專案檔之前。
+    if (overlaySpecs.length > 0) {
+      process.once('exit', () => {
+        for (const resolved of overlaySources) resolved.cleanup()
+      })
+      for (const spec of overlaySpecs) {
+        try {
+          overlaySources.push(resolveOverlaySource(spec, invocationCwd))
+        } catch (error) {
+          for (const resolved of overlaySources) resolved.cleanup()
+          return failRun(
+            'INTAKE_INVALID',
+            `--overlay-source ${redactOverlaySource(spec)}：${redactUrlCredentials((error as Error).message)}`,
+          )
+        }
+      }
+    }
+
     // Display summary and confirm
     displaySummary(selections)
 
@@ -1209,6 +1280,23 @@ const main = defineCommand({
         )
       }
       consola.warn('tech stack 確認已豁免（playground-exempt）：這不是真專案，不得登記進 fleet。')
+      techstackStatus = 'playground-exempt'
+    } else if (
+      // S4-d：clade rescaffold-playground 經 env 傳 target 絕對路徑，並以登記（managed）路徑呼叫本 CLI，
+      // 所以這條分支允許登記 fleet（報告標 playground-exempt）；--techstack-playground-exempt 旗標
+      // （上一分支）仍不得登記。放行條件全部成立才算：--yes、沒帶紀錄、不是採用既有專案、
+      // target 不存在或為空（rescaffold 先刪 target；已有內容的目錄不是重建）、env 為絕對路徑且
+      // realpath 等於 target。有紀錄時 env 無效（走下方驗紀錄）。
+      effectiveYes &&
+      !managedAdopt &&
+      (adoptState.kind === 'absent' || adoptState.kind === 'empty') &&
+      techstackRecordArg === undefined &&
+      playgroundExemptEnvMatches(targetDir)
+    ) {
+      consola.warn(
+        `tech stack 確認已豁免（playground-exempt；${PLAYGROUND_EXEMPT_ENV} 等於 target，只給 rescaffold-playground` +
+          `${registerConsumer ? '；登記為 playground，不是真專案' : ''}）。`,
+      )
       techstackStatus = 'playground-exempt'
     } else if (techstackRequired || techstackRecordArg !== undefined) {
       const gate = checkTechstackRecord(
@@ -1358,7 +1446,11 @@ const main = defineCommand({
         selections.agentTargets,
         selections.evlogPreset,
         selections.dbStack,
-        { mergeExistingGitignore: adoptState?.kind === 'adoptable', theme: selections.theme },
+        {
+          mergeExistingGitignore: adoptState?.kind === 'adoptable',
+          theme: selections.theme,
+          overlaySources: overlaySources.map((resolved) => resolved.dir),
+        },
       )
       consola.success('專案檔案建立完成！')
     } catch (error) {

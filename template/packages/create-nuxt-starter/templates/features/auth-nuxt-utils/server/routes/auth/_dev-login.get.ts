@@ -15,7 +15,7 @@
  *
  * Source of truth: clade rules/modules/auth/nuxt-auth-utils/dev-login.md
  */
-import type { H3Event } from 'h3'
+import type { RequestEvent } from 'nuxt/server'
 
 interface DevLoginUserRecord {
   id: string
@@ -37,7 +37,7 @@ function safeRedirect(value: unknown): string {
 }
 
 async function findDevLoginUser(
-  event: H3Event,
+  event: RequestEvent,
   input: { email?: string; as?: string },
 ): Promise<DevLoginUserRecord> {
   void event

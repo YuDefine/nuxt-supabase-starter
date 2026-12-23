@@ -12,6 +12,7 @@ description: "Frontend, interaction, accessibility, localization, and UX integri
    - `rules/dashboard-shell.md`：Nuxt dashboard 外殼（layout、側欄、全站日期區間 picker、sheet／drawer、全站快捷鍵）的互動判準；且碰 `app/layouts/**`、`packages/*/app/layouts/**`、`layers/*/app/layouts/**` 等 15 處
    - `rules/dashboardstack-reference-first.md`：Nuxt 專案做 admin／CRUD 後台、伺服器端分頁資料表格、CSV 匯入匯出、組織／成員／權限頁時，先載入 dashboardstack skill 讀 fleet 已購的參考實作，再交其他 UI skill；且碰 `app/**/*.vue`、`packages/*/app/**/*.vue`、`layers/*/app/**/*.vue` 等 9 處
    - `rules/data-table.md`：Nuxt 專案寫伺服器端分頁的資料表格（列表頁的分頁／排序／搜尋／篩選、欄位顯示切換、多選、CSV 匯入、批次刪除）時的狀態與互動判準；且碰 `app/**/*.vue`、`packages/*/app/**/*.vue`、`layers/*/app/**/*.vue` 等 10 處
+   - `rules/destructive-confirm.md`：破壞性確認框全 fleet 標準——標題動詞＋對象問句、內文點名對象、主鈕同動詞危險色、取消在左、預設焦點取消、alertdialog、大範圍不可逆輸入名稱解鎖；一律用共用 ConfirmDestructive，新增入口由 pre-push lint 擋；且碰 `app/**/*.vue`、`packages/*/app/**/*.vue`、`app/**/*.ts` 等 9 處
    - `rules/development.md`：開發規範（測試落點, coding style, UI reuse, server 模組不靠頂層副作用）；且碰 `app/**/*.{vue,ts}`、`packages/*/app/**/*.{vue,ts}`、`server/**/*.ts` 等 9 處
    - `rules/display-value-integrity.md`：顯示值完整性——統計 / metric / aggregate 顯示給使用者的數字必須等於它宣稱的東西；且碰 `server/**/*.ts`、`packages/*/server/**/*.ts`、`app/composables/**/*.ts` 等 8 處
    - `rules/drag-interaction.md`：拖曳／resize 類 UI 的 commit 時機——拖曳中只動視覺（CSS transform），放開才打 API，失敗 rollback + toast；NEVER 在 pointermove 期間發請求或寫 store；且碰 `**/composables/**rag*.ts`、`**/composables/**ove*.ts`、`**/composables/**esize*.ts` 等 7 處

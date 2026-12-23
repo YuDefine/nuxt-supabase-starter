@@ -56,7 +56,7 @@
 
 ## § 0-S: 敏感路徑安全掃描（條件觸發、attended hard gate）
 
-依 [`review-tiers.md`](rules/review-tiers.md)（相對 `$COMMIT_RESOURCE_DIR`，見 [runtime-lifecycle.md](runtime-lifecycle.md) § 執行依賴）Tier 3 命中（migration／schema／auth／permission／RLS／raw SQL／billing／security-critical）時，依序跑 **0-S.1 → 0-S.2**（unattended 亦不可略過或偷換）。security-guidance plugin（SG）僅 advisory，不代替 0-S；SG 與 0-S.2 finding 皆必先走 `security-evidence finding` 判讀。`deep-security-audit` 不在 commit 路徑，不可在 `/commit` 點火或取代 0-S／0-A。
+依 [`review-tiers.md`](rules/review-tiers.md)（相對 `$COMMIT_RESOURCE_DIR`，見 [runtime-lifecycle.md](runtime-lifecycle.md) § 執行依賴）Tier 3 命中（migration／schema／auth／permission／RLS／raw SQL／billing／security-critical）時，依序跑 **0-S.1 → 0-S.2**（unattended 亦不可略過或偷換）。security-guidance plugin（SG）僅 advisory，不代替 0-S；SG 與 0-S.2 finding 皆必先依 security-evidence 的 finding 判讀判準（`security-evidence/rules/finding證據判讀判準.md`，agent 直接讀檔套用；`/security-evidence` 為 explicit-only，agent 不自行呼叫）判讀。`deep-security-audit` 不在 commit 路徑，不可在 `/commit` 點火或取代 0-S／0-A。
 
 ### 0-S.1 確定性掃描（秒級，缺工具不擋）
 
@@ -68,7 +68,7 @@ exit `0`（clean 或缺工具 `skipped`）進 0-S.2；exit `1`（命中）修正
 
 ### 0-S.2 `/security-review`（分鐘級，本 gate 的 hard 層）
 
-對本批 diff 呼叫內建 `/security-review`。High／Critical 停止 commit，逐條過 `security-evidence finding`：`accept`／`needs more validation` 登記並修（lifecycle repo 依 `follow-up-register` § 開獨立 plan，未遷移 consumer 登 TD）；`unsupported` 記 report 不修。
+對本批 diff 呼叫內建 `/security-review`。High／Critical 停止 commit，逐條依上述 finding 判讀判準（讀檔套用，不呼叫 `/security-evidence`；使用者要互動式判讀時由他自己跑 `/security-evidence finding`）判讀：`accept`／`needs more validation` 登記並修（lifecycle repo 依 `follow-up-register` § 開獨立 plan，未遷移 consumer 登 TD）；`unsupported` 記 report 不修。
 
 ### 0-S.3 Claude 安全掃描：**NEVER** 在 pre-commit
 
@@ -81,6 +81,8 @@ exit `0`（clean 或缺工具 `skipped`）進 0-S.2；exit `1`（命中）修正
 **每次 dispatch 前必讀 [review-policy.md](review-policy.md)**。合格 reviewer 為 `code-review-opus` 雙席（SoT：`rules/core/agent-routing.routing-table.md` § commit 0-A 雙審席位；Claude 主審席開關開＝Fable 5.2（effort: high）、關＝Opus 5.5（effort: xhigh），無降級退路；GPT 席＝GPT-6.2 Sol xhigh，無備援；Herdr carrier 單家 verify 輪規則見同表）。Claude Code 主線走下方 subagent carrier（除非 prepare exit 17 改 Herdr）；無 subagent runtime 走無子命令 `claude-review-safe.sh xhigh`。
 
 流程：1. 主線跑 0-A.0 修完凍結 snapshot → 2. 啟動 0-A.1（並行 0-B／0-C）→ 3. 有 Critical／Major 修完進 0-A.2 fresh context 複審 → 4. 主線匯合修正。
+
+**只有實跑證明的 Critical／Major 才擋**（`proven-gate.ts`，`rounds record` 記帳前代跑）：reviewer 在 Critical／Major 同列附 `Repro: \`<指令>\``（可附 `Expect: \`<失敗輸出片段>\``），主線在受審樹跑一次，跑得出失敗＝proven，列尾標 `[proven: …]` 照擋；沒 repro、跑出 exit 0、跑不了的改成 `[Minor] … [follow-up: unproven <原嚴重度>, <原因>]`，記進後續待辦、不計入 C/M（`rounds passed`、SPLIT-ADVICE、cap-stop 只算 proven）。安全與刪資料 migration 類維持舊擋法（Major 要 `Fails when:`／`Repro:`、Critical 一律擋）。關閉旗標 `CLADE_REVIEW_PROVEN_GATE=0` 只給舊測試樣本；缺檔頭 `<!-- proven-gate/1 -->` 標記的舊 verdict 照舊判、不回溯。
 
 0-A 等待期間 **NEVER** 編輯受審 changeset（會 exit 6 重跑）。wrapper 通過時安裝 24h active review-integrity guard 綁定審查 session（pre-commit 驗 `staged ⊆ 受審集` 與 blob／mode；post-commit 逐組消耗，末組依 `rules/分組與提交判準.md` `complete --reason` 收尾）。取消／修訂／到期時以：
 ```bash
@@ -118,7 +120,8 @@ Exit code 與結果處置（first-match；以上皆非 → A*）：
 | A10 / A11 | exit 6（tree 漂移／verify confirm 不符）／ exit 2（用法或依賴錯） | A10 見 `runner-safety.md` § exit 6；A11 照 RESULT 修正重跑 |
 | A12 | exit 13「不需再審」 | 沿用指名輪次 |
 | A12b / A13 / A13b / A21 | exit 13 席位未到齊／已審有 Critical/Major／未解阻擋紀錄，或 exit 18（GPT 席缺席；`finalize`/`harvest` 收卷等待上限按 `review_gpt_seat_wait_sec` 計，預設單批 90 分，實際秒數印在 prepare NOTE） | 0-A 未通過：修完 push 新 head 重審，或主管席 `rounds waive-seat`/`rounds adjudicate` |
-| A14 | exit 24（連續 5 擋關輪上限；exit 14 已退場） | 交主管席 `rounds adjudicate` 逐條裁決；> 1000 行的 PR 另可拆小 PR（`Split-From: #<母>`），≤ 1000 行只走裁決（cap-stop 訊息不列拆張），不關單重開或刪 ledger；沒被裁決的 Critical／Major 仍照擋。自動裁決由 clade-review-cap3 timer 對連續擋 ≥3 輪（從最近一次 design-ruling 之後起算）的本 PR 輪（合併 dev-1／dev-2 同 key 帳；他機讀不到不動作；NEEDS-RULING 成立或判不出的 PR 不接手，見 A14b）寫失敗測試、修到轉綠後排入合入，寫不出轉 PR body「## 後續待辦」；fork PR、findings 取不全、撰寫者連續失敗、排入後又推新 head 而沒有任何重現測試可複驗，升級主管席（硬擋只限 PR 模式；高風險 PR 通過後必要第二輪不受擋；計數輪 ≥3、本 head 未過且整張 PR > 1000 行才印 `SPLIT-ADVICE`） |
+| A14 | exit 24（連續 5 擋關輪上限；exit 14 已退場） | 交主管席 `rounds adjudicate` 逐條裁決（後續輪 `findings_held` 的本機來源 held 複本不在來源批 live 清單：`rounds findings --round <後續輪>` 看 held fid，對它的來源輪 `--round`／`--part` 帶該 fid 裁決（held 的指紋以被指定那一批存的序號指紋為準；`findings_held.fingerprint` 為 null＝各來源批序號不一致或有批判不出，`fingerprints` 列各批的，改用 fid 裁；peer 歸屬以 held 的 fid＋寫入指紋判定，帶 fid 或指紋結果一致）；peer_blocking 來源的 held 本入口不收（exit 2），多來源 held 每個來源批各裁一次）；> 1000 行的 PR 另可拆小 PR（`Split-From: #<母>`），≤ 1000 行只走裁決（cap-stop 訊息不列拆張），不關單重開或刪 ledger；沒被裁決的 Critical／Major 仍照擋。自動裁決由 clade-review-cap3 timer 對連續擋 ≥3 輪（從最近一次 design-ruling 之後起算）的本 PR 輪（合併 dev-1／dev-2 同 key 帳；他機讀不到不動作；NEEDS-RULING 成立或判不出的 PR 不接手，見 A14b）寫失敗測試、修到轉綠後排入合入，寫不出轉 PR body「## 後續待辦」；fork PR、findings 取不全、撰寫者連續失敗、排入後又推新 head 而沒有任何重現測試可複驗，升級主管席（硬擋只限 PR 模式；高風險 PR 通過後必要第二輪不受擋；計數輪 ≥3、本 head 未過且整張 PR > 1000 行才印 `SPLIT-ADVICE`） |
+| A14c | exit 26（止血令閘，`oa-batches.ts prepare`：本 PR 0-A 總輪數 ≥3、已在 cap3 裁決佇列、或有點名它的生效中止血 hold；cap3 授權的補收據輪免閘） | 不開新輪：可重現的 C／M 在原分支修完，追加 `~/.cache/hq-briefs/cap3-ruling-queue.txt`（`<owner/repo>#<n> <40碼sha> <說明>`，`flock` 寫入），由 cap3 合入程式裁決；NEVER 關單重開、換號重開、刪 ledger。判定與環境變數見 `vendor/scripts/lib/review-stopbleed-gate.ts`（`CLADE_CAP3_RULING_QUEUE`、`CLADE_STOPBLEED_PEERS=0`） |
 | A14b | exit 25（NEEDS-RULING：某輪出 reconsider、或同檔連 3 輪 C/M 無裁決、或累計 C+M ≥6 且 0 裁決） | 交主持者：`rounds design-ruling`（保證邊界必填）或逐則 `rounds adjudicate`（含 `defer`，必附追蹤 issue）；不自己記裁決、不關單重開 |
 | A15 / A16 | Scope 缺檔／截斷／缺 Semantic Verdict／workspace 綁定失敗／不明漂移 | 查證修復重跑，不記 PASS |
 | A17 / A18 | 無 issue 或僅 Minor／Info | 通過，0-A.2 不觸發；Minor／Info 只留 PR 留言。高風險四類 PR（`vendor/scripts/lib/second-pass-pr.ts`）照開第二輪；其餘 PR body 須帶 `Live-Run:` 實跑區塊（自動 PR 帶 `Owner: bot:<unit>` 或 `Live-Run: exempt（理由）`） |

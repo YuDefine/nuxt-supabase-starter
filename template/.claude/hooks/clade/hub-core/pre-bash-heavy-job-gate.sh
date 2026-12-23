@@ -42,6 +42,7 @@ needs_lex=0
 case "$cmd" in
   *vitest*|*vue-tsc*|*tsc*|*nuxt*|*'--test'*|*check.ts*|*run-evidence.ts*|*run-node-tests*|*'vp test'*) needs_lex=1 ;;
 esac
+LONG_RUN_HINT='[clade] 長跑命令（測試 lane、CI watcher、gh run watch／pr checks --watch、vp check 全量）一開始就背景跑：Bash 帶 run_in_background:true（REPL 的 $ 加 .timeout(<600000) 讓它移到背景）。前景超過 600s 會被轉成背景任務並丟 ShellError [still running]，計入 session-anomaly-scan。預期 >5 分鐘的拆 lane／分檔跑；等結果改走 Monitor 或 --wait-until，不要前景 await；CI watcher 的存活只用 adapter 的 owner-status 查，不讀未整理的背景輸出。'
 dispatched=0
 env_allow_full=0
 env_vitest_cap=0
@@ -49,7 +50,20 @@ if [ -n "${CLADE_DISPATCH_ID:-}" ]; then
   dispatched=1
   # 派工環境多一條整套阻擋，只有可能命中阻擋的命令才需要 lexer。別用 *test* ——
   # 多數 commit message／heredoc 都含 test 字樣，lexer 在大輸入上是逐字元掃描。
-  case "$cmd" in *pnpm*test*|*clade-gate*test*) needs_lex=1 ;; esac
+  case "$cmd" in
+    *pnpm*test*|*clade-gate*|*'vp check'*|*'gh run'*|*'gh pr'*|*CI_WATCH*|*ci-watch*) needs_lex=1 ;;
+  esac
+  # 前景指令超過 600s 會被 harness 轉成背景任務並丟 ShellError「[still running]」。
+  # long_run 由 lexer 在指令位置認出；EXIT trap 讓每個放行出口都帶提示，只提示、不改判定。
+  long_run=0
+  emit_long_run_hint() {
+    local rc=$?
+    ((rc == 0 && long_run)) || return 0
+    [ "$(printf '%s' "$input" | jq -r '.tool_input.run_in_background // false' 2>/dev/null)" = true ] && return 0
+    jq -cn --arg c "$LONG_RUN_HINT" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$c}}' 2>/dev/null
+    return 0
+  }
+  trap emit_long_run_hint EXIT
 fi
 
 if ((needs_lex)); then
@@ -211,6 +225,28 @@ check_words() {
   fi
   tool=${words[i]##*/}
   sub=${words[i+1]:-}
+  if ((dispatched)); then
+    case "$tool" in
+      clade-gate) [[ $sub == run ]] && long_run=1 ;;
+      vitest) long_run=1 ;;
+      gh) [[ $sub == run && ${words[i+2]:-} == watch ]] && long_run=1
+          if [[ $sub == pr && ${words[i+2]:-} == checks ]]; then
+            for arg in "${words[@]:i+3}"; do [[ $arg == --watch ]] && long_run=1; done
+          fi ;;
+      vp) [[ $sub == check || $sub == test ]] && long_run=1 ;;
+      pnpm)
+        if [[ $sub =~ ^test(:[[:alnum:]_-]+)?$ || ( $sub == run && ${words[i+2]:-} =~ ^test(:[[:alnum:]_-]+)?$ ) ]]; then long_run=1
+        elif [[ $sub == vp && ${words[i+2]:-} =~ ^(check|test)$ ]]; then long_run=1
+        elif [[ $sub == vitest || ( $sub == exec && ${words[i+2]:-} == vitest ) ]]; then long_run=1; fi ;;
+      npx) [[ $sub == vitest ]] && long_run=1 ;;
+      node)
+        case "$sub" in
+          --test|*clade-gate|*run-node-tests.ts) long_run=1 ;;
+        esac ;;
+      bash|sh) [[ $sub == *GH_CI_WATCH* || $sub == *gh-ci-watch* ]] && long_run=1 ;;
+      *GH_CI_WATCH*|*gh-ci-watch*) long_run=1 ;;
+    esac
+  fi
   case "$tool" in
     clade-gate) ((allow_full)) || check_gate_suite "${words[@]:i+1}"; return ;;
     pnpm)

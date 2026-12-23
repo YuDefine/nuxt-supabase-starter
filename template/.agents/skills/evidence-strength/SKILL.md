@@ -61,7 +61,7 @@ disable-model-invocation: true
 | --- | --- |
 | 現在壞掉，找原因 | `diagnose` |
 | 量到的數字可不可信 | `benchmark` |
-| 安全掃描 finding 的判讀 | `security-evidence` |
+| 安全掃描 finding 的判讀 | `security-evidence`（explicit-only：請使用者跑 `/security-evidence`，或直接讀其 `rules/finding證據判讀判準.md`） |
 | 規格生命週期內的技術調研 | aixbdd `technical-research` |
 | 工時、交期 | `estimate-hours` |
 | 規則或流程該放哪 | `where-to-put`、`work-route` |

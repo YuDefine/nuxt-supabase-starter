@@ -19,6 +19,8 @@ const STARTER_INSTALL_SKILLS = resolve(
   'install-skills.sh',
 )
 
+const STARTER_SKILLS = resolve(import.meta.dirname, '..', '..', '..', '.claude', 'skills')
+
 /** 「# 第三方 skill 釘版的 ref」那行起到 skill_add_pinned 函式結尾 `}` 的區塊 */
 function pinnedBlock(script: string): string {
   const m = script.match(
@@ -161,7 +163,11 @@ describe('scaffold: base-only (no features)', () => {
   it('nuxt-auth-utils + node 不留下 better-auth / wrangler / nuxthub skill', () => {
     const targetDir = join(TEST_DIR, 'auth-utils-skills')
     assembleProject(targetDir, ['auth-nuxt-utils', 'database', 'ui'], 'auth-utils-skills')
-    expect(existsSync(join(targetDir, '.claude', 'skills', 'nuxt-auth-utils'))).toBe(true)
+    // nuxt-auth-utils skill 是第三方 skill，clade v1.13.119 起不再隨 starter 投影；
+    // 只有 starter 本身仍帶這個 skill 時，scaffold 才有東西可 overlay。
+    if (existsSync(join(STARTER_SKILLS, 'nuxt-auth-utils'))) {
+      expect(existsSync(join(targetDir, '.claude', 'skills', 'nuxt-auth-utils'))).toBe(true)
+    }
     expect(existsSync(join(targetDir, '.claude', 'skills', 'nuxt-better-auth'))).toBe(false)
     expect(existsSync(join(targetDir, '.claude', 'skills', 'better-auth-best-practices'))).toBe(
       false,
@@ -219,7 +225,8 @@ describe('scaffold: all features', () => {
 
     const pkg = JSON.parse(readFileSync(join(targetDir, 'package.json'), 'utf-8'))
     expect(pkg.dependencies['@nuxt/ui']).toBeDefined()
-    expect(pkg.dependencies['nuxt-auth-utils']).toBeDefined()
+    expect(pkg.dependencies['@nuxtjs/better-auth']).toBeDefined()
+    expect(pkg.dependencies['nuxt-auth-utils']).toBeUndefined()
     expect(pkg.dependencies['@supabase/supabase-js']).toBeDefined()
     expect(pkg.dependencies['@nuxtjs/sitemap']).toBeDefined()
     expect(pkg.dependencies['@nuxtjs/robots']).toBeDefined()
@@ -231,7 +238,7 @@ describe('scaffold: all features', () => {
 
     const config = readFileSync(join(targetDir, 'nuxt.config.ts'), 'utf-8')
     expect(config).toContain('@nuxt/ui')
-    expect(config).toContain('nuxt-auth-utils')
+    expect(config).toContain('@nuxtjs/better-auth')
     expect(config).toContain('@nuxtjs/supabase')
     expect(config).toContain('@nuxtjs/sitemap')
     expect(config).toContain('ssr: true')
@@ -265,7 +272,7 @@ describe('non-interactive mode', () => {
   it('getDefaultSelections returns valid defaults', () => {
     const selections = getDefaultSelections('my-app')
     expect(selections.projectName).toBe('my-app')
-    expect(selections.features).toContain('auth-nuxt-utils')
+    expect(selections.features).toContain('auth-better-auth')
     expect(selections.features).toContain('database')
     expect(selections.features).toContain('ui')
     expect(selections.features).toContain('deploy-cloudflare')
@@ -417,9 +424,9 @@ describe('scaffold: Better Auth 模組身分', () => {
     assembleProject(targetDir, resolveFeatureDependencies(['auth-better-auth']), 'ba-app')
 
     const pkg = JSON.parse(readFileSync(join(targetDir, 'package.json'), 'utf-8'))
-    expect(pkg.dependencies['@nuxtjs/better-auth']).toBe('^0.1.4')
+    expect(pkg.dependencies['@nuxtjs/better-auth']).toBe('^0.3.19')
     expect(pkg.dependencies['@onmax/nuxt-better-auth']).toBeUndefined()
-    expect(pkg.dependencies['better-auth']).toBe('^1.7.29')
+    expect(pkg.dependencies['better-auth']).toBe('^1.7.31')
 
     const nuxtConfig = readFileSync(join(targetDir, 'nuxt.config.ts'), 'utf-8')
     expect(nuxtConfig).toContain('@nuxtjs/better-auth')
@@ -485,9 +492,10 @@ describe('scaffold: Better Auth and security CSRF boundary', () => {
     )
 
     const config = readFileSync(join(targetDir, 'nuxt.config.ts'), 'utf-8')
-    expect(config).toContain("'/api/auth/**': { csurf: false }")
+    // Nuxt 5 把 `csurf: false` 讀成「清掉這條規則」、退回全站 CSRF，註冊與登入會 403
+    expect(config).toContain("'/api/auth/**': { csurf: { enabled: false } }")
     expect(config).toContain('csrf: true')
-    expect(config).not.toContain("'/api/**': { csurf: false }")
+    expect(config).not.toMatch(/'\/api\/\*\*': \{ csurf/)
   })
 
   it('keeps global CSRF without an auth exclusion when Better Auth is absent', () => {
@@ -496,7 +504,7 @@ describe('scaffold: Better Auth and security CSRF boundary', () => {
 
     const config = readFileSync(join(targetDir, 'nuxt.config.ts'), 'utf-8')
     expect(config).toContain('csrf: true')
-    expect(config).not.toContain('csurf: false')
+    expect(config).not.toContain('csurf:')
   })
 
   it('does not generate a CSRF route rule when security is absent', () => {
@@ -504,7 +512,7 @@ describe('scaffold: Better Auth and security CSRF boundary', () => {
     assembleProject(targetDir, resolveFeatureDependencies(['auth-better-auth']), 'ba-only')
 
     const config = readFileSync(join(targetDir, 'nuxt.config.ts'), 'utf-8')
-    expect(config).not.toContain('csurf: false')
+    expect(config).not.toContain('csurf:')
   })
 })
 

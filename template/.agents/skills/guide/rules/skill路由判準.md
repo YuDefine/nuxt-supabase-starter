@@ -115,6 +115,9 @@ guide：/review archive 要停寫歸檔（不再寫 docs/manual-review-archive.m
 | --- | --- |
 | `/version-upgrade`〔node〕 | 單 consumer outdated batch 或跨 fleet 單套件 sweep 升級（副作用大，故不讓 model 自主觸發） |
 | `/vite-tunnel`〔nuxt〕 | 建 Cloudflare Named Tunnel 給 dev server（跨裝置 OAuth / webhook 測試） |
+| `/security-evidence` | 判安全掃描 finding 真偽或上線前盤安全證據缺口（explicit；agent 改讀 rules 檔套用判準，不自呼叫） |
+| `/cf-crawl`〔cf-workers〕 | 爬整個網站、匯入文件站、批次擷取 web content（需 Cloudflare 憑證） |
+| `/yudefine-deploy`〔cf-workers〕 | 部署到 YuDefine（或把 wrangler-action consumer 改 void 部署） |
 | `/guide` | 本 skill |
 
 ## Good Example

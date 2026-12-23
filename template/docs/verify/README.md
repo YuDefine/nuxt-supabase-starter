@@ -33,7 +33,7 @@ applies-to: post-scaffold
 
 ## 1. 系統概覽
 
-- **技術堆疊**：Nuxt 4 (SPA/SSR off)、Vue 3 `<script setup>`、TypeScript、Tailwind CSS、Nuxt UI、Pinia、Supabase（Postgres + Storage）。
+- **技術堆疊**：Nuxt (SPA/SSR off)、Vue 3 `<script setup>`、TypeScript、Tailwind CSS、Nuxt UI、Pinia、Supabase（Postgres + Storage）。
 - **模組定位**
   - Nuxt：所有元件採 Composition API，UI 走 Nuxt UI 組件 + Tailwind token。
   - Supabase：唯一資料來源。Migration 使用 Local-First 開發流程。

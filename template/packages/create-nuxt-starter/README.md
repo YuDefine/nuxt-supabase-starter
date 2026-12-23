@@ -13,7 +13,7 @@ pnpm create nuxt-supabase-starter my-app
 pnpm create nuxt-supabase-starter my-app --yes --db-host this-machine --no-register-consumer --techstack-record ./techstack-confirmation.md
 # 自測／playground（不是真專案）才用具名豁免
 pnpm create nuxt-supabase-starter my-app --yes --db-host this-machine --no-register-consumer --techstack-playground-exempt
-pnpm create nuxt-supabase-starter my-app --auth nuxt-auth-utils --ci simple --db-host this-machine
+pnpm create nuxt-supabase-starter my-app --ci simple --db-host this-machine
 
 # 一次完成 Clade fleet identity（Clade checkout 必須可被找到）
 pnpm create nuxt-supabase-starter my-app --yes \

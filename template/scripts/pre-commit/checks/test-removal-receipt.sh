@@ -11,7 +11,8 @@
 #   - 收據有效性 1–5 在這裡驗；第 6 條（CI 依收據重跑仍 caught）只在 CI 驗
 #   - 只新增或修改測試、沒有 case 減少 → no-op
 # 收據放在 .clade/break-receipts/，和改動一起 commit（pre-commit 階段 commit message 還不存在）。
-# 判定需要 consumer 自己的 node_modules（typescript 列 test case 名稱）；找不到 → gate 只印警告。
+# 判定需要 typescript 列 test case 名稱（解析順序見 lib/mutation-probe/mutation.ts resolveTypescriptDetailed）；沒裝 → gate 只印警告；
+# 裝了但沒有 JS API（TS 7）且無備援 → 該檔視為整檔 indeterminate，要 (file,"*") 收據或豁免，不放行。
 #
 # propagate 的 delivery commit 由 CLADE_PROPAGATE=1 放行（同 consumer-carriers.sh）。
 # 缺 node / gate 未散播 → soft-skip exit 0。

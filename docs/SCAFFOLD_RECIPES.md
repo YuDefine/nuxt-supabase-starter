@@ -39,7 +39,6 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 
 衍生：
 
-- 不需要 admin / 多角色 → 改 `--auth nuxt-auth-utils`（輕量、Edge-friendly）
 - 不需 charts → `--without charts`
 - 不需監控 → 移除 `,monitoring`
 
@@ -51,7 +50,7 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 
 ```bash
 bash scripts/create-fast-project.sh temp/<NAME> \
-  --auth nuxt-auth-utils \
+  --auth better-auth \
   --with ssr,seo,monitoring,image
 ```
 
@@ -68,14 +67,14 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 
 ```bash
 bash scripts/create-fast-project.sh temp/<NAME> \
-  --auth nuxt-auth-utils \
+  --auth better-auth \
   --with monitoring
 # deploy-cloudflare 是預設，不必加
 ```
 
 衍生：
 
-- 需要 DB session（Better Auth）→ `--auth better-auth`，但需 Hyperdrive 配置
+- 需要 DB session（Better Auth）→ `--auth better-auth`，Workers 上要給 `DATABASE_URL`（直連或 session 模式的連線池）
 - Vercel 改：`--without deploy-cloudflare --with deploy-vercel`
 - 自架 Node：`--without deploy-cloudflare --with deploy-node`
 
@@ -113,7 +112,7 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 衍生：
 
 - 純前端（不需 Supabase）→ 改 `--auth none --without database`
-- 需要 OAuth 但仍簡單 → 加 `--with auth`，用 `--auth nuxt-auth-utils`
+- 需要 OAuth 但仍簡單 → 加 `--auth better-auth`
 
 ### R6 — 純 API / Mobile backend（無 web UI 但用 starter 的工具鏈）
 
@@ -191,7 +190,7 @@ pnpm exec wrangler d1 execute DB --local --command "SELECT count(*) FROM evlog_e
 
 ```bash
 bash scripts/create-fast-project.sh temp/<NAME> \
-  --auth nuxt-auth-utils \
+  --auth better-auth \
   --with ssr,seo,monitoring,image,security
 ```
 
@@ -232,7 +231,6 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 
 衍生：
 
-- 不需多角色 → `--auth nuxt-auth-utils`
 - 要視覺化 → 移除 `--without charts`
 
 ## 自然語言關鍵字 → Recipe 路由
@@ -295,4 +293,4 @@ bash scripts/create-fast-project.sh temp/<NAME> \
 - **Deploy target**（Cloudflare vs Vercel vs Node）— 影響部署 / 帳號 / 成本
 - **Multi-tenant 結構**（per-org vs per-tenant DB）— 影響整個 schema 設計
 
-預設值（`scripts/create-fast-project.sh` 不帶 flag）為 `auth=nuxt-auth-utils`、`SPA`、`Cloudflare` — AI 採用此預設時應**明確告知**使用者「我用了 X 預設，因為你沒明確指定」。
+預設值（`scripts/create-fast-project.sh` 不帶 flag）為 `auth=better-auth`、`SPA`、`Cloudflare` — AI 採用此預設時應**明確告知**使用者「我用了 X 預設，因為你沒明確指定」。

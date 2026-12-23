@@ -25,7 +25,7 @@ import {
   symlinkSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { PANE_IDENTITY_ENV_KEYS } from './pane-identity-env.ts'
 import { DISPATCH_IDENTITY_ENV_KEYS, HERDR_PANE_ENV_KEYS } from './dispatch-identity-env-keys.ts'
@@ -96,6 +96,14 @@ export function hcPeerConnected(machine: string, env: NodeJS.ProcessEnv = proces
   }
 }
 
+/**
+ * unix socket 路徑（UTF-8 bytes）上限，依執行平台：Linux `sun_path` 108（含 NUL）→ 107；Darwin／BSD 104 → 103。
+ * 超過就不能把整串交給 connect，要 chdir 到 socket 所在目錄、以檔名相對連線。
+ */
+export function socketPathMax(platform: NodeJS.Platform = process.platform): number {
+  return platform === 'linux' || platform === 'android' ? 107 : 103
+}
+
 export function hcBin(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLADE_HC_BIN?.trim() || 'hc'
 }
@@ -113,12 +121,13 @@ export function hcSocketPath(
   return hcListeningSocket(env, probeTimeoutMs)?.path
 }
 
-export type HcPin = { socket: string; release(): void }
+/** `sealed`：釘選位址指向任何行程（含 CAP_DAC_OVERRIDE）都改不掉的 procfs 項目，事後不需（也無法）再驗證路徑完整性。 */
+export type HcPin = { socket: string; release(): void; sealed?: boolean }
 
 /**
  * `hold: true`：探測改走 inode 釘選（Linux `O_PATH` fd 或同檔案系統硬連結），並把這份釘選交給呼叫端（`pin`，MUST `release()`）。
  * 釘選從探測起一路持有到 hc 結束，探測與 hc 連的是同一個 inode 參照——core 退出後 inode 因被持有而不會被重配給接替的 core B，
- * 不必再靠「重開路徑＋dev:ino 比對」。釘選建不起來時照舊探測、不帶 `pin`（呼叫端自己再釘、釘不起來就 fail-closed）。
+ * 不再於探測後重開路徑。釘選建不起來時仍探測以區分 core_down／pin_failed，回傳不帶 `pin`，呼叫端直接 fail-closed。
  */
 export function hcListeningSocket(
   env: NodeJS.ProcessEnv = process.env,
@@ -184,11 +193,21 @@ function resolveListeningSocket(
       return undefined
     }
   }
-  // 優先探測 real（≤107 bytes 時無歧義）；若 cwd 過長導致 real 超過 sun_path 上限、原相對路徑較短，則探測原路徑
-  // （釘選不到才會走到這裡：後續 pinHcSocket 同樣釘不起來就 fail-closed）
-  const probeTarget =
-    Buffer.byteLength(real) <= 107 ? real : Buffer.byteLength(path) <= 107 ? path : undefined
-  if (probeTarget) return connectProbe(probeTarget, probeTimeoutMs) ? { path: real, id } : undefined
+  // 優先探測 real（放得下 sun_path 時無歧義）；若 cwd 過長導致 real 超過上限、原相對路徑較短，則探測原路徑；
+  // 兩者都放不下就 chdir 到 real 所在目錄、以檔名相對探測（連線字串只剩檔名，不需要任何可寫目錄）；
+  // 檔名本身仍超長才退回 pinHcSocket 的短 inode 釘選位址，釘選建不起來則視為連不到（呼叫端 fail-closed）
+  const max = socketPathMax()
+  const name = basename(real)
+  const probe =
+    Buffer.byteLength(real) <= max
+      ? { target: real }
+      : Buffer.byteLength(path) <= max
+        ? { target: path }
+        : Buffer.byteLength(name) <= max
+          ? { target: name, cwd: dirname(real) }
+          : undefined
+  if (probe)
+    return connectProbe(probe.target, probeTimeoutMs, probe.cwd) ? { path: real, id } : undefined
   const shortPin = pinHcSocket(real, env, id)
   if (!shortPin) return undefined
   try {
@@ -199,7 +218,7 @@ function resolveListeningSocket(
 }
 
 /** 以子行程連 unix socket：連得上＝有行程在聽；ECONNREFUSED／ENOENT／逾時＝沒有。 */
-function connectProbe(path: string, timeoutMs = 1500): boolean {
+function connectProbe(path: string, timeoutMs = 1500, cwd?: string): boolean {
   const clamped = Math.max(100, Math.min(1500, Math.floor(timeoutMs)))
   const probe = spawnSync(
     process.execPath,
@@ -210,7 +229,7 @@ function connectProbe(path: string, timeoutMs = 1500): boolean {
       path,
       String(clamped),
     ],
-    { timeout: clamped + 1500, stdio: 'ignore' },
+    { timeout: clamped + 1500, stdio: 'ignore', ...(cwd ? { cwd } : {}) },
   )
   return probe.status === 0
 }
@@ -346,14 +365,14 @@ const O_PATH = 0o10000000
  * procfs 項目任何人（含具 CAP_DAC_OVERRIDE 的 root、userns uid 0）都 unlink／rename／bind 不掉，
  * 所以 hc 既無法移除釘選位址再拉起新 core，也不會因別的 core 在原路徑重新綁定而被送錯 core——
  * 原 core 退出後連線是 ECONNREFUSED（fail-closed）；fd 持有 inode，inode 也不會被重配給接替的 core。
- * 路徑長度恆短，也一併解掉超長 socket 路徑（>107 bytes）。
+ * 路徑長度恆短，也一併解掉超過平台 `sun_path` 上限的 socket 路徑。
  * 沒有 /proc（非 Linux、chroot 未掛 procfs）或開不起來回 undefined，由呼叫端退回目錄硬連結釘選。
  */
 function openFdPin(realTarget: string): HcPin | undefined {
   if (process.platform !== 'linux') return undefined
   let fd: number
   try {
-    fd = openSync(realTarget, O_PATH)
+    fd = openSync(realTarget, O_PATH | constants.O_NOFOLLOW)
   } catch {
     return undefined
   }
@@ -383,24 +402,43 @@ function openFdPin(realTarget: string): HcPin | undefined {
   }
 }
 
+/** `/proc/self/status` 的 CapEff 含 CAP_DAC_OVERRIDE（bit 1）；讀不到或解析不了時無法證明沒有，視為有（fail-closed）。 */
+export function capEffBypassesDirPerms(status: string | undefined): boolean {
+  const hex = status === undefined ? undefined : /^CapEff:\s*([0-9a-fA-F]+)\s*$/m.exec(status)?.[1]
+  return hex === undefined || (BigInt(`0x${hex}`) & 2n) !== 0n
+}
+
+/** hc 能否無視目錄 0500：euid 0；Linux 另查 CapEff（非 root 也可能持有 CAP_DAC_OVERRIDE）；非 Linux 沒有 capability。 */
+function mayBypassDirPerms(): boolean {
+  if (process.geteuid?.() === 0) return true
+  if (process.platform !== 'linux') return false
+  try {
+    return capEffBypassesDirPerms(readFileSync('/proc/self/status', 'utf8'))
+  } catch {
+    return true
+  }
+}
+
 /**
- * 在 0500 私有目錄放一條釘選位址（≤107 bytes 的基底目錄才收）。
+ * 在 0500 私有目錄放一條釘選位址（基底目錄要放得下平台 `sun_path` 上限才收）。
  * `hardlinkFrom`（活 core 的 socket）有值＝**只收同 inode 的硬連結**：釘住的是 inode 不是路徑，探測後 core 退出、別的 core 在原路徑接替時 hc 連到的仍是已死的那顆
  * （ECONNREFUSED、fail-closed）。硬連結做不到（跨檔案系統 EXDEV、權限、檔案系統不支援）就換下一個基底目錄、都不行回 undefined——
  * NEVER 退回指向原路徑的 symlink（事後 dev:ino 檢查撤不回已送出的操作）。
- * 目錄 0500 只是 DAC，擋不住具 CAP_DAC_OVERRIDE 的 hc：euid 0 時活 core 的目錄釘選一律拒絕（fail-closed）。
- * 沒有 `hardlinkFrom`＝core 不在時的懸空 symlink（`targetForDir`），給 `#!` wrapper 用。
+ * 目錄 0500 只是 DAC，擋不住具 CAP_DAC_OVERRIDE 的 hc（root 或持有該 capability 的非 root）：`dacBypass` 為真時目錄釘選一律拒絕（fail-closed）——
+ * 活 core 的硬連結與 core 不在時的懸空 symlink 都一樣（後者可被清掉再於原位起 core、事後檢查還會接受）。
+ * 沒有 `hardlinkFrom`＝core 不在時的懸空 symlink（`targetForDir`），給 `#!` wrapper 用，且只在 `dacBypass` 為假時才有。
  */
 function createPinSymlink(
   targetForDir: (dir: string) => string,
   env: NodeJS.ProcessEnv,
   hardlinkFrom?: string,
+  dacBypass = false,
 ): HcPin | undefined {
-  if (hardlinkFrom !== undefined && process.geteuid?.() === 0) return undefined
+  if (dacBypass) return undefined
   const bases = [env.XDG_RUNTIME_DIR, '/tmp', tmpdir()].filter((b): b is string => !!b)
   for (const base of bases) {
-    // Unix socket sun_path 上限 107 bytes（UTF-8 位元組數）：先濾掉放不下 `hc-pin-XXXXXX/s` 的基底目錄
-    if (Buffer.byteLength(join(base, 'hc-pin-XXXXXX', 's')) > 107) continue
+    // Unix socket sun_path 上限（UTF-8 位元組數、依平台）：先濾掉放不下 `hc-pin-XXXXXX/s` 的基底目錄
+    if (Buffer.byteLength(join(base, 'hc-pin-XXXXXX', 's')) > socketPathMax()) continue
     let dir: string
     try {
       dir = mkdtempSync(join(base, 'hc-pin-'))
@@ -408,7 +446,7 @@ function createPinSymlink(
       continue
     }
     const pinned = join(dir, 's')
-    if (Buffer.byteLength(pinned) > 107) {
+    if (Buffer.byteLength(pinned) > socketPathMax()) {
       rmSync(dir, { recursive: true, force: true })
       continue
     }
@@ -445,7 +483,7 @@ export function pinHcSocket(
   socket: string,
   env: NodeJS.ProcessEnv = process.env,
   expectedId?: string,
-  opts: { noFdPin?: boolean } = {},
+  opts: { noFdPin?: boolean; dacBypass?: boolean } = {},
 ): HcPin | undefined {
   let realTarget: string
   try {
@@ -455,7 +493,7 @@ export function pinHcSocket(
   }
   const pin =
     (opts.noFdPin ? undefined : openFdPin(realTarget)) ??
-    createPinSymlink(() => realTarget, env, realTarget)
+    createPinSymlink(() => realTarget, env, realTarget, opts.dacBypass ?? mayBypassDirPerms())
   if (!pin) return undefined
   if (expectedId !== undefined && socketIdentity(pin.socket) !== expectedId) {
     pin.release()
@@ -464,9 +502,65 @@ export function pinHcSocket(
   return pin
 }
 
-/** core 不在時給 `#!` wrapper 用的懸空唯讀釘選：指向同一個 0500 私有目錄內不存在的 `absent`，絕不連到全域路徑。 */
-function pinDeadHcSocket(env: NodeJS.ProcessEnv): HcPin | undefined {
-  return createPinSymlink((dir) => join(dir, 'absent'), env)
+/**
+ * Linux 優先的 core-down 釘選：`/proc/<本行程 pid>/fd/<n>/s`，n 指向非目錄（/dev/null），connect／bind 一律 ENOTDIR。
+ * procfs 項目連 CAP_DAC_OVERRIDE 都 unlink／rename／替換不掉，所以 wrapper 既拉不起 core，事後也無從把位址換成別的 socket。
+ */
+function openFdDeadPin(): HcPin | undefined {
+  if (process.platform !== 'linux') return undefined
+  let fd: number
+  try {
+    fd = openSync('/dev/null', constants.O_RDONLY)
+  } catch {
+    return undefined
+  }
+  // 0–2 是標準串流：路徑會跟著 stdio 重導改變，不當釘選用
+  let usable = fd > 2
+  if (usable) {
+    try {
+      usable = !statSync(`/proc/${process.pid}/fd/${fd}`).isDirectory()
+    } catch {
+      usable = false
+    }
+  }
+  if (!usable) {
+    closeSync(fd)
+    return undefined
+  }
+  let released = false
+  return {
+    socket: `/proc/${process.pid}/fd/${fd}/s`,
+    sealed: true,
+    release() {
+      if (released) return
+      released = true
+      try {
+        closeSync(fd)
+      } catch {
+        // fd 已關：沒有東西要清
+      }
+    },
+  }
+}
+
+/**
+ * core 不在時給 `#!` wrapper 用的唯讀釘選：Linux 走不可改的 procfs 位址（連 CAP_DAC_OVERRIDE 都換不掉）；
+ * 無 procfs 才退回 0500 私有目錄內指向不存在 `absent` 的懸空 symlink——該退路只擋得住沒有 DAC 繞過能力的 hc，`dacBypass` 為真時回 undefined（fail-closed）。
+ * `opts.noFdPin`／`opts.dacBypass` 只給測試。
+ */
+export function pinDeadHcSocket(
+  env: NodeJS.ProcessEnv = process.env,
+  opts: { noFdPin?: boolean; dacBypass?: boolean } = {},
+): HcPin | undefined {
+  return (
+    (opts.noFdPin ? undefined : openFdDeadPin()) ??
+    createPinSymlink(
+      (dir) => join(dir, 'absent'),
+      env,
+      undefined,
+      opts.dacBypass ?? mayBypassDirPerms(),
+    )
+  )
 }
 
 const PIN_FAILED =
@@ -620,17 +714,12 @@ export function prepareHcCoreGuard(
   bin: string = hcBin(env),
   probeTimeoutMs = 1500,
 ): HcCoreGuardHandle {
+  // 探測起就持有的釘選（hold）一路用到 hc 結束；活 core 釘不起來時不重開路徑再釘，直接 fail-closed
   const gate = hcCoreGate(argv, env, bin, probeTimeoutMs, true)
   if ('refusal' in gate) {
     return { ok: false, kind: gate.kind, message: gate.refusal }
   }
-  const pin = gate.pin
-    ? gate.pin
-    : gate.socket
-      ? pinHcSocket(gate.socket, env, gate.socketId)
-      : gate.deadPin
-        ? pinDeadHcSocket(env)
-        : undefined
+  const pin = gate.pin ?? (gate.deadPin ? pinDeadHcSocket(env) : undefined)
   if ((gate.socket || gate.deadPin) && !pin) {
     return { ok: false, kind: 'pin_failed', message: PIN_FAILED }
   }
@@ -651,7 +740,9 @@ export function prepareHcCoreGuard(
     ok: true,
     env: childEnv,
     verify: () =>
-      !pin || pinStillIntact(pin.socket, gate.socket, gate.socketId, Boolean(gate.deadPin)),
+      !pin ||
+      pin.sealed === true ||
+      pinStillIntact(pin.socket, gate.socket, gate.socketId, Boolean(gate.deadPin)),
     release: () => {
       pin?.release()
     },
@@ -752,13 +843,8 @@ export function spawnHcRpc(
   return (method, params) => {
     const gate = hcCoreGate(['connect'], env, bin, timeoutMs, true)
     if ('refusal' in gate) return { kind: gate.kind }
-    const pin = gate.pin
-      ? gate.pin
-      : gate.socket
-        ? pinHcSocket(gate.socket, env, gate.socketId)
-        : gate.deadPin
-          ? pinDeadHcSocket(env)
-          : undefined
+    // 探測起就持有的釘選一路用到 hc 結束；活 core 釘不起來時不重開路徑再釘，直接 fail-closed
+    const pin = gate.pin ?? (gate.deadPin ? pinDeadHcSocket(env) : undefined)
     if ((gate.socket || gate.deadPin) && !pin) return { kind: 'pin_failed' }
     if (
       gate.socket &&
@@ -782,7 +868,11 @@ export function spawnHcRpc(
           ? { ...scrubHcCoreInheritedIdentity(env), HC_SOCKET: pin.socket }
           : scrubHcCoreInheritedIdentity(env),
       })
-      if (pin && !pinStillIntact(pin.socket, gate.socket, gate.socketId, Boolean(gate.deadPin)))
+      if (
+        pin &&
+        !pin.sealed &&
+        !pinStillIntact(pin.socket, gate.socket, gate.socketId, Boolean(gate.deadPin))
+      )
         tampered = true
     } finally {
       pin?.release()
@@ -954,6 +1044,11 @@ const HC_AGENT_ALIASES: Readonly<Record<string, string>> = {
 
 export function normalizeHcAgent(name: string): string {
   return HC_AGENT_ALIASES[name] ?? name
+}
+
+/** `hc ls` 一列或 `hc get --json` 的回應 → HcTerminal（兩種形狀共用；shell hook 也直接 import 這把尺）。 */
+export function hcTerminalOf(json: Record<string, unknown> | null): HcTerminal | undefined {
+  return terminalOf(json)
 }
 
 function terminalOf(json: Record<string, unknown> | null): HcTerminal | undefined {

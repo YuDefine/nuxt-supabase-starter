@@ -182,7 +182,7 @@ function globToRegExp(glob: string) {
       src += escapeRegExpChar(ch)
     }
   }
-  return new RegExp(`^${src}$`)
+  return new RegExp(`^${src}$`, 's')
 }
 
 /**
@@ -192,15 +192,15 @@ function globToRegExp(glob: string) {
  */
 function matchFileGlob(file: string, glob: string) {
   if (glob === LEGACY_VUE_GLOB) return file.endsWith('.vue')
-  if (glob === LEGACY_CONFIG_GLOB) return /(?:^|\/)app\.config\.[^/]+$/.test(file)
+  if (glob === LEGACY_CONFIG_GLOB) return /(?:^|\/)app\.config\.[^/]+$/s.test(file)
 
   const regex = globToRegExp(glob)
   if (regex.test(file)) return true
 
-  const packagesMatch = file.match(/^packages\/[^/]+\/(.*)$/)
+  const packagesMatch = file.match(/^packages\/[^/]+\/(.*)$/s)
   if (packagesMatch?.[1] !== undefined && regex.test(packagesMatch[1])) return true
 
-  const templateMatch = file.match(/^template\/(.*)$/)
+  const templateMatch = file.match(/^template\/(.*)$/s)
   if (templateMatch?.[1] !== undefined && regex.test(templateMatch[1])) return true
 
   return false
@@ -522,7 +522,8 @@ function printDeadEntries(dead: { ruleId: string; file: string; baseline: number
   process.stderr.write(
     `⚠️  review-rules-baseline.json 有 ${dead.length} 筆指向不存在的檔（rename／刪除後沒跟上的死 entry）：\n`,
   )
-  for (const d of dead) process.stderr.write(`  [${d.ruleId}] ${d.file} — baseline ${d.baseline}\n`)
+  for (const d of dead)
+    process.stderr.write(`  [${d.ruleId}] ${formatLogPath(d.file)} — baseline ${d.baseline}\n`)
   process.stderr.write(
     '  死 entry 永遠不會被消耗；若是 rename，搬過去的存量會在新檔名被判成新增。確認後刪掉這些 entry\n' +
       '  （或修完違規後重跑 --write-baseline），NEVER 只跑 --write-baseline 而不看新增的那幾項。\n',
@@ -643,29 +644,66 @@ function dropCladeProjections(consumerRoot: string, files: string[]): string[] {
 // `git ls-files` 天生就是 cwd 相對 + 限縮到 cwd 以下；`git diff` 不是（預設吐 repo root
 // 相對、且不限縮），所以 staged 那支 **MUST 帶 `--relative`** 才對齊。consumerRoot ==
 // git toplevel 的一般 consumer 上，`--relative` 與不帶完全同義（cwd 就是 root）。
+//
+// 檔名清單會超過 execFileSync 預設的 1 MiB maxBuffer（clade 自己的 `git ls-files` 已過 1 MiB），
+// 超過就丟 ENOBUFS、整支 scan 掃不到任何檔，所以兩支都明給上限（256 MiB；再超仍丟 ENOBUFS，不是靜默略過）。
+// 兩支都用 `-z`（NUL 分隔）：預設 core.quotePath 會把非 ASCII 檔名（例：`表單.vue`）輸出成加引號的
+// 八進位跳脫字串，原樣交給 glob／readFile 會對不到檔、該檔被靜默略過。
+// 輸出以位元組讀（不給 encoding）再逐筆嚴格 UTF-8 解碼：Linux 檔名可以是任意位元組，直接 utf8 解碼會把
+// 無效位元組變成 U+FFFD，讀成另一個（可能真實存在的）檔。無效 UTF-8 的檔名無法無損放進字串路徑與 baseline JSON，
+// fail-closed 拋錯中止掃描，不靜默略過也不誤報零違規。
+const GIT_FILE_LIST_MAX_BUFFER = 256 * 1024 * 1024
+// ignoreBOM: true＝保留開頭的 U+FEFF（預設會剝掉，`\uFEFFa.vue` 會被讀成 `a.vue`，又是讀到另一個檔）。
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+/** 檔名輸出到人讀／CI 日誌前跳脫換行、行分隔符與 GitHub Actions workflow command 標記（`::`、`##[`），防止日誌注入。 */
+function formatLogPath(file: string): string {
+  return file
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/##\[/g, '#\\#[')
+    .replace(/::/g, ':\\:')
+}
+
+function splitNulPaths(out: Buffer): string[] {
+  const paths: string[] = []
+  let start = 0
+  while (start < out.length) {
+    const end = out.indexOf(0, start)
+    const slice = end === -1 ? out.subarray(start) : out.subarray(start, end)
+    start = end === -1 ? out.length : end + 1
+    if (slice.length === 0) continue
+    try {
+      paths.push(STRICT_UTF8.decode(slice))
+    } catch {
+      throw new Error(
+        `review-rules scan 遇到非 UTF-8 檔名（hex: ${slice.toString('hex')}），無法無損表示為路徑，fail-closed 中止掃描`,
+      )
+    }
+  }
+  return paths
+}
+
 function gitStagedFiles(consumerRoot: string, include: string[]) {
   const out = execFileSync(
     'git',
-    ['diff', '--cached', '--name-only', '--diff-filter=ACM', '--relative'],
+    ['diff', '--cached', '--name-only', '-z', '--diff-filter=ACM', '--relative'],
     {
       cwd: consumerRoot,
-      encoding: 'utf8',
+      maxBuffer: GIT_FILE_LIST_MAX_BUFFER,
     },
   )
-  return out
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .filter((f) => !excluded(f, include))
+  return splitNulPaths(out).filter((f) => !excluded(f, include))
 }
 
 function gitAllFiles(consumerRoot: string, include: string[]) {
-  const out = execFileSync('git', ['ls-files'], { cwd: consumerRoot, encoding: 'utf8' })
-  return out
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .filter((f) => !excluded(f, include))
+  const out = execFileSync('git', ['ls-files', '-z'], {
+    cwd: consumerRoot,
+    maxBuffer: GIT_FILE_LIST_MAX_BUFFER,
+  })
+  return splitNulPaths(out).filter((f) => !excluded(f, include))
 }
 
 // ---------- output ----------
@@ -687,7 +725,7 @@ function printHuman(violations: Violation[]) {
     const icon = head.severity === 'error' ? '❌' : '⚠️'
     process.stderr.write(`${icon} [${ruleId}] ${head.message}\n`)
     for (const v of vs) {
-      process.stderr.write(`  ${v.file}:${v.line}: ${v.text}\n`)
+      process.stderr.write(`  ${formatLogPath(v.file)}:${v.line}: ${v.text}\n`)
     }
     if (head.fix) process.stderr.write(`  Fix: ${head.fix}\n`)
     process.stderr.write('\n')
@@ -717,7 +755,9 @@ function printRatchetReport(
   }
   process.stderr.write(`❌ ratchet baseline 超標（${overages.length} 項新增違規）：\n`)
   for (const o of overages) {
-    process.stderr.write(`  [${o.ruleId}] ${o.file} — baseline ${o.baseline} → 實際 ${o.actual}\n`)
+    process.stderr.write(
+      `  [${o.ruleId}] ${formatLogPath(o.file)} — baseline ${o.baseline} → 實際 ${o.actual}\n`,
+    )
   }
   process.stderr.write(
     '\n修法：修掉新增違規；若本次調整合理需重新收斂 baseline，跑 --write-baseline（需審視是否真的該放行，不要無腦提高容忍度）。\n',
@@ -906,10 +946,24 @@ function main() {
   // 存在的理由：規則的 fileGlob 由 patterns.json 決定，且會改。runner 那邊 NEVER 複製一份
   // matcher —— 那是第二份判定，會與這裡漂開，而漂開的那一刻它給的是「已經判過」的錯覺。
   if (relevantFrom) {
-    const listed = readFileSync(relevantFrom, 'utf8')
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean)
+    let listed: string[]
+    try {
+      const raw = readFileSync(relevantFrom)
+      // NUL 分隔清單（git -z）或純文字換行清單皆嚴格 UTF-8 解碼；失敗回 exit 2（非 exit 3），
+      // 避免 pre-push runner 把非 UTF-8 檔名錯誤誤判成「無相關路徑（exit 3）」而略過。
+      listed = raw.includes(0)
+        ? splitNulPaths(raw)
+        : STRICT_UTF8.decode(raw)
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean)
+    } catch (err) {
+      console.error(
+        `[review-rules] --relevant-from 讀取／解碼失敗：${err instanceof Error ? err.message : String(err)}`,
+      )
+      process.exitCode = 2
+      return
+    }
     const hit = listed.some((f) =>
       rules.some((r) => matchFileGlob(f, r.fileGlob || LEGACY_VUE_GLOB)),
     )

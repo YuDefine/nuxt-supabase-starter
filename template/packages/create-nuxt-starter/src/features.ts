@@ -1,20 +1,22 @@
+import { OVERLAY_SCHEMA_VERSION, type OverlayManifest } from './overlays'
 import type { FeatureModule } from './types'
 
 export const featureModules: FeatureModule[] = [
-  // Auth - nuxt-auth-utils（推薦）
+  // Auth - nuxt-auth-utils（void 軌用；其餘新專案用 Better Auth）
   {
     id: 'auth-nuxt-utils',
-    name: 'nuxt-auth-utils（推薦）',
-    description: 'Cookie-based session — 適用所有部署環境（Workers/void/Node）',
-    default: true,
+    name: 'nuxt-auth-utils',
+    description: 'Cookie-based session，不需要 DB — void.cloud 用這個',
+    default: false,
     group: 'auth',
     incompatible: ['auth-better-auth'],
     packages: {
-      'nuxt-auth-utils': '^0.5.29',
+      'nuxt-auth-utils': '^0.6.5',
     },
     nuxtModules: ['nuxt-auth-utils'],
     envVars: {
-      NUXT_SESSION_PASSWORD: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
+      // 0.6 起改讀 Nuxt 5 的 appSecret，不再認 NUXT_SESSION_PASSWORD
+      NUXT_APP_SECRET: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
       NUXT_OAUTH_GOOGLE_CLIENT_ID: '# Google OAuth Client ID',
       NUXT_OAUTH_GOOGLE_CLIENT_SECRET: '# Google OAuth Client Secret',
     },
@@ -24,21 +26,26 @@ export const featureModules: FeatureModule[] = [
   // Auth - Better Auth
   {
     id: 'auth-better-auth',
-    name: 'Better Auth',
-    description: '需要 DB 連線 — ⚠️ Workers + 自架 DB 需 Hyperdrive',
-    default: false,
+    name: 'Better Auth（推薦）',
+    description: '帳號與可撤銷的 session 存在 DB — ⚠️ Workers 要能直接連到 Postgres',
+    default: true,
     group: 'auth',
     incompatible: ['auth-nuxt-utils'],
     dependencies: ['database'],
     packages: {
       // @nuxtjs/better-auth 的硬 peer 是 `better-auth >=1.7.1 <2`，降版會裝不起來。
-      'better-auth': '^1.7.29',
-      '@nuxtjs/better-auth': '^0.1.4',
+      'better-auth': '^1.7.31',
+      '@nuxtjs/better-auth': '^0.3.19',
+      pg: '^8.23.1',
+    },
+    devPackages: {
+      '@types/pg': '^8.20.0',
     },
     nuxtModules: ['@nuxtjs/better-auth'],
     envVars: {
+      NUXT_PUBLIC_SITE_URL: 'http://localhost:3000',
       BETTER_AUTH_SECRET: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
-      NUXT_SESSION_PASSWORD: '# 必須至少 32 字元的隨機字串（openssl rand -base64 32）',
+      ALLOW_SIGN_UP: '# 正式環境預設不開放自行註冊；要開放就設 true',
       NUXT_OAUTH_GOOGLE_CLIENT_ID: '# Google OAuth Client ID',
       NUXT_OAUTH_GOOGLE_CLIENT_SECRET: '# Google OAuth Client Secret',
       NUXT_OAUTH_GITHUB_CLIENT_ID: '# GitHub OAuth Client ID',
@@ -55,13 +62,13 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'database',
     packages: {
-      '@supabase/supabase-js': '^2.99.1',
-      '@nuxtjs/supabase': '^2.0.4',
-      'drizzle-orm': '^0.45.2',
-      postgres: '^3.4.9',
+      '@supabase/supabase-js': '^2.120.0',
+      '@nuxtjs/supabase': '^2.2.0',
+      'drizzle-orm': '^0.45.4',
+      postgres: '^3.4.10',
     },
     devPackages: {
-      'drizzle-kit': '^0.31.10',
+      'drizzle-kit': '^0.31.11',
     },
     nuxtModules: ['@nuxtjs/supabase'],
     envVars: {
@@ -83,11 +90,11 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'ui',
     packages: {
-      '@nuxt/ui': '^4.5.1',
-      tailwindcss: '^4.2.1',
+      '@nuxt/ui': '^4.13.3',
+      tailwindcss: '^4.3.5',
     },
     devPackages: {
-      '@iconify-json/lucide': '^1.2.97',
+      '@iconify-json/lucide': '^1.2.163',
     },
     nuxtModules: ['@nuxt/ui'],
     templateDir: 'features/ui',
@@ -101,7 +108,7 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'extras',
     packages: {
-      'nuxt-charts': '^2.1.3',
+      'nuxt-charts': '^3.4.0',
     },
     nuxtModules: ['nuxt-charts'],
     templateDir: 'features/charts',
@@ -127,11 +134,11 @@ export const featureModules: FeatureModule[] = [
     group: 'extras',
     dependencies: ['ssr'],
     packages: {
-      '@nuxtjs/robots': '^5.7.0',
-      '@nuxtjs/sitemap': '^7.6.0',
-      'nuxt-schema-org': '^5.0.10',
-      'nuxt-seo-utils': '^7.0.19',
-      'nuxt-site-config': '^3.2.21',
+      '@nuxtjs/robots': '^7.3.1',
+      '@nuxtjs/sitemap': '^9.4.1',
+      'nuxt-schema-org': '^7.2.0',
+      'nuxt-seo-utils': '^9.2.1',
+      'nuxt-site-config': '^5.2.0',
     },
     nuxtModules: [
       'nuxt-site-config',
@@ -154,7 +161,9 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'extras',
     packages: {
-      'nuxt-security': '^2.5.1',
+      // nuxt-security 的流量限制用 Nitro 的 lruCache；Nitro 3 要專案自己裝 lru-cache
+      'lru-cache': '^11.6.6',
+      'nuxt-security': '^2.7.0',
     },
     nuxtModules: ['nuxt-security'],
     templateDir: 'features/security',
@@ -168,7 +177,7 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'extras',
     packages: {
-      '@nuxt/image': '^2.0.0',
+      '@nuxt/image': '^2.2.1',
     },
     nuxtModules: ['@nuxt/image'],
     templateDir: 'features/image',
@@ -182,11 +191,13 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'state',
     packages: {
-      '@pinia/nuxt': '^0.11.3',
-      '@pinia/colada': '^1.0.0',
-      '@pinia/colada-nuxt': '^0.3.2',
+      '@pinia/nuxt': '^1.0.4',
+      '@pinia/colada': '^2.0.3',
+      pinia: '^4.1.1',
     },
-    nuxtModules: ['@pinia/nuxt', '@pinia/colada-nuxt'],
+    // @pinia/colada-nuxt 1.2.1 的相容範圍不含 Nuxt 5 預覽版（會被靜默停用），改由 templates/features/pinia 的 plugin 接；
+    // Nuxt 5 正式版出來後換回模組。
+    nuxtModules: ['@pinia/nuxt'],
     templateDir: 'features/pinia',
   },
 
@@ -198,7 +209,7 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'extras',
     devPackages: {
-      '@vueuse/nuxt': '^14.2.1',
+      '@vueuse/nuxt': '^15.1.0',
     },
     packages: {},
     nuxtModules: ['@vueuse/nuxt'],
@@ -215,12 +226,12 @@ export const featureModules: FeatureModule[] = [
     incompatible: ['testing-vitest'],
     dependencies: ['quality'],
     devPackages: {
-      '@nuxt/test-utils': '^4.3.3',
-      '@playwright/test': '^1.58.2',
-      '@vitest/coverage-v8': '5.1.0',
+      '@nuxt/test-utils': '^4.5.0',
+      '@playwright/test': '^1.66.1',
+      '@vitest/coverage-v8': '5.1.2',
       '@vue/test-utils': '^2.4.6',
       'happy-dom': '^21.0.4',
-      vitest: '5.1.0',
+      vitest: '5.1.2',
     },
     packages: {},
     nuxtModules: ['@nuxt/test-utils/module'],
@@ -237,11 +248,11 @@ export const featureModules: FeatureModule[] = [
     incompatible: ['testing-full'],
     dependencies: ['quality'],
     devPackages: {
-      '@nuxt/test-utils': '^4.3.3',
-      '@vitest/coverage-v8': '5.1.0',
+      '@nuxt/test-utils': '^4.5.0',
+      '@vitest/coverage-v8': '5.1.2',
       '@vue/test-utils': '^2.4.6',
       'happy-dom': '^21.0.4',
-      vitest: '5.1.0',
+      vitest: '5.1.2',
     },
     packages: {},
     nuxtModules: ['@nuxt/test-utils/module'],
@@ -256,7 +267,7 @@ export const featureModules: FeatureModule[] = [
     default: false,
     group: 'monitoring',
     packages: {
-      '@sentry/nuxt': '^10.43.0',
+      '@sentry/nuxt': '^11.28.0',
       evlog: '2.35.1',
     },
     nuxtModules: ['@sentry/nuxt/module', 'evlog/nuxt'],
@@ -278,8 +289,8 @@ export const featureModules: FeatureModule[] = [
     group: 'deployment',
     incompatible: ['deploy-void', 'deploy-node'],
     packages: {
-      '@nuxthub/core': '^0.10.7',
-      wrangler: '^4.72.0',
+      '@nuxthub/core': '^0.10.17',
+      wrangler: '^4.170.0',
     },
     templateDir: 'features/deploy-cloudflare',
   },
@@ -322,7 +333,7 @@ export const featureModules: FeatureModule[] = [
     default: true,
     group: 'quality',
     devPackages: {
-      'vite-plus': '1.0.0',
+      'vite-plus': '1.11.1',
     },
     packages: {},
     templateDir: 'features/quality',
@@ -398,4 +409,23 @@ export function resolveFeatureDependencies(selectedIds: string[]): string[] {
   }
 
   return [...resolved]
+}
+
+/**
+ * feature 模組的 overlay manifest（plans/82 S2：與 dbStack／外部 overlay 同一套 schema 與套用器）。
+ * 由本檔的 FeatureModule 合成，不另存 manifest.json——套件、nuxt modules、env 仍由
+ * generatePackageJson／generateNuxtConfig／generateEnvExample 依 featureModules 生成。
+ * `hasTemplateDir` = templates/<templateDir> 存在；不存在（ci-simple／ci-advanced）就不抄目錄。
+ */
+export function featureOverlayManifest(
+  mod: FeatureModule,
+  hasTemplateDir: boolean,
+): OverlayManifest {
+  return {
+    schema_version: OVERLAY_SCHEMA_VERSION,
+    name: mod.id,
+    description: mod.description,
+    conflicts_with: (mod.incompatible ?? []).map((id) => ({ key: 'features', values: [id] })),
+    ...(hasTemplateDir ? { copy_dir: '.' } : {}),
+  }
 }

@@ -1,0 +1,38 @@
+# 自架 Node 的正式版關卡：打 `v*` tag 時確認沒有預覽版套件、而且建得起來。
+# 部署步驟各專案不同，加在這個檔裡、用 `needs: gate` 接在後面；不要另開一個不經過 gate 的正式站 workflow。
+name: Release Gate
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Production needs stable packages
+        run: node scripts/assert-stable-release.mjs
+
+      - name: Build
+        run: pnpm build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096

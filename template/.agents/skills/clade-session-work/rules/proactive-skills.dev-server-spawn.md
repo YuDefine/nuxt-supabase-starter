@@ -8,17 +8,17 @@ paths: ['scripts/dev-session*', 'vendor/scripts/dev-session*', '.claude/consumer
 
 # Dev Server Auto-Spawn（agent 自起，不要叫 user cd）
 
-## 多工器唯一標準：herdr
+## 多工器唯一標準：hc（herdr 已退役）
 
-本 fleet 的終端多工器唯一標準是 **herdr**。**NEVER** 用 `tmux` 或 `zellij` 起任何 session、window、pane 或長駐 process——這條涵蓋**每一種**用途，不限 dev server：ad-hoc 背景 job、跑 migration、看 log、暫存一個 shell，全部在內。
+本 fleet 的終端多工器唯一標準是 **hc**（herdr 已退役，長駐 dev server 走 dev-session 的 hc terminal）。**NEVER** 用 `tmux` 或 `zellij` 起任何 session、window、pane 或長駐 process——這條涵蓋**每一種**用途，不限 dev server：ad-hoc 背景 job、跑 migration、看 log、暫存一個 shell，全部在內。
 
 這是 **universal contract**：consumer local rule **不得**重新選擇、覆寫或提供 fallback multiplexer（只能補 entrypoint、lease、port、OAuth pin、tunnel、是否允許自起等 constraints）；local rule 寫了其他持久層則該段無效。
 
 | 你要做的事 | 走哪 |
 | --- | --- |
-| 起長駐 dev server | `node scripts/dev-session.ts`（durability = herdr Tab） |
+| 起長駐 dev server | `node scripts/dev-session.ts`（durability = hc terminal） |
 | 另開一個 runtime session | `vendor/scripts/herdr-session-handoff.ts`（見 `vendor/snippets/herdr-session-handoff/README.md`） |
-| 其他要活過 tool-call 的 process | `herdr tab create --no-focus` + `herdr pane run`，或包成 dev-session 那樣的入口 |
+| 其他要活過 tool-call 的 process | `hc run --bg --no-parent --name <name> --cwd <dir>`，或包成 dev-session 那樣的入口 |
 
 `tmux` / `zellij` 已被 runtime deny policy 擋；**NEVER** 用 `sh -c`、絕對路徑、alias、`env` 包裝等等價寫法繞過——規約管的是意圖，不是字串。
 
@@ -28,15 +28,15 @@ paths: ['scripts/dev-session*', 'vendor/scripts/dev-session*', '.claude/consumer
 
 當 user 想開瀏覽器親自操作 sanity check 時，**agent 自己起 dev server**，禁止叫使用者「請 cd 到 worktree 跑 `pnpm dev`」。完整 recipe（命令、fallback 步驟、回報訊息 template、env bootstrap）：`~/offline/clade/vendor/snippets/dev-session/README.md`。
 
-**持久層（durability）— ALL agent 自起的長駐 dev server MUST 走 [`vendor/scripts/dev-session.ts`](../../vendor/scripts/dev-session.ts)（散播到 consumer `scripts/dev-session.ts`）。** harness 會在 tool-call 結束時回收 Bash 衍生的 process tree，dev-session 把 dev 命令掛到常駐 herdr server 的 Tab 下才能存活。
+**持久層（durability）— ALL agent 自起的長駐 dev server MUST 走 [`vendor/scripts/dev-session.ts`](../../vendor/scripts/dev-session.ts)（散播到 consumer `scripts/dev-session.ts`）。** harness 會在 tool-call 結束時回收 Bash 衍生的 process tree，dev-session 把 dev 命令掛到常駐 hc core 的背景 terminal 下才能存活。
 
 - **NEVER** 用 `Bash(run_in_background=true)` / 裸 `nuxt dev` / `spawn(detached)` / setsid / nohup 起長駐 dev server（會被 reap，user 看到 502 / 530）
 - **NEVER** 直接 `nuxt dev` / `pnpm dev` 不經 wrapper（會繞過 lease + cwd 檢查 + durability，且會被 harness reap）
-- **反累積**：dev-session 一 consumer(-app) 一個 durable session（名 `dev-<consumer_id>[-<app>]`，就是那個 herdr Tab 的 label），起前先 `node scripts/dev-session.ts list` 查、有就 **reuse 不重起第二台**；`node scripts/dev-session.ts sweep` 清「Tab 還在但 dev 已退出」的殘骸；多 worktree 切換仍走 **dev-router**（一個公開 port 切 backend），**禁止**無上限地對每個 worktree 各起一個 dev-session：同一 consumer 的 agent resident dev server 預設最多 2 支（`dev.maxResident` 可覆寫），第 3 支 `start` 會被拒、`wait` 排隊；worktree 內用 `wt-helper dev`（port 池管撞號，它會轉交 `dev-session.ts wait`），不要自己對 worktree 手跑 dev 命令
-- **Workspace 歸屬**：dev Tab **MUST** 落在該 consumer 自己的 herdr workspace（dev-session 自己解）。**NEVER** 自己下不帶 `--workspace` 的 `herdr tab create` 起長駐 process（`--cwd` 對 Tab 歸屬零影響）
-- **前提**：herdr server 要在跑（`herdr status`），caller 不必在 Herdr 終端內。連不上 → 回報 user，**NEVER** 退回 `run_in_background`
+- **反累積**：dev-session 一 consumer(-app) 一個 durable session（名 `dev-<consumer_id>[-<app>]`，就是那個 hc terminal 的 `--name`；不合法或超長的原名會正規化成 `<base>--<6hex>`，stop／restart 帶原本的 `--session`／`--app`，NEVER 帶 hash 名），起前先 `node scripts/dev-session.ts list` 查、有就 **reuse 不重起第二台**；`node scripts/dev-session.ts sweep` 清「terminal 還在但 dev 已退出」的殘骸；多 worktree 切換仍走 **dev-router**（一個公開 port 切 backend），**禁止**無上限地對每個 worktree 各起一個 dev-session：同一 consumer 的 agent resident dev server 預設最多 2 支（`dev.maxResident` 可覆寫），第 3 支 `start` 會被拒、`wait` 排隊；worktree 內用 `wt-helper dev`（port 池管撞號，它會轉交 `dev-session.ts wait`），不要自己對 worktree 手跑 dev 命令
+- **歸屬**：dev terminal 由 dev-session 以 `hc run --bg --no-parent --name dev-<consumer>[-<app>] --label consumer=<consumer> --cwd <dir>` 建立（不掛在呼叫者的 terminal 底下）。**NEVER** 自己手下 `hc run` 起長駐 process 而不帶名稱與 `--cwd`
+- **前提**：hc core 要在跑（`hc ls`），caller 不必在 hc terminal 內。連不上 → 回報 user，**NEVER** 退回 `run_in_background`
 - **Lease 衝突**：依 [`verification-lease.md`](./verification-lease.md) § Agent 行為契約的 predicate 分支表處置——**agent 租約過期 / 心跳斷 → 自動接管**（不問 user）；**agent 租約存活 → `dev-session.ts wait` 排隊**（不問 user）；**人類租約且 HTTP 有回應 → refuse + 把訊息原樣呈給 user**，**NEVER** 自行 `--takeover`
-- **卡住（LISTEN 無 HTTP）**：port 在聽、process 還活，但 `http://127.0.0.1:<port>/` 連續兩次短逾時都無狀態碼 → event loop 已死。**MUST** 跑 `dev-session.ts` start（consumer 入口通常是 `pnpm dev:agent`）；script 關該 herdr Tab 再重建。**人類租約也走這條。** **NEVER** 叫 user 到 Tab 裡 Ctrl+C。**NEVER** `lsof + kill`。**NEVER** 把 LISTEN 當成「還活著所以不能動」
+- **卡住（LISTEN 無 HTTP）**：port 在聽、process 還活，但 `http://127.0.0.1:<port>/` 連續兩次短逾時都無狀態碼 → event loop 已死。**MUST** 跑 `dev-session.ts` start（consumer 入口通常是 `pnpm dev:agent`）；script 關該 hc terminal 再重建。**人類租約也走這條。** **NEVER** 叫 user 到 terminal 裡 Ctrl+C。**NEVER** `lsof + kill`。**NEVER** 把 LISTEN 當成「還活著所以不能動」
 - **掃 free port（non-pinned）**：scan 3001-3050 找第一個 free port；**禁止**用 3000（留給 user 自己的 dev server）
 - **Tunnel URL**：回報 user 時，**若 consumer 有 `TUNNEL_HOSTNAME`，MUST 額外列 tunnel URL 並標註「tunnel 未啟動先跑 `pnpm tunnel:<app>`」**——外部裝置 / HTTPS-only 驗收 localhost 不夠用。**Agent NEVER 自起 `pnpm tunnel:*`** —— tunnel process 由 user 控制，agent 只負責列 URL + 提示
 - **Worktree env bootstrap**：開新 worktree 後 **MUST** 在啟動前跑 `node vendor/scripts/wt-env-sync.ts --consumer-meta .claude/consumer-meta.json` 補 gitignored env file
