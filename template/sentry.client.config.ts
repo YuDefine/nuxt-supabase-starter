@@ -29,7 +29,8 @@ if (!import.meta.dev && sentryDsn) {
     release: sentryRelease,
     // Session Replay 關閉：replay 事件（頁面 URL query、DOM 屬性、錄到的 fetch／console）完全繞過
     // beforeSend，單靠 maskAll* 擋不住 query 姓名／token 外送；待另有可靠清洗前不重開。
-    integrations: [browserTracingIntegration()],
+    // INP 會做成獨立 span（名稱是元素選擇器），不經 beforeSend：關閉
+    integrations: [browserTracingIntegration({ enableInp: false })],
     // 不外送使用者資訊，並在送出前清掉 request body／cookie／Authorization／query／IP
     sendDefaultPii: false,
     ...SENTRY_PRIVACY_HOOKS,

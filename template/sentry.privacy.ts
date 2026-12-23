@@ -86,6 +86,19 @@ function cleanRequest(request: unknown): Json | undefined {
 }
 
 const URL_KEYS = new Set(['url', 'url.full', 'http.url', 'http.target', 'http.route', 'to', 'from'])
+
+/** 效能量測屬性裡帶 DOM 選擇器（含 aria-label／alt）的鍵，以及使用者身分屬性：整個不送。 */
+const SELECTOR_OR_USER_ATTRIBUTE =
+  /(^|\.)(lcp\.(element|id)|cls\.source\.\d+)$|^browser\.script\.invoker$|^user(\.(email|name|username|full_name|ip_address))?$/
+
+/** 值本身是網址、或鍵名表示網址（含 lcp.url、code.filepath）時一律去參數。 */
+const URL_KEY_SUFFIX = /(^|\.)lcp\.url$|^code\.filepath$/
+const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:\/\//i
+
+const isUrlAttribute = (key: string, value: unknown): boolean =>
+  URL_KEYS.has(key) ||
+  URL_KEY_SUFFIX.test(key) ||
+  (typeof value === 'string' && ABSOLUTE_URL.test(value))
 const QUERY_KEYS = new Set([
   'http.query',
   'url.query',
@@ -229,7 +242,7 @@ function cleanData(data: unknown): Json | undefined {
   if (!isObj(data)) return undefined
   const out: Json = {}
   for (const [k, v] of Object.entries(data)) {
-    if (QUERY_KEYS.has(k)) continue
+    if (QUERY_KEYS.has(k) || SELECTOR_OR_USER_ATTRIBUTE.test(k)) continue
     if (k.startsWith('http.response.header') || k.startsWith('db.query.parameter')) continue
     if (k.startsWith('http.request.header')) {
       // 前綴含結尾的點：http.request.header.via → via（不留前導點）
@@ -239,7 +252,7 @@ function cleanData(data: unknown): Json | undefined {
       )
         continue
     } else if (IP_ATTRIBUTE.test(k)) continue
-    if (URL_KEYS.has(k)) {
+    if (isUrlAttribute(k, v)) {
       out[k] = isObj(v) && 'value' in v ? { ...v, value: stripQuery(v.value) } : stripQuery(v)
     } else {
       out[k] = v
@@ -450,9 +463,10 @@ export function scrubSentryEvent<E>(event: E, options?: SentryScrubOptions): E |
 }
 
 /**
- * SDK 11 預設 `traceLifecycle: 'stream'`：`beforeSendTransaction` 在這模式下被忽略，
- * span 要靠 `beforeSendSpan`。attributes 值可能是原始值或 `{ value, unit }`。
- * 回傳清洗後的新物件，不改動輸入；清洗失敗時清空 attributes 與 name。
+ * 單一 span 的清洗（`beforeSendSpan`）。獨立 span（例如互動量測）走 span envelope，不經
+ * `beforeSend`／`beforeSendTransaction`，只有這裡清得到。吃兩種形狀：SDK 10 的
+ * `description`／`data`，與 SDK 11 串流的 `name`／`attributes`（值可能是 `{ value, unit }`）。
+ * 回傳清洗後的新物件，不改動輸入；清洗失敗時清空屬性與名稱。
  */
 export function scrubStreamedSpan<S>(span: S): S {
   if (!isObj(span)) return span
@@ -463,6 +477,18 @@ export function scrubStreamedSpan<S>(span: S): S {
       const attrs = safe(() => cleanData(sp.attributes))
       out.attributes = attrs ?? {}
     }
+    if ('data' in sp) out.data = safe(() => cleanData(sp.data)) ?? {}
+    if (typeof sp.description === 'string') {
+      // `ui.*`（ui.vue 除外）的描述是元素選擇器；根 span 的描述是交易名稱，去參數後保留
+      const op = typeof sp.op === 'string' ? sp.op : ''
+      const keep =
+        !/^ui\.(?!vue(\.|$))/.test(op) && (sp.is_segment === true || SPAN_DESCRIPTION_OPS.test(op))
+      if (keep)
+        out.description = sp.description
+          .replace(/[?#].*$/s, '')
+          .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1')
+      else delete out.description
+    }
     if (typeof sp.name === 'string') {
       out.name = sp.name
         .replace(/[?#].*$/s, '')
@@ -470,7 +496,7 @@ export function scrubStreamedSpan<S>(span: S): S {
     }
     return out as S
   } catch {
-    return { ...span, attributes: {}, name: undefined } as S
+    return { ...span, attributes: {}, data: {}, name: undefined, description: undefined } as S
   }
 }
 
@@ -479,21 +505,19 @@ export function createSentryPrivacyHooks(options?: SentryScrubOptions) {
   return {
     beforeSend: <E>(event: E): E | null => scrubSentryEvent(event, options),
     beforeSendTransaction: <E>(event: E): E | null => scrubSentryEvent(event, options),
+    beforeSendSpan: <S>(span: S): S => scrubStreamedSpan(span),
   }
 }
 
-/** 建立自訂 extra 白名單的 SDK 11 hook 組合（含 `beforeSendSpan`）。 */
+/** SDK 11 的 hook 組合，內容與 `createSentryPrivacyHooks` 相同。 */
 export function createSentryPrivacyHooksV11(options?: SentryScrubOptions) {
-  return {
-    ...createSentryPrivacyHooks(options),
-    beforeSendSpan: <S>(span: S): S => scrubStreamedSpan(span),
-  }
+  return createSentryPrivacyHooks(options)
 }
 
 /** `Sentry.init` 共用的外送清洗 hook（SDK 10／11 通用）。 */
 export const SENTRY_PRIVACY_HOOKS = createSentryPrivacyHooks()
 
-/** SDK 11 含串流 span 清洗的 hook（`beforeSendSpan` 在 SDK 11 預設串流模式下為必掛）。 */
+/** SDK 11 用的 hook（`beforeSendSpan` 在 SDK 11 預設串流模式下為必掛）。 */
 export const SENTRY_PRIVACY_HOOKS_V11 = createSentryPrivacyHooksV11()
 
 /**
