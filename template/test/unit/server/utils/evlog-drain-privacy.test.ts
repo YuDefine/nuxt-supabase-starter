@@ -175,3 +175,37 @@ describe('文字裡夾帶的網址清掉參數、片段與帳密', () => {
     expect(clean('[GET] "/api/x?q=ZZQ": 404, retry #2?')).toBe('[GET] "/api/x": 404, retry #2?')
   })
 })
+
+describe('網址帳密與查詢的回歸樣本', () => {
+  const samples = [
+    'GET /api//search?email=a@b.invalid&code=ZZQ failed',
+    "connect db://usr:p'ZZQ@db/app failed",
+    'search?flag&code=ZZQ',
+    'db://usr:ZZQ?x@host/x',
+    'GET /a?q=foo ZZQ&t=1 failed',
+    '[GET] "/a?q=foo ZZQ": 404',
+    '/a?q=foo\tZZQ',
+    '/a?q=foo\u3000ZZQ',
+    '/a?q=foo\nZZQ',
+    'GET /a?q=foo\r\nZZQ',
+    '/a?q=foo，ZZQ',
+    'load https://app.invalid/p?k=ZZQ failed',
+    'https://app.invalid/p?ZZQ',
+    'https://app.invalid/p#ZZQ',
+    'redirect /cb#ZZQ done',
+    'search?k=ZZQ',
+    'search?a=1&k=ZZQ',
+    'via https://usr:ZZQ@app.invalid/x',
+    'via //usr:ZZQ@app.invalid/y',
+  ]
+
+  it.each(samples.map((s, i) => [i + 1, s] as const))('樣本 %i', (_i, sample) => {
+    const out = sanitizeWideEvent({
+      timestamp: '2026-01-01T00:00:00Z',
+      level: 'error',
+      path: sample,
+      error: { name: 'E', message: sample },
+    })
+    expect(JSON.stringify(out)).not.toContain('ZZQ')
+  })
+})
