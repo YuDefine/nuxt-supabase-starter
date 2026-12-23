@@ -141,3 +141,45 @@ describe('任何字串裡夾帶的網址都清掉參數、片段與帳密', () =
     expect(input.message).toContain('ZZQ_frozen')
   })
 })
+
+describe('網址帳密與查詢的回歸樣本', () => {
+  const samples = [
+    'GET /api//search?email=a@b.invalid&code=ZZQ failed',
+    "connect db://usr:p'ZZQ@db/app failed",
+    'search?flag&code=ZZQ',
+    'db://usr:ZZQ?x@host/x',
+    'GET /a?q=foo ZZQ&t=1 failed',
+    '[GET] "/a?q=foo ZZQ": 404',
+    '/a?q=foo\tZZQ',
+    '/a?q=foo\u3000ZZQ',
+    '/a?q=foo\nZZQ',
+    'GET /a?q=foo\r\nZZQ',
+    '/a?q=foo，ZZQ',
+    'load https://app.invalid/p?k=ZZQ failed',
+    'https://app.invalid/p?ZZQ',
+    'https://app.invalid/p#ZZQ',
+    'redirect /cb#ZZQ done',
+    'search?k=ZZQ',
+    'search?a=1&k=ZZQ',
+    'via https://usr:ZZQ@app.invalid/x',
+    'via //usr:ZZQ@app.invalid/y',
+  ]
+
+  it.each(samples.map((s, i) => [i + 1, s] as const))('樣本 %i', (_i, sample) => {
+    const event = hooks.beforeSend!({
+      message: sample,
+      exception: { values: [{ type: 'E', value: sample }] },
+      request: { url: sample },
+      extra: { hash: sample },
+      breadcrumbs: [{ category: 'fetch', data: { url: sample } }],
+    })
+    const tx = hooks.beforeSendTransaction!({
+      type: 'transaction',
+      transaction: sample,
+      contexts: { trace: { op: 'pageload', data: { 'url.full': sample } } },
+      spans: [{ op: 'http.client', description: sample, data: { 'http.url': sample } }],
+    })
+    const span = hooks.beforeSendSpan!({ op: 'http.client', description: sample })
+    expect(JSON.stringify([event, tx, span])).not.toContain('ZZQ')
+  })
+})

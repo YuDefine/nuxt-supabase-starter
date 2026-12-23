@@ -59,51 +59,57 @@ const IP_ATTRIBUTE =
 
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const stripQuery = (url: unknown): unknown => {
-  if (typeof url !== 'string') return url
-  // 去 query／fragment，也去 userinfo（https://user:pass@host）
-  return url.replace(/[?#].*$/s, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1')
-}
+/** 去 query／fragment，也去 userinfo（https://user:pass@host） */
+const stripQuery = (url: unknown): unknown =>
+  typeof url === 'string' ? stripUrlSecrets(url, true) : url
 
-/** `?word=` 形狀：沒有斜線的相對網址（`search?q=…`）也當網址參數。 */
-const QUERY_SHAPE = /^[\w.%[\]-]{1,64}=/
-
-/** token 裡網址參數／片段的起點；不是網址回 -1。 */
-function queryStart(token: string): number {
-  let slash = false
-  for (let i = 0; i < token.length; i++) {
-    const c = token[i]
-    if (c === '/') slash = true
-    else if (c === '?' || c === '#') {
-      if (slash || (c === '?' && QUERY_SHAPE.test(token.slice(i + 1, i + 70)))) return i
-    }
+/** 值緊貼引號時的終點：後面接分隔字元（或字串結尾）的同一種引號；找不到就是字串結尾。 */
+function quotedEnd(text: string, quote: string | undefined, from: number): number {
+  if (quote !== '"' && quote !== "'") return text.length
+  for (let i = text.indexOf(quote, from); i >= 0; i = text.indexOf(quote, i + 1)) {
+    const next = text[i + 1]
+    if (next === undefined || /[\s,:;.)\]}>]/.test(next)) return i
   }
-  return -1
+  return text.length
 }
 
 /**
- * 任意文字裡夾帶的網址：去帳密、`?` 與 `#` 之後的內容。網址在引號內清到對應引號為止，
- * 否則清到行尾（參數值解碼後可能含空白）。以分隔字元切段逐段掃，線性時間。
+ * 去掉文字裡的網址帳密與查詢／片段。要刪的區段全部在「原文」上各自標出，最後一次刪掉：任何一條
+ * 規則刪掉的東西 NEVER 讓另一條看不到它的判斷依據；之後要改只增規則，不換掉既有的。
+ * 查詢值可能含任何字元（空白、換行、標點），認不出它在哪裡結束：網址緊貼引號就清到對應引號，否則清到
+ * 字串結尾。`wholeUrl`＝整個值就是網址，第一個 `?`／`#` 起全部去掉。
  */
-function scrubText(text: string): string {
-  const parts = text.replace(/\/\/[^/\s"'<>]*@/g, '//').split(/([\s"'<>])/)
-  let out = ''
-  let skipUntil: string | undefined
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!
-    if (skipUntil !== undefined) {
-      if (part !== skipUntil) continue
-      skipUntil = undefined
-    }
-    const cut = queryStart(part)
-    if (cut < 0) out += part
-    else {
-      out += part.slice(0, cut)
-      const before = parts[i - 1]
-      skipUntil = before === '"' || before === "'" ? before : '\n'
+function stripUrlSecrets(text: string, wholeUrl = false): string {
+  const cuts: Array<[number, number]> = []
+  for (const m of text.matchAll(/\/\/[^/\s]*@/g)) cuts.push([m.index + 2, m.index + m[0].length])
+  const first = wholeUrl ? text.search(/[?#]/) : -1
+  if (first >= 0) cuts.push([first, text.length])
+
+  const keyed = /\?[^\s"'?]*=|#[\w.%[\]-]{1,64}=/y
+  let start = 0
+  let slash = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string
+    if (/[\s"'<>]/.test(c)) {
+      start = i + 1
+      slash = false
+    } else if (c === '/') slash = true
+    else if (c === '?' || c === '#') {
+      keyed.lastIndex = i
+      if (!slash && !keyed.test(text)) continue
+      const end = quotedEnd(text, text[start - 1], i)
+      cuts.push([i, end])
+      i = end - 1
     }
   }
-  return out
+
+  let out = ''
+  let done = 0
+  for (const [from, to] of cuts.sort((a, b) => a[0] - b[0])) {
+    if (from > done) out += text.slice(done, from)
+    if (to > done) done = to
+  }
+  return out + text.slice(done)
 }
 
 const isPlainObject = (v: unknown): v is Json => {
@@ -115,11 +121,11 @@ const isPlainObject = (v: unknown): v is Json => {
 const MAX_DEPTH = 20
 
 /**
- * 最後一道：不看鍵名，把整筆輸出裡每個字串（含 `{ value }` 物件與陣列內層）過 `scrubText`。
+ * 最後一道：不看鍵名，把整筆輸出裡每個字串（含 `{ value }` 物件與陣列內層）過 `stripUrlSecrets`。
  * 回傳複本；非純物件（SDK 放在 `sdkProcessingMetadata` 的 scope 等）原樣保留。
  */
 function scrubStrings(value: unknown, depth = 0): unknown {
-  if (typeof value === 'string') return scrubText(value)
+  if (typeof value === 'string') return stripUrlSecrets(value)
   if (depth >= MAX_DEPTH) return Array.isArray(value) || isPlainObject(value) ? undefined : value
   if (Array.isArray(value)) return value.map((v) => scrubStrings(v, depth + 1))
   if (!isPlainObject(value)) return value
@@ -353,9 +359,7 @@ function cleanSpan(s: unknown): Json | undefined {
     typeof s.op === 'string' &&
     SPAN_DESCRIPTION_OPS.test(s.op)
   )
-    out.description = description
-      .replace(/[?#].*$/s, '')
-      .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1')
+    out.description = stripUrlSecrets(description, true)
   return out
 }
 
@@ -544,16 +548,11 @@ export function scrubStreamedSpan<S>(span: S): S {
       const op = typeof sp.op === 'string' ? sp.op : ''
       const keep =
         !/^ui\.(?!vue(\.|$))/.test(op) && (sp.is_segment === true || SPAN_DESCRIPTION_OPS.test(op))
-      if (keep)
-        out.description = sp.description
-          .replace(/[?#].*$/s, '')
-          .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1')
+      if (keep) out.description = stripUrlSecrets(sp.description, true)
       else delete out.description
     }
     if (typeof sp.name === 'string') {
-      out.name = sp.name
-        .replace(/[?#].*$/s, '')
-        .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1')
+      out.name = stripUrlSecrets(sp.name, true)
     }
     return scrubStrings(out) as S
   } catch {
