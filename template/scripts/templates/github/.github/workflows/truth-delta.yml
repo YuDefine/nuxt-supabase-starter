@@ -1,0 +1,36 @@
+name: Truth delta
+
+# 改了 app 程式的 PR，有沒有同時更新 specs/truth（或寫明不用更新的理由）。
+# 現在只記錄、永遠不擋；每個專案用同一份檢查，判準在 scripts/checks/truth-delta-gate.ts。
+# 獨立成一個 workflow：PR 開出後才補「Work:」或「Truth: exempt …」行時（edited 事件），只重跑這一支，不重跑整套 CI。
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  truth-delta:
+    # edited 只在本文或 base 真的改了才跑（改標題不跑）
+    if: github.event.action != 'edited' || github.event.changes.body || github.event.changes.base
+    runs-on: ubuntu-latest # self-hosted runner 的專案改成自己的標籤
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 要算 merge-base
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - uses: ./.github/actions/truth-delta-gate
