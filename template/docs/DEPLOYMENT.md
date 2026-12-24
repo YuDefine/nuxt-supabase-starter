@@ -301,6 +301,12 @@ validate → lint → typecheck → unit tests
 - **e2e**：Playwright 端對端測試（僅 `main` branch）
 - **database**：推送 Migration + 驗證 table owner + lint 資料庫
 
+### Truth delta（`truth-delta.yml`）
+
+觸發條件：所有 Pull Request（改 PR 本文也會重跑，但只跑這一支）
+
+改了 app 程式的 PR，記錄有沒有同時更新 `specs/truth`；不必更新時，在 PR 本文寫一行 `Truth: exempt K3|K6|K7 — <理由>`。只記錄、不擋。每個專案都要有這一支，用 self-hosted runner 的專案把 `runs-on` 改成自己的標籤。
+
 ### Deploy（`deploy.yml`）
 
 觸發條件：push 到 `main` + 手動觸發
