@@ -57,3 +57,6 @@ jobs:
 
       - name: Scan repo for leaks
         run: node scripts/audit-public-leak.mjs
+
+      - name: Scan the whole tree for names that must stay placeholders
+        run: node template/scripts/audit-public-tree-hygiene.ts --tree

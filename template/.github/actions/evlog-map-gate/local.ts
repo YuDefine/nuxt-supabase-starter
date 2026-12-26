@@ -9,7 +9,7 @@
  * CI 那一步跑的也是這支 run.sh，所以本機與 CI 只有一份判定：CI 用 ratchet 的 repo 本機也是
  * ratchet，layer monorepo 的多個 cwd 本機也照樣逐 layer 掃。
  *
- * 為什麼要有它：commit 0-E 與 CI 之間沒有任何會自己跑的東西。0-E 被跳過（TDMS v1.268.0、
+ * 為什麼要有它：commit 0-E 與 CI 之間沒有任何會自己跑的東西。0-E 被跳過（<consumer-b> v1.268.0、
  * v1.277.0）或 CI 只在 tag 觸發時，覆蓋率缺口要到發版那一刻才浮現，deploy 當場被擋。
  * work-route 在 task 完成前、pre-push 在推出去前各叫一次本檔。
  *

@@ -488,8 +488,8 @@ function makeSlugSafe(s) {
  * 目錄／branch 尾段是否就是這個（已 `makeSlugSafe` 小寫化的）slug。
  *
  * `makeSlugSafe` 先 `toLowerCase()`，但 consumer 名帶大寫時，auto-dispatch 開出的樹目錄與 branch
- * 保留大寫（`CPMS-wt/auto-CPMS-td-010`、`session/…-auto-CPMS-td-010`）。尾段比對若逐字比，
- * 這些樹用任何寫法的 slug 都找不到（`No session worktree found for slug: auto-cpms-td-010`）。
+ * 保留大寫（`<consumer-e>-wt/auto-<consumer-e>-td-010`、`session/…-auto-<consumer-e>-td-010`）。尾段比對若逐字比，
+ * 這些樹用任何寫法的 slug 都找不到（`No session worktree found for slug: auto-<consumer-e>-td-010`）。
  * 兩邊都小寫後比；`suffix` 帶前導的 `/` 或 `-`。
  */
 function endsWithSlug(value, suffix, cleanSlug) {
@@ -545,7 +545,7 @@ function parseWorktreeList(porcelain) {
  * 「main checkout 不在 main 上」時分岔 —— 這是長命 feature branch（`feat/*`、release
  * branch、fork 的預設分支不叫 main）的常態，不是邊角。
  *
- * 實證（2026-08-22 fc-stepwall）：main checkout 在 `feat/self-host-evlog-admin`
+ * 實證（2026-08-22 <consumer-j>）：main checkout 在 `feat/self-host-evlog-admin`
  * （領先 `main` 16 個 commit），`wt-helper add` 從 stale `main` fork 出來的 worktree
  * 缺應有的規格、`app/`、`DESIGN.md` —— 而 merge-back 會 land 回 `feat/...`。
  * 症狀出現在 worktree 內（檔案不見了），根因在 fork 端，中間隔了整個 session。
@@ -1568,7 +1568,7 @@ export function seedWorktreeCladeSubstrate(
 ) {
   // TD-1037: `.clade/runtime/`、`.clade/projections/`、`.clade/rules/` 與 `.codex/` 全部在
   // consumer .gitignore 內，而 `git worktree` fork 只帶 tracked 檔案 —— 新 worktree 因此
-  // 結構上不可能有它們。三個獨立現場（<consumer-a> / cnc-link-dashboard / yudefine-blog）證實後果
+  // 結構上不可能有它們。三個獨立現場（<consumer-a> / <consumer-g> / <consumer-m>）證實後果
   // 相同：`sync-rules` 在 `.clade/runtime/hooks.json` 以 ENOENT 失敗（訊息 "canonical runtime
   // projection unavailable" 指不到根因），繞過它之後 `.clade/projections/*.json` 缺席又讓
   // ownership 判定把每個既有檔判成本地竄改。
@@ -1595,7 +1595,7 @@ export function seedWorktreeCladeSubstrate(
       copied.push('.agents')
       log('  agent-projection: copied .agents from main')
     } else if (existsSync(agentsSrc)) {
-      // `.agents` can be partially tracked — CPMS keeps `.agents/constitution/`
+      // `.agents` can be partially tracked — <consumer-e> keeps `.agents/constitution/`
       // in git via a `!.agents/constitution/` exception, so a linked worktree
       // already has the directory. Treating its existence as "done" skips
       // `.agents/skills/` forever; reconcile then strips every

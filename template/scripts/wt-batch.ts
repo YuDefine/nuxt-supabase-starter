@@ -248,13 +248,13 @@ export const trustedRepositoriesByConsumerId: ReadonlyMap<string, string> = new 
   ['clade', 'YuDefine/clade'],
   ['<consumer-a>', '<client-a>-Education-IT/<consumer-a>'],
   ['<consumer-d>', 'YuDefine/<consumer-d>'],
-  ['<consumer-b>', 'fcoem/<consumer-b>'],
-  ['rental-scout', 'YuDefine/rental-scout'],
-  ['yudefine-blog', 'YuDefine/yudefine-blog'],
-  ['cnc-link-platform', 'fcoem/cnc-link-platform'],
-  ['cnc-link-dashboard', 'fcoem/cnc-link-dashboard'],
-  ['fc-stepwall', 'fcoem/fc-stepwall'],
-  ['CPMS', 'fcoem/CPMS'],
+  ['<consumer-b>', '<client-b>/<consumer-b>'],
+  ['<consumer-k>', 'YuDefine/<consumer-k>'],
+  ['<consumer-m>', 'YuDefine/<consumer-m>'],
+  ['<consumer-h>', '<client-b>/<consumer-h>'],
+  ['<consumer-g>', '<client-b>/<consumer-g>'],
+  ['<consumer-j>', '<client-b>/<consumer-j>'],
+  ['<consumer-e>', '<client-b>/<consumer-e>'],
 ])
 function consumerIdForRoot(root: string): string {
   const metaPath = join(root, '.claude', 'consumer-meta.json')

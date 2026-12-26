@@ -18,7 +18,7 @@ DB-only 缺少 production monitoring stream，事件進 DB 後 ops 不一定看�
 
 1. 照本目錄 `install.json` 的 `files`（`from` → `to`）逐檔複製到 consumer。**要複製哪些檔只看 `install.json`**，本 README 不列檔名；新增或改名 snippet 檔時只改 `install.json`（sync-evlog-presets 的 PRESET.md 檔案清單與 onboarding 都從它讀）。migration 的 `0000_` 前綴可改成 consumer 的 timestamp 慣例。
 2. 處理 `toError`：見下節「consumer 已有 toError 時」。`helper.ts` 從 `#shared/utils/to-error` import，`#shared` alias 需 Nuxt 4。
-3. 視 consumer 調整 schema：multi-tenant 必填 `tenant_id` 並使用 per-tenant chain；single-tenant 可移除 `tenant_id` 與 tenant RLS；TDMS 可保留 `tdms.operation_logs` 命名但需補齊 D-pattern 欄位。
+3. 視 consumer 調整 schema：multi-tenant 必填 `tenant_id` 並使用 per-tenant chain；single-tenant 可移除 `tenant_id` 與 tenant RLS；<consumer-b> 可保留 `<consumer-b>.operation_logs` 命名但需補齊 D-pattern 欄位。
 4. 確認 consumer 已安裝並設定 evlog / Supabase server client（`install.json` 的 `moduleAliases` 列出 snippet 需要的 module alias）。
 5. 跑 migration。
 6. 寫一筆 smoke audit row，確認 `event_id`、`prev_hash`、`hash`、`business_keys` 正常。
