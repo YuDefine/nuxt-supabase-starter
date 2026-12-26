@@ -246,7 +246,7 @@ export function removalReconciliationError(concern: string, trash?: string): Err
 // test/wt-batch-profile-identity.test.ts asserts both halves.
 export const trustedRepositoriesByConsumerId: ReadonlyMap<string, string> = new Map([
   ['clade', 'YuDefine/clade'],
-  ['<consumer-a>', '<client-a>-Education-IT/<consumer-a>'],
+  ['<consumer-a>', '<client-a>/<consumer-a>'],
   ['<consumer-d>', 'YuDefine/<consumer-d>'],
   ['<consumer-b>', '<client-b>/<consumer-b>'],
   ['<consumer-k>', 'YuDefine/<consumer-k>'],
